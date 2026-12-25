@@ -161,6 +161,18 @@ export const overlays = (moves, { lid, talk, round } = {}) => {
   const M = moves ?? {}, mouth = talk === undefined ? '' : !talk ? M.shut : (round && talk > 1 && M.round) || (talk > 2 ? M.wide ?? M.small : M.small ?? (talk > 1 ? M.wide : M.shut));
   return [lid && M.blink, mouth].filter(Boolean);
 };
+/** 用圖片的角色做手勢：畫在左側時手肘的位置，以及手完全降到畫面下方要移動的距離 */
+const REACH = { point: [-19, 179, 62], open: [-28, 179, 66], remind: [-57, 176, 82], think: [-49, 180, 104], wave: [-57, 176, 98] };
+/** 用圖片的表情所有可以附上的圖：臉部，以及每種手勢左右兩側的手臂與陰影 */
+export const MOVE_KEYS = [...Object.keys(MOVES), ...Object.keys(REACH).flatMap((k) => ['l', 'r'].flatMap((s) => [`${k}-${s}`, `${k}-${s}-shade`]))];
+export const hasArms = (moves) => !!moves && Object.keys(REACH).some((k) => moves[`${k}-l`]);
+/** 用圖片的角色抬起的手臂，畫在角色圖片上面；沒有準備圖就回傳空字串 */
+export function reach(moves, arm, url) {
+  const side = arm?.side > 0 ? 1 : -1, key = `${arm?.kind}-${side > 0 ? 'r' : 'l'}`, up = arm?.up ?? 1, A = REACH[arm?.kind]; if (!A || !(up > 0) || !moves?.[key]) return '';
+  const n = (v) => Number(v.toFixed(2)), beat = arm.beat ?? 0, pic = (f, more = '') => `<image href="${url(f).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}" x="-100.06" y="-68" width="200.12" height="238.58"${more}/>`;
+  // 內層的 svg 裁掉身體下緣以外的部分，手從畫面外抬起來時才不會露出來；陰影留在身上，隨著手抬起變深
+  return `<svg x="-100" y="-72" width="200" height="194" viewBox="-100 -72 200 194">${moves[`${key}-shade`] ? pic(moves[`${key}-shade`], ` opacity="${n(up)}"`) : ''}<g transform="translate(0 ${n((1 - up) * A[2] + beat * 3)}) rotate(${n(((arm.swing ?? 0) * 0.5 - beat * 2) * -side)} ${-side * A[0]} ${A[1]})">${pic(moves[key])}</g></svg>`;
+}
 /** 名稱或代號都可以；沒有指定、「自動」回傳空字串，不認得回傳 null */
 export const gestureOf = (x) => (!x || x === '自動' ? '' : Object.hasOwn(GESTURES, x) ? x : Object.keys(GESTURES).find((k) => GESTURES[k] === x) ?? null);
 /** 沒有指定手勢時，依表情決定 */

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SCHEMA } from '../shared/types.ts';
 import type { Character, Library, LibraryKind, Moves, Settings, Style } from '../shared/types.ts';
+import { MOVE_KEYS, MOVES } from '../stage/figure.js';
 import { castVoice, defaultVoice, picsOf } from '../shared/voices.ts';
 import { isOldHome, overlap, POWERSHELL, projectsHome, ROOT } from './place.ts';
 import { AppError, inside, readJson, toTrash, writeJson } from './files.ts';
@@ -20,9 +21,11 @@ const style = (id: string, name: string, use: string, colors: string[], text: st
 /** 3D 立體角色：表情是隨程式附上的圖片（characters 資料夾）。換圖片時要換檔名，瀏覽器會一直沿用同名的舊圖 */
 const FILE: Record<string, string> = { 平常: 'calm', 微笑: 'smile', 驚訝: 'surprise', 思考: 'think', 嚴肅: 'serious' };
 /** 眨眼與嘴型只有臉部那一小塊，疊在原圖上；微笑時眼睛本來就瞇著，不眨眼 */
-const movesOf = (id: string, key: string): Moves => { const f = (k: string) => `3d-${id}-${k}.webp`; return key === 'smile' ? { shut: f('smile-shut'), small: f('smile-small'), wide: f('smile-wide'), round: f('round') } : { blink: f(`blink-${key}`), ...(key === 'surprise' && { shut: f('shut') }), small: f('small'), wide: f('wide'), round: f('round') }; };
-const solid = (id: string, desc: string): Character => { const c = seed().characters.find((x) => x.id === id)!; return { ...c, id: `${id}-3d`, name: `3D ${c.name}`, desc, expressions: c.expressions.map((e) => ({ ...e, image: `3d-${id}-${FILE[e.name]}.webp`, moves: movesOf(id, FILE[e.name]) })) }; };
-/** 內建之前先以 PNG 提供、由使用者自己匯入的同一批圖（SHA-256 前 16 碼），也能補上眨眼與嘴型 */
+const faceOf = (id: string, key: string): Moves => { const f = (k: string) => `3d-${id}-${k}.webp`; return key === 'smile' ? { shut: f('smile-shut'), small: f('smile-small'), wide: f('smile-wide'), round: f('round') } : { blink: f(`blink-${key}`), ...(key === 'surprise' && { shut: f('shut') }), small: f('small'), wide: f('wide'), round: f('round') }; };
+/** 五種手勢，左右兩側各有手臂與陰影；同一位角色的所有表情共用 */
+const armsOf = (id: string): Moves => Object.fromEntries(MOVE_KEYS.filter((k) => !Object.hasOwn(MOVES, k)).map((k) => [k, `3d-${id}-${k}.webp`]));
+const solid = (id: string, desc: string): Character => { const c = seed().characters.find((x) => x.id === id)!; return { ...c, id: `${id}-3d`, name: `3D ${c.name}`, desc, expressions: c.expressions.map((e) => ({ ...e, image: `3d-${id}-${FILE[e.name]}.webp`, moves: { ...faceOf(id, FILE[e.name]), ...armsOf(id) } })) }; };
+/** 內建之前先以 PNG 提供、由使用者自己匯入的同一批圖（SHA-256 前 16 碼），也能補上眨眼、嘴型與手勢 */
 const EARLY: Record<string, [string, string]> = {
   '39c7db1befad8a3f': ['guang', 'calm'], c7e51f027e30acc2: ['guang', 'smile'], a4cdcfc25362ae9d: ['guang', 'surprise'], '6d0a6dc8d26975f5': ['guang', 'think'], eb76f282eb1d1a8a: ['guang', 'serious'],
   '55850bfb3f62e9e5': ['bo', 'calm'], '18d82ddcc30f57b4': ['bo', 'smile'], '5026519794a914d4': ['bo', 'surprise'], '294145d7501ae3ec': ['bo', 'think'], '3245974b186d917f': ['bo', 'serious'],
@@ -58,7 +61,7 @@ const seed = (): Library => ({
 export class LibraryStore {
   dir: string;
   settings!: Settings;
-  library!: Library & { /** 1 表示已經加入 3D 角色，2 表示也補上了眨眼與嘴型；各只做一次，刪除後不會再出現 */ solid?: 1 | 2 };
+  library!: Library & { /** 1 表示已經加入 3D 角色，2 表示也補上了眨眼與嘴型，3 表示也補上了手勢；各只做一次，刪除後不會再出現 */ solid?: 1 | 2 | 3 };
   #videos: () => Promise<string>;
   constructor(dir: string, videos = videosFolder) { this.dir = dir; this.#videos = videos; }
   get filesDir() { return join(this.dir, 'files'); }
@@ -92,16 +95,16 @@ export class LibraryStore {
       const from = join(ROOT, 'characters', f), to = join(this.filesDir, f), n = await size(from);
       if (!n) all = false; else if (n !== (await size(to))) { await mkdir(this.filesDir, { recursive: true }); await copyFile(from, to); }
     }
-    if (L.solid === 2 || !all) return false;
-    // 已經在使用的 3D 角色補上眨眼與嘴型；自己補過圖的表情不動
-    const ours = new Map(solids().flatMap((c) => c.expressions.map((e) => [e.image!, e.moves!])));
+    if (L.solid === 3 || !all) return false;
+    // 已經在使用的 3D 角色補上眨眼、嘴型與手勢；自己補過的圖不動
+    const ours = new Map(['guang', 'bo', 'dun'].flatMap((id) => Object.values(FILE).map((k) => [`3d-${id}-${k}.webp`, [id, k] as [string, string]])));
     for (const e of L.characters.flatMap((c) => c.expressions)) {
-      if (!e.image || e.moves) continue;
-      const early = EARLY[await readFile(inside(this.filesDir, e.image)).then((b) => createHash('sha256').update(b).digest('hex').slice(0, 16), () => '')];
-      const moves = ours.get(e.image) ?? (early && movesOf(...early)); if (moves) e.moves = structuredClone(moves);
+      if (!e.image) continue;
+      const who = ours.get(e.image) ?? EARLY[await readFile(inside(this.filesDir, e.image)).then((b) => createHash('sha256').update(b).digest('hex').slice(0, 16), () => '')];
+      if (who) e.moves = { ...armsOf(who[0]), ...(e.moves ?? (L.solid === 2 ? {} : faceOf(...who))) };
     }
     if (!L.solid) L.characters.push(...solids().filter((c) => !L.characters.some((x) => x.id === c.id || x.name.replace(/\s/g, '') === c.name.replace(/\s/g, ''))));
-    L.solid = 2; return true;
+    L.solid = 3; return true;
   }
   /** 舊設定的預設人聲與角色聲音換成 BreezyVoice，先各留一份備份。只做一次，之後自己改選的聲音不會被換回來；自己錄音、性別無法判斷的角色不動 */
   async #taiwan(saved: boolean) {

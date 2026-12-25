@@ -201,7 +201,9 @@ export interface Bounds { never: string[]; free: string[]; rules: string[] }
 
 /** 用圖片的表情，說話與眨眼時疊在原圖上的部分：閉眼、閉嘴、嘴巴微開、嘴巴張開、嘟嘴 */
 export type Move = 'blink' | 'shut' | 'small' | 'wide' | 'round';
-export type Moves = Partial<Record<Move, string>>;
+/** 手勢的圖：手臂與它投在身上的陰影，l 是畫面左側、r 是右側 */
+export type ArmPic = `${Exclude<Gesture, 'none'>}-${'l' | 'r'}${'' | '-shade'}`;
+export type Moves = Partial<Record<Move | ArmPic, string>>;
 export type Expression = { name: string; base: string; image?: string; /** 只有用圖片時才有；沒有的部分維持原圖 */ moves?: Moves };
 /** any：吉祥物、機器人等不分性別的角色 */
 export type Gender = 'male' | 'female' | 'any';

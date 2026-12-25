@@ -1,14 +1,14 @@
 // 角色與分鏡預覽
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { isPage, layoutName, pageOf } from '../shared/page.ts';
-import { autoGesture, figure, overlays, poseAt, type Pose } from '../stage/figure.js';
+import { autoGesture, figure, overlays, poseAt, reach, type Pose } from '../stage/figure.js';
 import { type Box, castSpots, drawPage, MOVIE, PHOTO, wrap } from '../stage/page.js';
 import type { Character, Expression, FontSet, Palette, Shot } from '../shared/types.ts';
 
 /** 有匯入圖片就用圖片，否則用內建的向量角色（和成片使用同一份畫法） */
 export function Figure({ c, expr, src, pose }: { c: Character; expr?: Expression; src: (f: string) => string; pose?: Pose }) {
   const e = expr ?? c.expressions[0];
-  if (e?.image) return <>{[e.image, ...overlays(e.moves, pose)].map((f) => <image key={f} href={src(f)} x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet" />)}</>;
+  if (e?.image) return <>{[e.image, ...overlays(e.moves, pose)].map((f) => <image key={f} href={src(f)} x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet" />)}{pose?.arm && <g dangerouslySetInnerHTML={{ __html: reach(e.moves, pose.arm, src) }} />}</>;
   return <g dangerouslySetInnerHTML={{ __html: figure(c.look, e?.base ?? '平常', pose) }} />;
 }
 /** 試看時用的嘴型：兩句話，中間停頓 */

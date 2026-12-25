@@ -1,5 +1,5 @@
 // 角色與聲音的對應：誰說這段旁白、用哪個聲音、性別是否相符。前後端共用
-import { fullLook, GESTURES, MOVES } from '../stage/figure.js';
+import { fullLook, GESTURES, hasArms, MOVE_KEYS } from '../stage/figure.js';
 import type { Accent, AppState, CastPick, Character, Expression, Gender, Move, Project, Settings, Shot, VoiceChoice } from './types.ts';
 
 export const GENDERS: Record<Gender, string> = { male: '男性', female: '女性', any: '不分性別' };
@@ -30,21 +30,23 @@ export const castProblem = (c: Character, L: VoiceInfo[]): string => (!c.gender 
 
 /** 比對造型用；沒有指定的項目先補上，新舊寫法才能比較 */
 export const lookKey = (k: Character['look']) => { const x = fullLook(k); return [x.skin, x.hair, x.coat, x.shirt, x.style, x.wear, x.glasses ?? '', x.lash]; };
-const movesKey = (e: Expression) => (e.image && e.moves ? (Object.keys(MOVES) as Move[]).map((k) => e.moves![k] ?? '') : []);
-/** 這些角色用到的所有圖片，包含眨眼與嘴型 */
+const movesKey = (e: Expression) => (e.image && e.moves ? MOVE_KEYS.map((k) => e.moves![k] ?? '') : []);
+/** 這些角色用到的所有圖片，包含眨眼、嘴型與手勢 */
 export const picsOf = (L: Pick<Character, 'expressions'>[]): string[] => [...new Set(L.flatMap((c) => c.expressions.flatMap((e) => (e.image ? [e.image, ...movesKey(e)] : []))).filter(Boolean))];
+/** 這個表情能不能做手勢：內建的畫法都可以，用圖片時要有手勢的圖 */
+export const canGesture = (e?: Expression): boolean => !e?.image || hasArms(e.moves);
 /** 選角頁顯示的角色類型與會做的動作，依實際有的圖片判斷。圖片看不出是不是立體造型，因此只有名稱標明 3D 的才寫 3D */
 export const castKind = (c: Pick<Character, 'name' | 'expressions'>): { name: string; can: string } => {
   const pics = c.expressions.filter((e) => e.image), all = pics.length === c.expressions.length, has = (...k: Move[]) => pics.some((e) => k.some((x) => e.moves?.[x]));
   if (!pics.length) return { name: '2D 動畫角色', can: '會眨眼、動嘴、做手勢' };
-  const act = [has('blink') && '眨眼', has('small', 'wide', 'round') && '動嘴'].filter(Boolean).join('、'), some = pics.some((e) => !e.moves) ? '部分表情會' : '會';
-  if (!all) return { name: '2D 與圖片混用', can: act ? `用圖片的表情${some}${act}，但沒有手勢` : '用圖片的表情不會動' };
-  return { name: /3D/i.test(c.name) ? '3D 圖片角色' : '圖片角色', can: act ? `${some}${act}，沒有手勢` : '可換表情，人物不會動' };
+  const arms = pics.some((e) => hasArms(e.moves)), act = [has('blink') && '眨眼', has('small', 'wide', 'round') && '動嘴', arms && '做手勢'].filter(Boolean).join('、'), some = pics.some((e) => !e.moves) ? '部分表情會' : '會';
+  if (!all) return { name: '2D 與圖片混用', can: act ? `用圖片的表情${some}${act}${arms ? '' : '，但沒有手勢'}` : '用圖片的表情不會動' };
+  return { name: /3D/i.test(c.name) ? '3D 圖片角色' : '圖片角色', can: act ? `${some}${act}${arms ? '' : '，沒有手勢'}` : '可換表情，人物不會動' };
 };
 /** 專案裡的角色和全域設定不同的地方，寫成全域設定目前的內容；空陣列表示相同 */
 export function castDiff(c: Character, now: Character, L: VoiceInfo[]): string[] {
   const other = (k: (x: Character) => unknown) => JSON.stringify(k(c)) !== JSON.stringify(k(now)), v = (x: Character) => [x.voice?.source, x.voice?.speaker], look = (x: Character) => lookKey(x.look);
-  return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改', other((x) => x.expressions.map((e) => movesKey(e))) && '眨眼與嘴型有修改'].filter((x) => x !== false);
+  return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改', other((x) => x.expressions.map((e) => movesKey(e))) && '眨眼、嘴型或手勢有修改'].filter((x) => x !== false);
 }
 
 /** 這個本機聲音的模型是否已經安裝 */

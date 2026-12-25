@@ -1,0 +1,251 @@
+// 人聲與動畫的製作：排隊執行、可取消，每個分鏡完成後立刻存檔
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { approveBlockers } from '../shared/rules.ts';
+import { readingsIn } from '../shared/readings.ts';
+import { checkMarks, cuesOf, voiceFor } from '../shared/timing.ts';
+import type { ChangeOrder, MediaTask, Project, Settings, Shot, TaskItem, TaskKind, VoiceTake } from '../shared/types.ts';
+import { type Ai, AiError } from './ai.ts';
+import { inspect } from './proof.ts';
+import { type Azure, isVoice } from './azure.ts';
+import { type Browser, launch } from './browser.ts';
+import { AppError } from './files.ts';
+import { type Models, runPython, SPEAKERS } from './models.ts';
+import { drawShot } from './pictures.ts';
+import { orderLeft, pictureHash, type ProjectStore, renderHash } from './projects.ts';
+
+const SCRIPT = join(import.meta.dirname, '../python/speech.py');
+
+/** 讀取 WAV 檔頭；只接受一般的 16 位元 PCM，回傳長度（毫秒） */
+export function wavMs(b: Buffer): number {
+  const bad = () => new AppError('聲音檔格式不正確', 415);
+  if (b.length < 44 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WAVE') throw bad();
+  let rate = 0, block = 0;
+  for (let i = 12; i + 8 <= b.length;) {
+    const id = b.toString('latin1', i, i + 4), size = b.readUInt32LE(i + 4);
+    if (id === 'fmt ') { if (size < 16 || i + 24 > b.length || b.readUInt16LE(i + 8) !== 1 || b.readUInt16LE(i + 22) !== 16) throw bad(); rate = b.readUInt32LE(i + 12); block = b.readUInt16LE(i + 20); }
+    if (id === 'data') { if (!rate || !block) throw bad(); return Math.round((Math.min(size, b.length - i - 8) / block / rate) * 1000); }
+    i += 8 + size + (size % 2);
+  }
+  throw bad();
+}
+
+type Run = { task: MediaTask; stop: AbortController };
+
+export class Media {
+  store: ProjectStore; ai: Ai; models: Models; azure: Azure; settings: () => Settings;
+  #runs = new Map<string, Run>();
+  /** 語音模型一次只跑一個工作，避免佔滿顯示卡記憶體 */
+  #speech: Promise<unknown> = Promise.resolve();
+  constructor(store: ProjectStore, ai: Ai, models: Models, azure: Azure, settings: () => Settings) { this.store = store; this.ai = ai; this.models = models; this.azure = azure; this.settings = settings; }
+
+  list = (folder: string) => [...this.#runs.values()].filter((r) => r.task.folder === folder).map(({ task: t }) => ({ ...t, ms: t.state === 'running' ? Date.now() - t.startedAt : t.ms }));
+  busy = (folder?: string) => [...this.#runs.values()].some((r) => (!folder || r.task.folder === folder) && r.task.state === 'running');
+  cancel(id: string) { const r = this.#runs.get(id); if (!r) throw new AppError('找不到這個工作', 404); r.stop.abort(); }
+  dismiss(id: string) { const r = this.#runs.get(id); if (r && r.task.state !== 'running') this.#runs.delete(id); }
+  stopAll() { for (const r of this.#runs.values()) r.stop.abort(); }
+
+  /** orderId 表示由修改單開始；look 表示自動檢查時請 AI 看畫面 */
+  async start(folder: string, kind: TaskKind, ids: string[], { note = '', orderId, look = false }: { note?: string; orderId?: string; look?: boolean } = {}): Promise<MediaTask> {
+    const p = await this.store.get(folder), shots = [...new Set(ids)].map((id) => p.shots.find((s) => s.id === id) ?? fail(`找不到分鏡 ${id}`));
+    if (!shots.length) throw new AppError('沒有需要製作的分鏡');
+    if (shots.length > 60) throw new AppError('一次最多製作 60 個分鏡');
+    const lane = (k: TaskKind) => (k === 'align' ? 'voice' : k), busy = this.list(folder).filter((t) => t.state === 'running' && lane(t.kind) === lane(kind)).flatMap((t) => t.items.map((i) => i.id)), dup = shots.filter((s) => busy.includes(s.id));
+    if (dup.length) throw new AppError(`${dup.map((s) => s.id).join('、')} 正在製作中`, 409);
+    if (typeof note !== 'string' || (!orderId && note.length > 1000)) throw new AppError('修改要求太長，上限 1000 字');
+    if (kind === 'picture') this.#canDraw(p, shots);
+    else if (kind !== 'check') {
+      const silent = shots.filter((s) => !s.narration.trim()); if (silent.length) throw new AppError(`${silent.map((s) => s.id).join('、')} 沒有旁白`);
+      if (kind === 'voice') await this.#canSpeak(p, shots); else await this.#canAlign(shots);
+    }
+    const task: MediaTask = { id: randomUUID(), folder, kind, ...(orderId && { orderId }), items: shots.map((s) => ({ id: s.id, state: 'waiting', step: '等待中', error: '' })), state: 'running', startedAt: Date.now(), ms: 0 }, run: Run = { task, stop: new AbortController() };
+    this.#runs.set(task.id, run);
+    for (const [id, r] of this.#runs) if (this.#runs.size > 40 && r.task.state !== 'running') this.#runs.delete(id);
+    const work = kind === 'picture' ? this.#pictures(run, p, shots, note.trim()) : kind === 'check' ? this.#check(run, p, shots, look) : (this.#speech = this.#speech.catch(() => {}).then(() => (kind === 'voice' ? this.#voices(run, p, shots) : this.#align(run, shots.map((s) => ({ s, v: s.media.voice! }))))));
+    void work.catch((e) => { for (const i of task.items) if (i.state === 'waiting' || i.state === 'running') Object.assign(i, { state: 'error', step: '', error: message(e) }); }).then(async () => {
+      const off = run.stop.signal.aborted;
+      if (off) for (const i of task.items) if (i.state !== 'done') Object.assign(i, { state: 'cancelled', step: '', error: '' });
+      // 先接著開始修改單的下一步，再標示這一步結束，畫面才不會以為已經全部完成
+      if (orderId) await this.#after(task, orderId).catch((e) => console.error(e));
+      task.ms = Date.now() - task.startedAt; task.state = off ? 'cancelled' : 'done';
+    });
+    return task;
+  }
+
+  /* ---------- 修改單 ---------- */
+  /** 確認修改單：寫入設定，再依序重做人聲與動畫。先確認做得到才寫入，避免只套用一半 */
+  async accept(folder: string, id: string, fit?: 'hold' | 'speed') {
+    const p = await this.store.get(folder), o = p.orders.find((x) => x.id === id) ?? fail('找不到這張修改單'), s = p.shots.find((x) => x.id === o.shotId)!, left = orderLeft(o);
+    if (this.list(folder).some((t) => t.state === 'running' && t.kind !== 'check' && t.items.some((i) => i.id === s.id && i.state !== 'done'))) throw new AppError(`${s.id} 正在製作中，請等它完成`, 409);
+    if (left.includes('voice')) await this.#canSpeak(p, [s]);
+    if (left.includes('picture')) this.#canDraw(p, [s]);
+    const { order } = await this.store.acceptOrder(folder, id, fit);
+    await this.#continue(folder, order);
+    return this.store.get(folder);
+  }
+  async #continue(folder: string, o: ChangeOrder) {
+    const [k] = orderLeft(o); if (!k || k === 'set') return;
+    try { await this.start(folder, k, [o.shotId], { orderId: o.id, ...(k === 'picture' && { note: o.set.picture!.instruction }) }); } catch (e) { await this.store.orderFailed(folder, o.id, message(e)); }
+  }
+  async #after(t: MediaTask, id: string) {
+    const o = (await this.store.get(t.folder)).orders.find((x) => x.id === id); if (!o) return;
+    if (orderLeft(o).includes(t.kind as 'voice')) await this.store.orderFailed(t.folder, id, t.items[0].error || '已取消'); else if (!t.items.some((i) => i.state === 'cancelled')) await this.#continue(t.folder, o); else await this.store.orderFailed(t.folder, id, '已取消');
+  }
+
+  #canDraw(p: Project, shots: Shot[]) {
+    if (!p.finalized) throw new AppError('講稿還沒定稿', 409);
+    if (!p.snapshot.style || !p.snapshot.fonts) throw new AppError('請先選取風格與字體', 409);
+    for (const s of shots) {
+      if (s.visualType !== 'animation') throw new AppError(`${s.id} 不是程式動畫`, 409);
+      if (s.storyboardStatus !== 'approved') throw new AppError(`${s.id} 還沒審核通過${approveBlockers(s).length ? `：${approveBlockers(s).join('；')}` : ''}`, 409);
+    }
+  }
+  async #canSpeak(p: Project, shots: Shot[]) {
+    if (!p.finalized) throw new AppError('講稿還沒定稿', 409);
+    let local = false, cloud = false;
+    for (const s of shots) {
+      const v = voiceFor(p, s, this.settings());
+      if (v.source === 'record') throw new AppError(`${s.id} 的人聲來源是「自己錄音」，請使用錄音按鈕`, 409);
+      if (v.source === 'cloud') { if (!isVoice(v.speaker)) throw new AppError(`${s.id} 還沒選擇 Azure 的音色`, 409); cloud = true; continue; }
+      local = true;
+      if (!SPEAKERS.some((x) => x.id === v.speaker)) throw new AppError(`${s.id} 還沒選擇本機 TTS 的聲音`, 409);
+    }
+    if (cloud && !((await this.azure.hasKey()) && this.settings().azureRegion)) throw new AppError('Azure Speech 還沒設定金鑰，請到「設定 → 人聲來源」設定', 409);
+    if (local && !(await this.models.ready('tts'))) throw new AppError('本機 TTS 還沒安裝，請到「設定 → 模型管理」下載，或改用自己錄音', 409);
+  }
+  async #canAlign(shots: Shot[]) {
+    for (const s of shots) if (!s.media.voice || s.media.voice.stale) throw new AppError(`${s.id} 還沒有符合目前旁白的人聲`, 409);
+    if (!(await this.models.ready('asr'))) throw new AppError('語音辨識模型還沒安裝。可以手動對齊，或到「設定 → 模型管理」下載', 409);
+  }
+
+  /** 匯入或錄好的聲音。有安裝語音辨識時接著自動對齊 */
+  async addRecording(folder: string, id: string, source: 'record' | 'import', wav: Buffer) {
+    const ms = wavMs(wav), s = (await this.store.get(folder)).shots.find((x) => x.id === id) ?? fail(`找不到分鏡 ${id}`);
+    if (!s.narration.trim()) throw new AppError('這個分鏡沒有旁白');
+    if (ms < 300) throw new AppError('聲音太短，請重新錄製');
+    if (ms > 118000) throw new AppError('聲音超過 118 秒，請把這個分鏡拆短');
+    await this.store.addVoice(folder, id, wav, { source, speaker: '', narration: s.narration, ms });
+    if (await this.models.ready('asr')) await this.start(folder, 'align', [id]).catch(() => {});
+  }
+
+  async #speechRun(mode: 'speak' | 'align', run: Run, items: { id: string; text: string; wav: string; seed?: number }[], extra: object, onDone: (id: string, m: any) => Promise<void>) {
+    const m = await this.models.use(mode === 'speak' ? 'tts' : 'asr') ?? fail('模型已經無法使用，請到「模型管理」確認'), dir = await mkdtemp(join(tmpdir(), 'director-speech-'));
+    const item = (id: string) => run.task.items.find((i) => i.id === id)!, saving: Promise<void>[] = [];
+    try {
+      const job = join(dir, 'job.json');
+      await writeFile(job, JSON.stringify({ mode, model: m.model, items, ...extra }));
+      for (const i of items) item(i.id).step = '載入語音模型';
+      const r = await runPython(m.python, ['-I', '-X', 'utf8', SCRIPT, job], { signal: run.stop.signal, onLine: (l) => {
+        if (!l.startsWith('@@')) return;
+        const e = JSON.parse(l.slice(2)), t = item(e.id);
+        if (e.event === 'start') Object.assign(t, { state: 'running', step: mode === 'speak' ? '產生人聲' : '找出每個字的時間' });
+        if (e.event === 'fail') Object.assign(t, { state: 'error', step: '', error: e.error });
+        if (e.event === 'done') saving.push(onDone(e.id, e).catch((x) => { Object.assign(t, { state: 'error', step: '', error: message(x) }); }));
+      } });
+      await Promise.all(saving);
+      run.stop.signal.throwIfAborted();
+      if (r.code) { console.error(r.err); throw new AppError(/out of memory/i.test(r.err) ? '顯示卡記憶體不足，請關閉其他使用顯示卡的程式後再試' : `語音程式沒有完成：${r.err.trim().split('\n').at(-1)?.slice(0, 300) || '原因不明'}`); }
+    } finally { m.release(); await rm(dir, { recursive: true, force: true }).catch(() => {}); }
+  }
+
+  async #voices(run: Run, p: Project, shots: Shot[]) {
+    run.stop.signal.throwIfAborted();
+    const out = await mkdtemp(join(tmpdir(), 'director-voice-')), align = await this.models.ready('asr'), folder = run.task.folder, made: { s: Shot; v: VoiceTake }[] = [];
+    try {
+      const kinds = Map.groupBy(shots, (s) => voiceFor(p, s, this.settings()).source), by = Map.groupBy(kinds.get('local') ?? [], (s) => voiceFor(p, s, this.settings()).speaker);
+      await this.#cloud(run, p, kinds.get('cloud') ?? [], align, made);
+      for (const [speaker, L] of by) {
+        // 重新產生時換一個亂數種子，才會得到不同的唸法
+        const items = L.map((s) => ({ id: s.id, text: s.narration, wav: join(out, `${s.id}.wav`), seed: (s.media.voice?.version ?? 0) + 1 }));
+        await this.#speechRun('speak', run, items, { speaker }, async (id) => {
+          const s = L.find((x) => x.id === id)!, wav = await readFile(join(out, `${id}.wav`)), ms = wavMs(wav), version = await this.store.addVoice(folder, id, wav, { source: 'local', speaker, narration: s.narration, ms, ...from(run) });
+          made.push({ s, v: { version } as VoiceTake });
+          Object.assign(run.task.items.find((i) => i.id === id)!, align ? { step: '等待對齊' } : { state: 'done', step: '' });
+        });
+      }
+      if (align && made.length) await this.#align(run, made).catch((e) => { throw new AppError(`人聲已產生，但自動對齊沒有完成（可以手動對齊）：${message(e)}`); });
+    } finally { await rm(out, { recursive: true, force: true }).catch(() => {}); }
+  }
+  /** Azure 會一併回傳逐字時間；少數對不上的詞才需要再用語音辨識對齊 */
+  async #cloud(run: Run, p: Project, shots: Shot[], align: boolean, made: { s: Shot; v: VoiceTake }[]) {
+    let stopped = '';
+    for (const s of shots) {
+      run.stop.signal.throwIfAborted();
+      const t = run.task.items.find((i) => i.id === s.id)!, { speaker } = voiceFor(p, s, this.settings()), readings = readingsIn(s.narration, p.readings);
+      if (stopped) { Object.assign(t, { state: 'error', step: '', error: stopped }); continue; }
+      Object.assign(t, { state: 'running', step: 'Azure 產生人聲' });
+      try {
+        const { wav, auto } = await this.azure.speak(s.narration, speaker, run.stop.signal, readings), ms = wavMs(wav);
+        const version = await this.store.addVoice(run.task.folder, s.id, wav, { source: 'cloud', speaker, narration: s.narration, readings, ms, auto, ...from(run) });
+        if (align && checkMarks(s.narration, cuesOf(s), [], auto, ms)) { made.push({ s, v: { version } as VoiceTake }); t.step = '等待對齊'; } else Object.assign(t, { state: 'done', step: '' });
+      } catch (e) {
+        run.stop.signal.throwIfAborted();
+        // 金鑰、額度或網路有問題時，後面的雲端分鏡也不會成功，不再送出
+        if (this.azure.state.state !== 'ok') stopped = message(e);
+        Object.assign(t, { state: 'error', step: '', error: message(e) });
+      }
+    }
+  }
+  async #align(run: Run, L: { s: Shot; v: VoiceTake }[]) {
+    run.stop.signal.throwIfAborted();
+    const folder = run.task.folder;
+    await this.#speechRun('align', run, L.map(({ s, v }) => ({ id: s.id, text: s.narration, wav: join(this.store.shotDir(folder, s.id), v.file ?? `voice.v${v.version}.wav`) })), {}, async (id, e) => {
+      await this.store.saveAuto(folder, id, L.find((x) => x.s.id === id)!.v.version, e.auto, e.check);
+      Object.assign(run.task.items.find((i) => i.id === id)!, { state: 'done', step: '' });
+    });
+  }
+
+  /** 自動檢查：先一次聽完還沒比對過的人聲，再逐一檢查分鏡 */
+  async #check(run: Run, p: Project, shots: Shot[], look: boolean) {
+    const signal = run.stop.signal, folder = run.task.folder, item = (id: string) => run.task.items.find((i) => i.id === id)!, s = this.settings(), choice = s.tasks.review ?? s.ai;
+    const quiet = shots.filter((x) => x.media.voice && !x.media.voice.stale && !x.media.voice.check), deaf = new Map<string, string>();
+    if (quiet.length) {
+      const why = !(await this.models.ready('asr')) ? '還沒安裝語音辨識模型' : '';
+      if (why) for (const x of quiet) deaf.set(x.id, why);
+      else {
+        for (const x of quiet) deaf.set(x.id, '語音辨識沒有完成');
+        const work = this.#speech.catch(() => {}).then(() => { signal.throwIfAborted(); return this.#speechRun('align', run, quiet.map((x) => ({ id: x.id, text: x.narration, wav: join(this.store.shotDir(folder, x.id), x.media.voice!.file) })), {}, async (id, e) => { const x = quiet.find((y) => y.id === id)!; x.media.voice!.check = e.check; deaf.delete(id); await this.store.saveHeard(folder, id, x.media.voice!.version, e.check); Object.assign(item(id), { state: 'waiting', step: '等待檢查' }); }); });
+        this.#speech = work;
+        await work.catch((e) => { signal.throwIfAborted(); for (const id of deaf.keys()) deaf.set(id, message(e)); });
+        // 聽不出內容時，把原因當成問題列出，不中斷檢查
+        for (const x of quiet) { const i = item(x.id); if (i.state === 'error') { x.media.voice!.check = { match: 0, wrong: '', heard: i.error.split('聽到的是：')[1] ?? '' }; deaf.delete(x.id); Object.assign(i, { state: 'waiting', step: '等待檢查', error: '' }); } }
+      }
+    }
+    const local = this.ai.provider(choice.provider).method === '本機', eye = !look ? '這次沒有勾選' : p.keepAssets && !local ? '專案設定為素材不得上傳雲端' : { ai: this.ai, choice }, queue = [...shots], browser = await launch();
+    try {
+      await Promise.all(Array.from({ length: Math.min(3, shots.length) }, async () => {
+        for (let x = queue.shift(); x && !signal.aborted; x = queue.shift()) {
+          const t = item(x.id); t.state = 'running';
+          try { const r = await inspect({ p, s: x, browser, libDir: this.store.lib.filesDir, signal: AbortSignal.any([signal, AbortSignal.timeout(600000)]), deaf: deaf.get(x.id) ?? '', look: eye, onStep: (m) => { t.step = m; } }); await this.store.saveProof(folder, x.id, renderHash([x], p.snapshot), r); Object.assign(t, { state: 'done', step: '' }); } catch (e) { Object.assign(t, { state: 'error', step: '', error: message(e) }); }
+        }
+      }));
+    } finally { await browser.close(); }
+  }
+
+  async #pictures(run: Run, p: Project, shots: Shot[], note: string) {
+    const s = this.settings(), choice = s.tasks.animation ?? s.ai, model = this.ai.provider(choice.provider).models.find((m) => m.id === choice.model)?.name ?? choice.model, queue = [...shots], signal = run.stop.signal, folder = run.task.folder;
+    let browser: Browser | undefined;
+    try {
+      browser = await launch();
+      const worker = async () => {
+        for (let shot = queue.shift(); shot && !signal.aborted; shot = queue.shift()) {
+          const t: TaskItem = run.task.items.find((i) => i.id === shot!.id)!, cur = shot.media.picture;
+          t.state = 'running'; const began = Date.now();
+          try {
+            const old = note && cur ? await readFile(join(this.store.shotDir(folder, shot.id), cur.file), 'utf8').catch(() => '') : '', ref = !old && p.components.some((c) => c.id === shot!.component) ? await readFile(join(p.path, 'components', `${shot.component}.js`), 'utf8').catch(() => '') : '';
+            const r = await drawShot({ ai: this.ai, choice, browser: browser!, p, shot, note, old, ref, libDir: this.store.lib.filesDir, signal: AbortSignal.any([signal, AbortSignal.timeout(1200000)]), onStep: (x) => { t.step = x; } });
+            await this.store.addPicture(folder, shot.id, r.code, { inputHash: pictureHash(shot), model, note, cues: r.cues, took: Date.now() - began, orderId: run.task.orderId });
+            Object.assign(t, { state: 'done', step: '' });
+          } catch (e) { Object.assign(t, { state: 'error', step: '', error: message(e) }); }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, shots.length) }, worker));
+    } finally { await browser?.close(); }
+  }
+}
+/** 製作時間只在單獨製作一個分鏡時記錄，多個一起做時不準確 */
+const from = (r: Run) => ({ orderId: r.task.orderId, ...(r.task.items.length === 1 && { took: Date.now() - r.task.startedAt }) });
+function fail(m: string): never { throw new AppError(m, 404); }
+const message = (e: unknown) => ((e as Error)?.name === 'TimeoutError' ? '超過 20 分鐘沒有完成，已停止' : e instanceof AiError || e instanceof AppError ? e.message : `發生未預期的錯誤：${(e as Error).message}`);

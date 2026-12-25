@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 影片導演台｜原型</title>
+<style>
+/* 介面採中性灰，讓影片畫面成為唯一的彩色來源，方便判斷顏色 */
+:root {
+  color-scheme: dark;
+  --bg: #191919; --panel: #232323; --raised: #2e2e2e; --line: #3c3c3c; --line-strong: #707070;
+  --text: #eeeeee; --muted: #b0b0b0; --paper: #ededed; --on-paper: #191919;
+  --pending: #e8bd55; --needs: #ff937a; --approved: #84d397;
+  --voice: #8fbdec; --picture: #d9b0e4; --sfx: #e6c385; --music: #8bcfbc;
+  --r: 6px;
+  --sans: "Noto Sans TC", "Microsoft JhengHei UI", "Microsoft JhengHei", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+h1 { font-size: 26px; line-height: 1.3; font-weight: 700; text-wrap: balance; }
+h2 { font-size: 17px; font-weight: 700; line-height: 1.4; }
+h3 { font-size: 15px; font-weight: 700; }
+a { color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+main:focus-visible { outline: none; }
+.skip { position: absolute; left: -999px; } .skip:focus { left: 8px; top: 8px; z-index: 50; background: var(--paper); color: var(--on-paper); padding: 8px 12px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.muted { color: var(--muted); } .small { font-size: 13px; } .tc { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 13px; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .between { justify-content: space-between; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; } .stack.lg { gap: 24px; } .stack.sm { gap: 6px; }
+.grow { flex: 1; min-width: 0; } .wrap { overflow-wrap: anywhere; }
+
+/* 按鈕與表單 */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 5px 14px; border: 1px solid var(--line-strong); border-radius: var(--r); background: transparent; cursor: pointer; text-decoration: none; white-space: nowrap; transition: background .15s; }
+.btn:hover { background: var(--raised); } .btn:active { background: #3a3a3a; }
+.btn.pri { background: var(--paper); border-color: var(--paper); color: var(--on-paper); font-weight: 700; } .btn.pri:hover { background: #fff; }
+.btn.sm { min-height: 30px; padding: 2px 10px; font-size: 13px; } .btn.ghost { border-color: transparent; } .btn.icon { padding: 0; width: 34px; min-height: 34px; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+input[type=text], input[type=search], input[type=password], input[type=number], select, textarea { width: 100%; min-height: 36px; padding: 6px 10px; background: var(--bg); border: 1px solid var(--line-strong); border-radius: var(--r); }
+textarea { resize: vertical; line-height: 1.7; } select { cursor: pointer; }
+input:read-only, textarea:read-only { border-style: dashed; color: var(--muted); }
+input[type=checkbox], input[type=radio] { width: 17px; height: 17px; accent-color: var(--paper); margin: 0; flex: none; }
+.field { display: grid; gap: 4px; } .field > span, legend { font-size: 13px; color: var(--muted); }
+.check { display: flex; gap: 8px; align-items: center; min-height: 30px; cursor: pointer; }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+/* 骨架 */
+.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 8px 20px; background: var(--bg); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.brand { font-weight: 700; font-size: 17px; text-decoration: none; display: flex; align-items: center; gap: 8px; }
+.top nav { display: flex; gap: 2px; } .top nav a { padding: 5px 12px; text-decoration: none; border-radius: var(--r); color: var(--muted); } .top nav a:hover { color: var(--text); } .top nav a[aria-current] { color: var(--text); background: var(--raised); }
+.ai { margin-left: auto; display: flex; align-items: center; gap: 8px; } .ai select { width: auto; min-height: 34px; padding: 3px 8px; font-size: 13px; max-width: 180px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #8a8a8a; flex: none; } .dot.ok { background: var(--approved); } .dot.login { background: var(--pending); } .dot.down { background: var(--needs); }
+.proto { font-size: 13px; padding: 5px 20px; background: #2b2820; color: #ecdcb4; }
+.shell { display: grid; grid-template-columns: 212px minmax(0, 1fr); align-items: start; }
+.side { position: sticky; top: 56px; padding: 18px 10px; border-right: 1px solid var(--line); min-height: calc(100vh - 56px); }
+.side .pname { padding: 0 10px 12px; } .side .grp { font-size: 13px; color: var(--muted); padding: 12px 10px 4px; }
+.side a { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: var(--r); text-decoration: none; color: #d2d2d2; }
+.side a:hover { background: var(--panel); } .side a[aria-current] { background: var(--raised); color: #fff; font-weight: 700; }
+.side .mk { width: 18px; text-align: center; font-family: var(--mono); font-size: 13px; color: var(--muted); } .side .mk.done { color: var(--approved); }
+main { padding: 26px 28px 72px; min-width: 0; max-width: 1560px; outline: none; }
+.home { max-width: 1240px; margin: 0 auto; }
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; } .head p { color: var(--muted); max-width: 62ch; margin-top: 4px; }
+.panel { background: var(--panel); border-radius: var(--r); padding: 18px; }
+.cols { display: grid; gap: 20px; } .cols > *, .proof > * { min-width: 0; } .c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .main-side { grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+.note { border-left: 3px solid var(--pending); background: var(--panel); padding: 10px 14px; } .note.bad { border-color: var(--needs); } .note.good { border-color: var(--approved); }
+
+/* 狀態 */
+.st { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; white-space: nowrap; } .st svg { width: 14px; height: 14px; flex: none; }
+.st.pending { color: var(--pending); } .st.needs { color: var(--needs); } .st.approved { color: var(--approved); }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; } .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; cursor: pointer; color: var(--muted); } .tabs button:hover { color: var(--text); } .tabs button[aria-pressed=true] { color: #fff; border-color: #fff; font-weight: 700; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r); overflow: hidden; } .seg button { background: none; border: 0; border-right: 1px solid var(--line-strong); padding: 5px 11px; min-height: 34px; cursor: pointer; white-space: nowrap; } .seg button:last-child { border: 0; } .seg button:hover { background: var(--raised); } .seg button[aria-pressed=true] { background: var(--raised); box-shadow: inset 0 -2px 0 currentColor; }
+
+/* 專案列表 */
+.plist { display: grid; gap: 2px; } .proj { display: grid; grid-template-columns: 168px minmax(0, 1fr) 190px 150px auto; gap: 20px; align-items: center; padding: 14px; background: var(--panel); } .proj:first-child { border-radius: var(--r) var(--r) 0 0; } .proj:last-child { border-radius: 0 0 var(--r) var(--r); } .proj:hover { background: #292929; } .proj a.t { font-size: 17px; font-weight: 700; text-decoration: none; } .proj a.t:hover { text-decoration: underline; }
+.bar { height: 5px; background: #474747; border-radius: 3px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--paper); }
+
+/* 畫面與播放器 */
+.fr { display: block; width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 3px; }
+.stage { position: relative; background: #000; line-height: 0; border-radius: var(--r) var(--r) 0 0; overflow: hidden; } .stage .fr { border-radius: 0; } .stage.pick { cursor: crosshair; touch-action: none; }
+.region { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgb(0 0 0 / .45); pointer-events: none; }
+.sub { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 20px; text-align: center; line-height: 1.5; font-size: 16px; background: rgb(0 0 0 / .72); }
+.ctl { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--raised); border-radius: 0 0 var(--r) var(--r); } .ctl input[type=range] { flex: 1; min-width: 60px; accent-color: var(--paper); }
+.strip { position: relative; display: flex; gap: 3px; overflow-x: auto; padding-bottom: 6px; } .strip a, .strip button { flex: var(--d) 0 104px; min-width: 104px; text-align: left; text-decoration: none; background: var(--panel); border: 0; border-top: 3px solid var(--c, #777); padding: 6px; cursor: pointer; } .strip a:hover, .strip button:hover { background: var(--raised); } .strip .approved { --c: var(--approved); } .strip .needs { --c: var(--needs); } .strip .pending { --c: var(--pending); } .strip [aria-current] { background: #3b3b3b; }
+.strip .fr { margin-bottom: 4px; }
+
+/* 分鏡 */
+.shots { display: grid; gap: 10px; } .shot { display: grid; grid-template-columns: 210px minmax(0, 1fr) auto; gap: 18px; padding: 14px; background: var(--panel); border-radius: var(--r); align-items: start; } .shot.drag { opacity: .45; } .shot.over { box-shadow: 0 -3px 0 #fff; }
+.spec { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 2px 10px; } .spec dt { color: var(--muted); font-size: 13px; line-height: 1.85; }
+.src { font-size: 13px; } .src a { text-underline-offset: 3px; }
+
+/* 講稿 */
+.para { display: grid; grid-template-columns: 74px minmax(0, 1fr) 128px; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); } .para textarea { font-size: 17px; min-height: 66px; }
+.rule { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); } .rule svg { width: 16px; height: 16px; margin-top: 4px; }
+
+/* 校對台 */
+.proof { display: grid; grid-template-columns: 236px minmax(0, 1fr) 372px; gap: 16px; align-items: start; }
+.plist2 { position: relative; display: grid; gap: 2px; max-height: 74vh; overflow: auto; } .plist2 > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; background: var(--panel); } .plist2 > div.on { background: #3b3b3b; } .plist2 .pick { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 9px; align-items: center; background: none; border: 0; padding: 7px; text-align: left; cursor: pointer; } .plist2 .mv { display: grid; align-content: center; } .plist2 .mv button { background: none; border: 0; width: 28px; height: 26px; cursor: pointer; color: var(--muted); } .plist2 .mv button:hover { color: #fff; } .plist2 .mv button:disabled { opacity: .3; }
+.panel { min-width: 0; } .trk { display: grid; grid-template-columns: 92px minmax(0, 1fr) 76px; gap: 10px; align-items: center; padding: 5px 0; } .trk .clip { min-height: 32px; padding: 5px 10px; border-radius: 3px; background: color-mix(in srgb, var(--k) 24%, #1d1d1d); border-left: 3px solid var(--k); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .trk select { min-height: 30px; padding: 2px 6px; font-size: 13px; }
+.chat { display: grid; gap: 10px; max-height: 44vh; overflow: auto; } .msg { padding: 9px 12px; background: var(--raised); border-radius: var(--r); } .msg.me { background: #3a3a3a; margin-left: 28px; } .msg img { max-width: 120px; display: block; margin-top: 6px; border-radius: 3px; }
+.order { background: #f3f1ea; color: #1d1d1d; padding: 13px; border-radius: 3px; display: grid; gap: 9px; } .order .muted { color: #56524a; } .order .btn { border-color: #6f6a5f; } .order .btn:hover { background: #e2dfd4; } .order .btn.pri { background: #1d1d1d; border-color: #1d1d1d; color: #fff; } .order del { color: #8d2a1a; } .order ins { color: #14592c; text-decoration: none; font-weight: 700; } .order .warn { color: #7a4300; }
+
+/* 手動對齊旁白 */
+.wave { position: relative; height: 132px; padding-top: 32px; background: #161616; border-radius: 3px; cursor: pointer; touch-action: none; } .wave svg { display: block; width: 100%; height: 100px; fill: var(--voice); opacity: .75; }
+#al-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; pointer-events: none; }
+.mk0 { position: absolute; top: 0; bottom: 0; width: 24px; margin-left: -12px; padding: 0; background: linear-gradient(to right, transparent 11px, var(--line-strong) 11px 13px, transparent 13px); border: 0; cursor: ew-resize; touch-action: none; } .mk0 span { position: absolute; left: 50%; top: 2px; transform: translateX(-50%); padding: 1px 6px; font-size: 13px; line-height: 1.5; white-space: nowrap; background: var(--line); border-radius: 3px; } .mk0:not(.key) span { display: none; } .mk0:is(:hover, :focus, .bad) { z-index: 2; } .mk0:is(:hover, :focus, .bad) span { display: block; } .mk0.key { z-index: 1; background: linear-gradient(to right, transparent 11px, var(--pending) 11px 13px, transparent 13px); } .mk0.key span { background: var(--pending); color: #191919; } .mk0.bad span { background: var(--needs); color: #191919; }
+.wl { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; } .wi { display: grid; gap: 4px; padding: 8px 10px; background: var(--raised); border-radius: var(--r); border: 1px solid transparent; } .wi.next { border-color: #fff; } .wi.bad { border-color: var(--needs); } .wi b { font-size: 13px; font-weight: 400; color: var(--pending); margin-left: 6px; }
+#al-stage .sub { font-size: 13px; padding: 5px 10px; } .sub mark { background: var(--pending); color: #191919; padding: 0 2px; border-radius: 2px; }
+
+/* 設定與其他 */
+.sw { display: flex; height: 34px; border-radius: 3px; overflow: hidden; } .sw i { flex: 1; }
+.card { background: var(--panel); border-radius: var(--r); padding: 14px; border: 2px solid transparent; display: grid; gap: 10px; align-content: start; text-align: left; } button.card { cursor: pointer; } button.card:hover { background: #2a2a2a; } .card[aria-pressed=true], .card.on { border-color: #fff; }
+.pic { background: #cfd8dc; border-radius: 3px; display: block; width: 100%; }
+table { width: 100%; border-collapse: collapse; } th { text-align: left; font-weight: 400; font-size: 13px; color: var(--muted); } th, td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.li { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
+pre.doc { white-space: pre-wrap; font: 14px/1.75 var(--sans); margin: 0; background: #f3f1ea; color: #1d1d1d; padding: 24px; border-radius: 3px; overflow-wrap: anywhere; }
+pre.tree { font: 13px/1.8 var(--mono); margin: 0; overflow: auto; }
+.empty { padding: 36px 20px; text-align: center; background: var(--panel); border-radius: var(--r); display: grid; gap: 12px; justify-items: center; }
+dialog { width: min(600px, calc(100vw - 32px)); max-height: 86vh; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--text); padding: 22px; } dialog::backdrop { background: rgb(0 0 0 / .65); } dialog .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--paper); color: var(--on-paper); padding: 10px 18px; border-radius: var(--r); max-width: min(620px, 90vw); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 60; } #toast.on { opacity: 1; }
+
+@media (max-width: 1320px) { .proof { grid-template-columns: 210px minmax(0, 1fr); } .proof > :last-child { grid-column: 1 / -1; } }
+@media (max-width: 1040px) { .main-side, .c3 { grid-template-columns: minmax(0, 1fr); } .proj { grid-template-columns: 130px minmax(0, 1fr) auto; } .proj .hide { display: none; } .shot { grid-template-columns: 150px minmax(0, 1fr); } .shot > :last-child { grid-column: 1 / -1; } }
+@media (max-width: 780px) { .shell { grid-template-columns: minmax(0, 1fr); } .side { position: static; min-height: 0; display: flex; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--line); } .side .grp, .side .pname { display: none; } .side nav { display: flex; } .side a { white-space: nowrap; } main { padding: 18px 14px 60px; } .c2, .proof, .shot, .para { grid-template-columns: minmax(0, 1fr); } .proj { grid-template-columns: minmax(0, 1fr); } .ai { margin-left: 0; flex-wrap: wrap; } .top { position: static; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要內容</a>
+<div id="app"></div>
+<dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script>
+/* 原型用的示範資料。連線狀態、算圖結果皆為模擬；「天空」專案引用的出處為真實網頁。 */
+window.SEED = (function () {
+  const EXPR = ['平常', '微笑', '驚訝', '思考', '嚴肅'];
+
+  const characters = [
+    { id: 'guang', look: 'guang', name: '阿光', role: '講解員', desc: '短黑髮、藍綠色外套、米白內搭，親切但不浮誇。', voice: '本機 TTS・沉穩男聲', forbid: '不可更換外套顏色', expressions: EXPR.slice() },
+    { id: 'bo', look: 'bo', name: '小波', role: '提問者', desc: '棕色長髮、芥末黃外套，負責替觀眾發問。', voice: '雲端 TTS・明亮女聲', forbid: '不可出現專業術語', expressions: EXPR.slice() },
+    { id: 'dun', look: 'dun', name: '阿盾', role: '資安同事', desc: '灰短髮、靛藍外套，語氣冷靜。', voice: '自己錄音', forbid: '不可表現恐嚇語氣', expressions: ['平常', '思考', '嚴肅'] },
+  ];
+
+  const styles = [
+    { id: 'flat', name: '晴空扁平', use: '專業知識教學', palette: { main: '#3f97e8', light: '#bfe3fb', deep: '#1d3f73', paper: '#f3efe4', accent: '#ffd76a' }, look: '扁平向量、乾淨色塊、少量紋理', light: '明亮均勻，陰影少', camera: '平視，緩慢推近', transition: '同方向滑動', forbid: '寫實人臉、畫面內嵌文字' },
+    { id: 'notice', name: '沉穩公告', use: '工作宣導片', palette: { main: '#5f7f8f', light: '#d5e0e2', deep: '#263843', paper: '#f1f1ec', accent: '#e28b4b' }, look: '低彩度、幾何構圖', light: '柔和側光', camera: '固定鏡位', transition: '直接切換', forbid: '誇張表情、閃爍' },
+    { id: 'screen', name: '清楚操作', use: '系統操作教學片', palette: { main: '#4f8f7a', light: '#d9ece4', deep: '#1f4438', paper: '#ffffff', accent: '#f2b632' }, look: '實際錄影，重點放大', light: '不加濾鏡', camera: '跟隨游標放大', transition: '淡入淡出', forbid: '用動畫假造的系統畫面' },
+  ];
+
+  const fonts = [
+    { id: 'jhenghei', name: '微軟正黑體', family: "'Microsoft JhengHei UI','Microsoft JhengHei','Noto Sans TC',sans-serif", license: 'Windows 內建字體，不隨 APP 散布' },
+    { id: 'noto', name: 'Noto Sans TC', family: "'Noto Sans TC','Microsoft JhengHei',sans-serif", license: 'SIL OFL，可商用' },
+    { id: 'kai', name: '標楷體', family: "DFKai-SB,BiauKai,'標楷體',serif", license: '授權未填' },
+    { id: 'ming', name: '新細明體', family: "PMingLiU,'新細明體',serif", license: '授權未填' },
+  ];
+
+  const audio = [
+    { id: 'm1', kind: 'music', name: '晨間散步', mood: '輕快', len: '2:14', bpm: 96, license: '自製', tone: [262, 330, 392, 523] },
+    { id: 'm2', kind: 'music', name: '安靜的課堂', mood: '平穩', len: '3:02', bpm: 78, license: '自製', tone: [220, 262, 330, 262] },
+    { id: 'm3', kind: 'music', name: '傍晚', mood: '溫暖', len: '1:48', bpm: 70, license: '', tone: [196, 247, 294, 370] },
+    { id: 's1', kind: 'sfx', name: '光線劃過', mood: '轉場', len: '0:01', license: '自製', tone: [660, 990] },
+    { id: 's2', kind: 'sfx', name: '輕彈', mood: '強調', len: '0:01', license: '自製', tone: [880] },
+    { id: 's3', kind: 'sfx', name: '數字跳出', mood: '強調', len: '0:01', license: '', tone: [523, 784] },
+  ];
+
+  const EFFORT = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const providers = [
+    { id: 'claude-cli', name: 'Claude Code', method: '月租', state: 'ok', note: '使用你自己登入的官方 CLI，APP 不保存帳密', models: ['Claude Opus 5.6', 'Claude Sonnet 5.6', 'Claude Haiku 5.5', 'Claude Fable 5.2'], efforts: EFFORT },
+    { id: 'codex-cli', name: 'Codex CLI', method: '月租', state: 'login', note: '使用條款尚未查證，啟用前請確認', models: ['依 CLI 設定'], efforts: [] },
+    { id: 'claude-api', name: 'Claude API', method: 'API KEY', state: 'none', note: '金鑰存入 Windows 認證管理員', models: ['Claude Opus 5.6', 'Claude Sonnet 5.6', 'Claude Haiku 5.5', 'Claude Fable 5.2'], efforts: EFFORT },
+    { id: 'ollama', name: 'Ollama', method: '本機', state: 'down', note: '文字模型，不需網路', models: ['依本機已下載模型'], efforts: [] },
+  ];
+
+  const RAY = 'https://en.wikipedia.org/wiki/Rayleigh_scattering';
+  const AIR = 'https://en.wikipedia.org/wiki/Air_mass_(astronomy)';
+  const NASA = 'https://spaceplace.nasa.gov/blue-sky/en/';
+  const G = (e) => [{ id: 'guang', look: 'guang', expression: e }];
+  const B = (e) => [{ id: 'bo', look: 'bo', expression: e }];
+
+  function shot(o) {
+    return Object.assign({
+      visualType: '程式動畫', overlay: [], characters: [], sources: [], pos: ['left', 70], fx: {},
+      sfx: { name: '（無）', vol: -12 }, music: { name: '晨間散步', vol: -20 },
+      storyboardStatus: 'pending', proofStatus: 'pending', reason: '', proofReason: '',
+    }, o);
+  }
+
+  const skyShots = [
+    shot({ id: 'S01', ch: 'c1', dur: 6, scene: 'open', summary: '晴空下，阿光站在草地上，陽光被空氣撒開', subject: '太陽射出的白光', from: '左上角的太陽', to: '四個氣體分子，再往四周散開', how: '光線依序射出，碰到分子後變成藍色向外擴散；鏡頭固定', narration: '天空是藍的，因為空氣把陽光裡的藍光，撒向四面八方。', overlay: ['天空為什麼是藍的'], pos: ['mid', 292], characters: G('微笑'), sources: [{ claim: '空氣會把藍光散射到各個方向', url: NASA, quote: 'NASA Space Place：Why Is the Sky Blue?', calc: '', verified: true }], sfx: { name: '光線劃過', vol: -10 }, storyboardStatus: 'approved', proofStatus: 'approved' }),
+    shot({ id: 'S02', ch: 'c1', dur: 8, scene: 'prism', summary: '白光穿過三稜鏡，展開成彩色光帶', subject: '一道白光', from: '畫面左側', to: '右側，展開成七色光帶', how: '等速進入稜鏡，離開後逐漸張開；鏡頭固定', narration: '陽光看起來是白的，其實混著從紅到紫的各種顏色。', overlay: ['白光混著所有顏色'], pos: ['left', 62], sources: [{ claim: '陽光由多種顏色組成', url: NASA, quote: 'NASA Space Place：Why Is the Sky Blue?', calc: '', verified: true }], storyboardStatus: 'approved' }),
+    shot({ id: 'S03', ch: 'c1', dur: 9, scene: 'hit', summary: '紅光直直通過，藍光撞上分子後散開', subject: '紅色與藍色兩道光波', from: '左側太陽', to: '紅光到右側邊緣；藍光停在中央分子後向八方散開', how: '兩道同時出發，紅光不轉彎，藍光碰撞後放射', narration: '光進入大氣，會撞上比它的波長小得多的氣體分子，然後被彈往各個方向。', sources: [{ claim: '遠小於波長的粒子造成散射', url: RAY, quote: 'Wikipedia：Rayleigh scattering', calc: '', verified: true }], sfx: { name: '輕彈', vol: -12 }, storyboardStatus: 'approved' }),
+    shot({ id: 'S04', ch: 'c1', dur: 9, scene: 'bars', summary: '紅光與藍光的散射程度，用兩根長條比較', subject: '兩根長條', from: '底線', to: '紅色 1 份、藍色 5.9 份的高度', how: '同時往上長，藍色超越紅色後停住', narration: '波長越短，彈開得越厲害。藍光被散開的程度，大約是紅光的 5.9 倍。', overlay: ['5.9 倍', '藍光 450 nm 與紅光 700 nm 相比'], pos: ['right', 120], sources: [{ claim: '藍光 450 nm 的散射約為紅光 700 nm 的 5.9 倍', url: RAY, quote: 'inversely proportional to the fourth power of the wavelength', calc: '(700 ÷ 450)⁴ ≈ 5.86，取 5.9', verified: true }], sfx: { name: '數字跳出', vol: -10 }, storyboardStatus: 'approved' }),
+    shot({ id: 'S05', ch: 'c1', dur: 8, scene: 'lookup', summary: '阿光抬頭，藍光從天空各處進到眼睛', subject: '九道藍光', from: '天空半圓形的各個位置', to: '阿光的眼睛', how: '由左到右依序飛入', narration: '所以不管你往哪裡看，都有藍光從那個方向進到眼睛。', characters: G('驚訝'), sources: [{ claim: '各方向的天空都有散射的藍光', url: RAY, quote: 'Wikipedia：Rayleigh scattering', calc: '', verified: true }], storyboardStatus: 'approved' }),
+    shot({ id: 'S06', ch: 'c2', dur: 9, scene: 'path', summary: '同一位觀測者，比較正午與傍晚的光線路徑', subject: '兩道光線', from: '頭頂的太陽、地平線的太陽', to: '同一位觀測者', how: '先畫正午的短線，再畫傍晚的長線', narration: '到了傍晚，陽光斜著穿過大氣，走的路大約是正午的 40 倍。', overlay: ['約 40 倍'], pos: ['right', 150], sources: [{ claim: '地平線的大氣路徑約為正午的 40 倍', url: AIR, quote: 'approximately 38 at the horizon', calc: '', verified: false }], storyboardStatus: 'needs', reason: '數字和出處不符，請依出處修正。' }),
+    shot({ id: 'S07', ch: 'c2', dur: 8, scene: 'sunset', summary: '夕陽下，藍光半路消失，紅光抵達', subject: '藍光與紅光', from: '左側夕陽', to: '藍光在途中淡出；紅光到阿光身邊', how: '同時出發，藍光逐漸變淡，太陽緩緩下沉', narration: '這麼長的路上，藍光早就散光了，留下來的就是橘紅色。', overlay: ['紅光留到最後'], pos: ['left', 62], characters: G('平常'), sources: [{ claim: '夕陽偏紅是因為藍、紫光已被散射掉', url: RAY, quote: 'Wikipedia：Rayleigh scattering', calc: '', verified: true }], music: { name: '傍晚', vol: -18 }, storyboardStatus: 'approved' }),
+    shot({ id: 'S08', ch: 'c3', dur: 8, scene: 'violet', summary: '小波看著更短的紫光波，提出疑問', subject: '藍、紫兩道光波', from: '畫面左側', to: '小波面前', how: '藍光先到，紫光隨後，波形更密', narration: '紫光的波長更短，天空為什麼不是紫色的？', overlay: ['為什麼不是紫色？'], pos: ['left', 272], characters: B('思考'), storyboardStatus: 'approved' }),
+    shot({ id: 'S09', ch: 'c3', dur: 10, scene: 'eye', summary: '眼睛對各種顏色的感受，紫色最低', subject: '五根色條與眼睛', from: '底線；眼睛半閉', to: '各自高度；眼睛張開', how: '色條先長出，眼睛再張開', narration: '因為陽光裡的紫光本來就比較少，我們的眼睛對紫光也比較不敏感。', sources: [{ claim: '人眼對紫光較不敏感，陽光中的紫光也少於藍光', url: RAY, quote: 'human vision is less sensitive to violet wavelengths', calc: '', verified: true }], storyboardStatus: 'pending' }),
+    shot({ id: 'S10', ch: 'c3', dur: 7, scene: 'sea', summary: '阿光來到海邊，帶出下一集', subject: '海浪', from: '畫面左側', to: '右側', how: '緩慢起伏，鏡頭固定', narration: '那麼，大海的藍也是同一個原因嗎？下一集揭曉。', overlay: ['下一集：海的藍'], pos: ['right', 176], characters: G('微笑'), storyboardStatus: 'approved' }),
+  ];
+
+  const bounds = () => ({
+    never: ['定稿講稿只能經由我確認的修改單更動', '沒有出處的數字不得進入成片', '不得出現真實人物的臉'],
+    free: ['鏡頭運動與轉場', '比喻與示意動畫', '音效的時間點'],
+    rules: ['旁白語速以每秒 4.5 字估算'],
+  });
+
+  const base = (o) => Object.assign({
+    characters: [], style: null, fonts: null, script: false, chapters: [{ id: 'c1', name: '第一章', state: 'pending' }], shots: [],
+    samplePassed: false, film: null, bounds: bounds(), notes: [], chat: [], versions: [], handoff: null, assets: [],
+  }, o);
+
+  const F = { title: 'noto', body: 'noto', number: 'noto' };
+  const projects = [
+    base({
+      id: 'sky', name: '天空為什麼是藍的', type: '專業知識教學', updated: '2026-12-24 21:40', folder: '2026-天空為什麼是藍的',
+      characters: ['guang', 'bo'], style: 'flat', fonts: { ...F }, script: true,
+      chapters: [{ id: 'c1', name: '白天的藍', state: 'pending' }, { id: 'c2', name: '傍晚的紅', state: 'pending' }, { id: 'c3', name: '為什麼不是紫色', state: 'pending' }],
+      shots: skyShots,
+      notes: [{ t: 27, shot: 'S04', text: '數字出現時停久一點', at: '12-24 21:12' }],
+      versions: [{ id: 'v1', name: '講稿定稿', note: '七條講稿規則檢查完成', at: '2026-12-23 20:05', snap: null }],
+      handoff: { at: '2026-12-24 21:40', step: 'storyboard', next: 'S06 的數字與出處不符，先修正再審核 S09。' },
+      assets: [{ name: '開場構圖.png', kind: '圖片', size: '2.1 MB' }, { name: '光線路徑_手稿.jpg', kind: '圖片', size: '840 KB' }, { name: '求證筆記.md', kind: '文件', size: '6 KB' }],
+    }),
+    base({
+      id: 'phish', name: '三步驟辨識釣魚信', type: '工作宣導片', updated: '2026-12-22 17:18', folder: '2026-三步驟辨識釣魚信',
+      characters: ['dun'], style: 'notice', fonts: { ...F },
+      shots: [
+        shot({ id: 'S01', ch: 'c1', dur: 7, scene: 'mail', summary: '收件匣中，可疑信件被框起來', subject: '紅色外框', from: '信件左上角', to: '繞信件一圈', how: '沿邊線畫出', narration: '點連結之前，先看清楚是誰寄來的。', overlay: ['先看寄件人'], pos: ['mid', 300], music: { name: '安靜的課堂', vol: -20 } }),
+        shot({ id: 'S02', ch: 'c1', dur: 7, scene: 'blank', summary: '', subject: '', from: '', to: '', how: '', narration: '再把游標移到連結上，確認真正的網址。', music: { name: '安靜的課堂', vol: -20 } }),
+      ],
+    }),
+    base({
+      id: 'leave', name: '請假系統操作教學', type: '系統操作教學片', updated: '2026-12-18 10:02', folder: '2026-請假系統操作教學',
+      style: 'screen', fonts: { ...F },
+      shots: [shot({ id: 'S01', ch: 'c1', dur: 8, scene: 'ui', visualType: '螢幕錄影', summary: '在請假頁面按下送出', subject: '滑鼠游標', from: '畫面右下', to: '「送出」按鈕', how: '移動後點一下，按鈕變深', narration: '填好日期之後，按下送出就完成申請。', overlay: ['按下送出'], pos: ['right', 280], music: { name: '安靜的課堂', vol: -22 } })],
+    }),
+  ];
+
+  const templates = [
+    { id: 't1', name: '專業知識教學', builtin: true, style: 'flat', fonts: { ...F }, structure: ['先講結論', '拆解原因', '用動畫示範', '常見疑問', '下一步'], bounds: bounds() },
+    { id: 't2', name: '工作宣導片', builtin: true, style: 'notice', fonts: { ...F }, structure: ['先講要做什麼', '不做會怎樣', '三個步驟', '找誰協助'], bounds: bounds() },
+    { id: 't3', name: '系統操作教學片', builtin: true, style: 'screen', fonts: { ...F }, structure: ['完成後的樣子', '從哪裡進入', '逐步操作', '常見錯誤'], bounds: { ...bounds(), never: ['系統畫面只能用螢幕錄影，不可用動畫假造', '錄影不得出現真實個資'] } },
+  ];
+
+  const jobs = [
+    ['寫稿與改寫', 'claude-cli'], ['拆分鏡', 'claude-cli'], ['撰寫動畫程式', 'claude-cli'], ['自動檢查', 'claude-cli'],
+  ].map(([name, provider]) => ({ name, provider }));
+
+  const voices = [
+    { name: '自己錄音', need: '麥克風', state: 'ok', label: '可使用', note: '任何電腦都能用' },
+    { name: '雲端 TTS', need: '網路、API KEY', state: 'none', label: '未設定', note: '不需要獨立顯卡' },
+    { name: '本機 TTS', need: '建議有獨立顯卡', state: 'none', label: '未安裝', note: '選配元件，需要時才另外安裝' },
+  ];
+
+  // 大小與授權於 2026-12-25 查自 Hugging Face 官方頁面
+  const HF = 'https://huggingface.co/';
+  const models = [
+    { id: 'qwen3-tts-1.7b', kind: 'tts', name: 'Qwen3-TTS 1.7B CustomVoice', use: '內建中文聲音，不需要聲音樣本', lang: '中文、英文等 10 種語言', gpu: '建議有獨立顯卡', size: 4.52, license: 'Apache 2.0', url: HF + 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice' },
+    { id: 'kokoro-82m-zh', kind: 'tts', name: 'Kokoro 82M 中文版', use: '體積最小的中文 TTS', lang: '中文、英文', gpu: '官方未註明', size: 0.39, license: 'Apache 2.0', url: HF + 'hexgrad/Kokoro-82M-v1.1-zh' },
+    { id: 'whisper-turbo', kind: 'asr', name: 'faster-whisper large-v3-turbo', use: '辨識較準，適合正式使用', lang: '中文等多種語言', gpu: '非必要；沒有時較慢', size: 1.62, license: 'MIT', url: HF + 'dropbox-dash/faster-whisper-large-v3-turbo' },
+    { id: 'whisper-small', kind: 'asr', name: 'faster-whisper small', use: '體積小，適合一般筆電', lang: '中文等多種語言', gpu: '非必要', size: 0.49, license: 'MIT', url: HF + 'Systran/faster-whisper-small', state: 'broken' },
+  ].map((m) => ({ state: 'none', pct: 0, path: '', ...m }));
+  const places = [{ path: '文件\\導演台模型', free: 96 }, { path: '隨身碟\\導演台模型', free: 3 }];
+
+  return { models, places, voices, characters, styles, fonts, audio, providers, projects, templates, jobs, shot, base, EXPR };
+})();
+</script>
+<script>
+/* 場景繪製：每個分鏡都是一段只由時間 t 決定畫面的程式動畫。
+   scene(shot, t, palette) 回傳 640x360 的 SVG 內容，t 為 0..1 的分鏡進度。 */
+(function () {
+  const TAU = Math.PI * 2;
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const ease = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
+  const seg = (t, a, b) => ease((t - a) / (b - a)); // 取 a..b 這段時間的進度
+  const f = (n) => n.toFixed(1);
+
+  const RED = '#ff6b57', BLUE = '#4aa8ff', VIOLET = '#a77bff';
+
+  /* 沿直線前進的光波 */
+  function wave(x1, y1, x2, y2, o) {
+    const { amp = 7, len = 26, color = BLUE, phase = 0, prog = 1, w = 3, op = 1 } = o;
+    const L = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / L, uy = (y2 - y1) / L;
+    const end = L * clamp(prog);
+    if (end < 2) return '';
+    const n = Math.max(2, Math.round(end / 3));
+    let d = '';
+    for (let i = 0; i <= n; i++) {
+      const s = (end * i) / n, a = amp * Math.sin((s / len) * TAU - phase);
+      d += (i ? 'L' : 'M') + f(x1 + ux * s - uy * a) + ' ' + f(y1 + uy * s + ux * a);
+    }
+    return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>`;
+  }
+
+  const rect = (fill) => `<rect width="640" height="360" fill="${fill}"/>`;
+  function sky(id, a, b) {
+    return `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs>${rect(`url(#${id})`)}`;
+  }
+  const sun = (x, y, r, c = '#ffd76a') =>
+    `<circle cx="${f(x)}" cy="${f(y)}" r="${r * 1.5}" fill="${c}" opacity=".22"/><circle cx="${f(x)}" cy="${f(y)}" r="${r}" fill="${c}"/>`;
+  const mol = (x, y, r = 11) =>
+    `<circle cx="${x - r * 0.55}" cy="${y}" r="${r}" fill="#dfe9f2"/><circle cx="${x + r * 0.55}" cy="${y}" r="${r}" fill="#b9cbdb"/>`;
+
+  /* ---------- 虛擬角色 ---------- */
+  const LOOKS = {
+    guang: { skin: '#f1c7a3', hair: '#2f2a28', coat: '#2f7f86', shirt: '#f4efe4', long: false },
+    bo: { skin: '#e9b48d', hair: '#6b3f2a', coat: '#d99a2b', shirt: '#fff7e6', long: true },
+    dun: { skin: '#f3cfb0', hair: '#4b4f57', coat: '#4d5b8c', shirt: '#eef1f8', long: false },
+  };
+  function face(expr) {
+    const ink = '#2a2322';
+    const brow = (l, r) => `<path d="M-22 ${l[0]}L-9 ${l[1]}M9 ${r[0]}L22 ${r[1]}" stroke="${ink}" stroke-width="3" stroke-linecap="round" fill="none"/>`;
+    const eyes = (r, dx = 0, dy = 0) => `<circle cx="${-15 + dx}" cy="${-1 + dy}" r="${r}" fill="${ink}"/><circle cx="${15 + dx}" cy="${-1 + dy}" r="${r}" fill="${ink}"/>`;
+    const mouth = (d, fill = 'none') => `<path d="${d}" fill="${fill}" stroke="${ink}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+    switch (expr) {
+      case '微笑': return brow([-13, -15], [-15, -13]) + `<path d="M-20 0Q-15 -7 -10 0M10 0Q15 -7 20 0" stroke="${ink}" stroke-width="3.2" stroke-linecap="round" fill="none"/>` + mouth('M-12 13Q0 26 12 13Z', '#fff');
+      case '驚訝': return brow([-19, -21], [-21, -19]) + eyes(5.4) + `<ellipse cx="0" cy="19" rx="6" ry="8" fill="${ink}"/>`;
+      case '思考': return brow([-13, -17], [-19, -16]) + eyes(4, 4, -4) + mouth('M-4 18Q3 14 10 17');
+      case '嚴肅': return brow([-15, -10], [-10, -15]) + eyes(3.6) + mouth('M-9 18L9 18');
+      default: return brow([-13, -14], [-14, -13]) + eyes(4) + mouth('M-8 16Q0 20 8 16');
+    }
+  }
+  function figure(look, expr, x, y, s = 1) {
+    const k = LOOKS[look] || LOOKS.guang;
+    const back = k.long ? `<path d="M-42 -6C-46 -58 46 -58 42 -6L44 40Q0 52 -44 40Z" fill="${k.hair}"/>` : '';
+    const fringe = k.long
+      ? `<path d="M-39 -8C-38 -52 38 -52 39 -8C24 -14 12 -26 4 -32C-6 -20 -22 -12 -39 -8Z" fill="${k.hair}"/>`
+      : `<path d="M-40 -6C-46 -52 -8 -58 6 -50C34 -54 44 -28 39 -6C34 -18 28 -24 20 -27C4 -18 -20 -20 -30 -25C-36 -18 -38 -12 -40 -6Z" fill="${k.hair}"/>`;
+    return `<g transform="translate(${f(x)} ${f(y)}) scale(${s})">${back}
+      <path d="M-70 122C-70 70 -40 58 0 58C40 58 70 70 70 122Z" fill="${k.coat}"/>
+      <path d="M-17 58L0 84L17 58L12 46H-12Z" fill="${k.shirt}"/>
+      <rect x="-11" y="30" width="22" height="26" rx="9" fill="${k.skin}"/>
+      <ellipse cx="0" cy="0" rx="37" ry="41" fill="${k.skin}"/>${fringe}
+      <g transform="translate(0 4)">${face(expr)}</g></g>`;
+  }
+
+  const hills = (c1, c2) => `<path d="M0 300Q160 262 330 296T640 284V360H0Z" fill="${c1}"/><path d="M0 330Q220 300 420 326T640 320V360H0Z" fill="${c2}"/>`;
+
+  /* ---------- 各分鏡場景 ---------- */
+  const SC = {
+    open(t, P, ch) {
+      let g = sky('g1', P.main, P.light) + sun(96, 78, 34);
+      const pts = [[250, 92], [380, 64], [500, 120], [330, 170]];
+      pts.forEach(([x, y], i) => {
+        const p = seg(t, 0.08 + i * 0.1, 0.45 + i * 0.1);
+        g += wave(126, 90, x - 14, y, { color: '#fff', amp: 4, len: 22, prog: p, phase: t * 30, w: 2.2, op: 0.75 });
+        const q = seg(t, 0.4 + i * 0.1, 0.8 + i * 0.05);
+        for (let a = 0; a < 6; a++) {
+          const th = (a / 6) * TAU + i;
+          g += wave(x + Math.cos(th) * 18, y + Math.sin(th) * 18, x + Math.cos(th) * 62, y + Math.sin(th) * 62, { color: '#0f5fc2', amp: 4, len: 14, prog: q, phase: t * 30, w: 2.6 });
+        }
+        g += mol(x, y);
+      });
+      return g + hills('#3e8f6d', '#2c7257') + ch(536, 232 + lerp(30, 0, seg(t, 0, 0.2)), 0.95);
+    },
+    prism(t, P) {
+      let g = rect('#12161f');
+      const cols = ['#ff5a4f', '#ff9a3d', '#ffd84a', '#57d06a', '#3f9dff', '#5566ff', '#9a6bff'];
+      const p = seg(t, 0.05, 0.35), q = seg(t, 0.35, 0.85);
+      g += `<path d="M40 214L${f(lerp(40, 292, p))} ${f(lerp(214, 186, p))}" stroke="#fff" stroke-width="9" stroke-linecap="round"/>`;
+      cols.forEach((c, i) => {
+        const y2 = 96 + i * 32;
+        g += `<path d="M330 ${180 + i * 2}L${f(lerp(330, 640, q))} ${f(lerp(180 + i * 2, y2, q))}" stroke="${c}" stroke-width="${f(lerp(3, 26, q))}" opacity=".92"/>`;
+      });
+      return g + `<path d="M310 96L384 236H236Z" fill="#cfe2f2" fill-opacity=".28" stroke="#e8f3fb" stroke-width="3" stroke-linejoin="round"/>`;
+    },
+    hit(t, P) {
+      let g = sky('g3', P.deep, P.main) + sun(-6, 120, 58);
+      const p = seg(t, 0, 0.45), q = seg(t, 0.45, 0.95);
+      g += wave(60, 118, 620, 118, { color: RED, amp: 13, len: 74, prog: seg(t, 0, 0.8), phase: t * 26, w: 4 });
+      g += wave(60, 214, 330, 214, { color: '#8fd0ff', amp: 10, len: 28, prog: p, phase: t * 40, w: 4 });
+      for (let a = 0; a < 8; a++) {
+        const th = (a / 8) * TAU + 0.2;
+        g += wave(358 + Math.cos(th) * 26, 214 + Math.sin(th) * 26, 358 + Math.cos(th) * 118, 214 + Math.sin(th) * 118, { color: '#8fd0ff', amp: 7, len: 22, prog: q, phase: t * 40, w: 3.4 });
+      }
+      return g + mol(358, 214, 17) + mol(470, 280, 12) + mol(210, 292, 12) + mol(540, 206, 10);
+    },
+    bars(t, P) {
+      let g = rect(P.paper);
+      const k = seg(t, 0.15, 0.7), H = 236;
+      const hb = H * k, hr = (H / 5.9) * k;
+      g += `<path d="M56 314H330" stroke="#2b3440" stroke-width="3"/>`;
+      g += `<rect x="86" y="${f(314 - hr)}" width="82" height="${f(hr)}" fill="${RED}"/><rect x="214" y="${f(314 - hb)}" width="82" height="${f(hb)}" fill="#1f7ae0"/>`;
+      g += `<g font-size="17" fill="#2b3440" text-anchor="middle"><text x="127" y="340">紅光</text><text x="255" y="340">藍光</text></g>`;
+      g += wave(384, 268, 600, 268, { color: RED, amp: 12, len: 70, phase: t * 20, w: 4 });
+      return g + wave(384, 318, 600, 318, { color: '#1f7ae0', amp: 12, len: 45, phase: t * 20, w: 4 });
+    },
+    lookup(t, P, ch) {
+      let g = sky('g5', P.main, P.light) + hills('#3e8f6d', '#2c7257');
+      const cx = 320, cy = 214;
+      for (let i = 0; i < 9; i++) {
+        const th = Math.PI + (i / 8) * Math.PI, R = 280;
+        const x = cx + Math.cos(th) * R, y = cy + Math.sin(th) * R * 0.78;
+        g += wave(x, y, cx + Math.cos(th) * 66, cy + Math.sin(th) * 62, { color: '#0f5fc2', amp: 6, len: 24, prog: seg(t, i * 0.05, 0.5 + i * 0.05), phase: t * 34, w: 3.4 });
+      }
+      return g + ch(cx, cy + 14, 0.95);
+    },
+    path(t, P) {
+      // 同一位觀測者：正午光線垂直穿過大氣，傍晚則斜著穿過
+      let g = rect('#141a26');
+      g += `<circle cx="320" cy="900" r="700" fill="${P.main}" opacity=".45"/><circle cx="320" cy="900" r="634" fill="#2c7257"/>`;
+      const a = seg(t, 0.05, 0.3), b = seg(t, 0.35, 0.95);
+      g += sun(320, 40, 22) + sun(-2, 262, 34, '#ff9d4d');
+      g += `<path d="M320 66V${f(lerp(66, 262, a))}" stroke="#ffe7a3" stroke-width="5" stroke-linecap="round"/>`;
+      g += `<path d="M34 262H${f(lerp(34, 314, b))}" stroke="#ff9d4d" stroke-width="5" stroke-linecap="round"/>`;
+      g += `<path d="M320 200V262" stroke="#fff" stroke-width="2" stroke-dasharray="4 5" transform="translate(12 0)"/>`;
+      g += `<circle cx="320" cy="264" r="7" fill="#fff"/>`;
+      return g + `<g font-size="16" fill="#fff"><text x="344" y="70">正午的太陽</text><text x="44" y="236">傍晚的太陽</text><text x="336" y="288">你在這裡</text></g>`;
+    },
+    sunset(t, P, ch) {
+      let g = sky('g7', '#5b3f74', '#ff9150') + sun(150, lerp(170, 236, ease(t)), 46, '#ffce73');
+      for (let i = 0; i < 4; i++) {
+        const y = 96 + i * 40, n = 0.22 + i * 0.1;
+        g += wave(214, y, 214 + 330 * n, y, { color: BLUE, amp: 6, len: 22, prog: seg(t, 0.05, 0.4), phase: t * 34, w: 3.2, op: 1 - seg(t, 0.4, 0.75) });
+        g += wave(214, y + 18, 560, y + 18, { color: '#ff4f3d', amp: 8, len: 58, prog: seg(t, 0.1, 0.8), phase: t * 22, w: 4 });
+      }
+      return g + hills('#4b3553', '#2f2238') + ch(560, 236, 0.9);
+    },
+    violet(t, P, ch) {
+      let g = rect('#221a38');
+      g += wave(40, 110, 420, 110, { color: BLUE, amp: 15, len: 62, prog: seg(t, 0, 0.5), phase: t * 26, w: 5 });
+      g += wave(40, 190, 420, 190, { color: VIOLET, amp: 15, len: 52, prog: seg(t, 0.25, 0.75), phase: t * 26, w: 5 });
+      g += `<g font-size="17" fill="#e8e0ff"><text x="40" y="78">藍光</text><text x="40" y="160">紫光：波長更短</text></g>`;
+      return g + ch(532, 214, 1.12);
+    },
+    eye(t, P) {
+      let g = rect(P.paper);
+      const cols = [['#e5493a', 0.62], ['#f08a2c', 0.8], ['#4fae52', 1], ['#2f82e0', 0.66], ['#8a5be0', 0.2]];
+      const k = seg(t, 0.1, 0.6);
+      cols.forEach(([c, v], i) => { const h = 190 * v * k; g += `<rect x="${52 + i * 52}" y="${f(300 - h)}" width="38" height="${f(h)}" fill="${c}"/>`; });
+      g += `<path d="M44 300H318" stroke="#2b3440" stroke-width="3"/><g font-size="15" fill="#2b3440" text-anchor="middle"><text x="71" y="324">紅</text><text x="279" y="324">紫</text><text x="180" y="324">眼睛的感受（示意）</text></g>`;
+      const o = lerp(0.35, 1, seg(t, 0.3, 0.6));
+      g += `<path d="M376 190Q484 ${f(190 - 92 * o)} 592 190Q484 ${f(190 + 92 * o)} 376 190Z" fill="#fff" stroke="#2b3440" stroke-width="5" stroke-linejoin="round"/><circle cx="484" cy="190" r="${f(36 * o)}" fill="#2f7f86"/><circle cx="484" cy="190" r="${f(16 * o)}" fill="#18222b"/>`;
+      return g;
+    },
+    sea(t, P, ch) {
+      let g = sky('g10', P.main, P.light) + sun(500, 74, 30);
+      for (let i = 0; i < 4; i++) g += wave(-20, 236 + i * 30, 660, 236 + i * 30, { color: ['#1c78b8', '#17669f', '#125686', '#0d466e'][i], amp: 9, len: 150 - i * 12, phase: t * (6 + i * 2), w: 44 });
+      return g + ch(140, 226, 0.95);
+    },
+    mail(t) {
+      let g = rect('#e9ecef') + `<rect x="70" y="42" width="500" height="280" rx="8" fill="#fff" stroke="#b9c1c9" stroke-width="2"/><rect x="70" y="42" width="500" height="42" rx="8" fill="#39424c"/><text x="90" y="69" font-size="17" fill="#fff">收件匣</text>`;
+      [0, 1, 2].forEach((i) => { const y = 104 + i * 66; g += `<circle cx="104" cy="${y + 18}" r="14" fill="${i === 1 ? '#d9534f' : '#9fb0bf'}"/><rect x="132" y="${y + 4}" width="${200 + i * 30}" height="10" rx="5" fill="#7b8894"/><rect x="132" y="${y + 24}" width="${360 - i * 40}" height="8" rx="4" fill="#cfd6dc"/>`; });
+      return g + `<rect x="86" y="162" width="468" height="54" rx="6" fill="none" stroke="#d9534f" stroke-width="4" stroke-dasharray="1060" stroke-dashoffset="${f(1060 * (1 - seg(t, 0.2, 0.8)))}"/>`;
+    },
+    ui(t) {
+      const x = lerp(520, 214, seg(t, 0.1, 0.6)), y = lerp(300, 208, seg(t, 0.1, 0.6)), hit = t > 0.66;
+      return rect('#dfe5ea') + `<rect x="60" y="34" width="520" height="292" rx="8" fill="#fff" stroke="#b9c1c9" stroke-width="2"/><rect x="60" y="34" width="124" height="292" fill="#36475a"/>
+        <g fill="#8ba0b5"><rect x="78" y="62" width="84" height="10" rx="5"/><rect x="78" y="92" width="66" height="10" rx="5"/><rect x="78" y="122" width="76" height="10" rx="5"/></g>
+        <rect x="210" y="66" width="190" height="14" rx="7" fill="#5c6b79"/><rect x="210" y="102" width="330" height="36" rx="5" fill="#eef2f5"/><rect x="210" y="190" width="130" height="38" rx="6" fill="${hit ? '#1d6b46' : '#2f8f60'}"/><text x="275" y="215" font-size="17" fill="#fff" text-anchor="middle">送出</text>
+        <path d="M${f(x + 30)} ${f(y)}l0 26l7 -6l5 11l6 -3l-5 -10l9 -1Z" fill="#111" stroke="#fff" stroke-width="2"/>${hit ? `<circle cx="244" cy="208" r="${f(lerp(4, 34, seg(t, 0.66, 0.9)))}" fill="none" stroke="#fff" stroke-width="3"/>` : ''}`;
+    },
+    /* AI 依「主體、從哪裡、到哪裡」寫出的示範動畫 */
+    generic(t, P, ch, s) {
+      const at = (x, d) => [/左/.test(x) ? 130 : /右/.test(x) ? 510 : d[0], /上/.test(x) ? 90 : /下|底/.test(x) ? 270 : d[1]];
+      const a = at(s.from, [130, 180]), b = at(s.to, [320, 180]), k = seg(t, 0.1, 0.6), x = lerp(a[0], b[0], k), y = lerp(a[1], b[1], k);
+      const label = (s.subject || '主體').slice(0, 10), w = label.length * 24 + 48;
+      return rect(P.paper) + `<path d="M${a[0]} ${a[1]}L${f(x)} ${f(y)}" stroke="${P.main}" stroke-width="5" stroke-dasharray="3 12" stroke-linecap="round"/><circle cx="${a[0]}" cy="${a[1]}" r="9" fill="${P.main}"/><rect x="${f(x - w / 2)}" y="${f(y - 30)}" width="${w}" height="60" rx="8" fill="${P.deep}"/><text x="${f(x)}" y="${f(y + 9)}" font-size="24" fill="#fff" text-anchor="middle">${esc(label)}</text>` + ch(570, 262, 0.7);
+    },
+    blank(t, P) {
+      return rect('#2d2d2d') + `<g fill="none" stroke="#6a6a6a" stroke-width="2" stroke-dasharray="8 8"><rect x="40" y="30" width="560" height="300"/><path d="M40 30L600 330M600 30L40 330"/></g><rect x="220" y="160" width="200" height="40" fill="#2d2d2d"/><text x="320" y="186" font-size="18" fill="#c8c8c8" text-anchor="middle">尚未產生畫面</text>`;
+    },
+  };
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const POS = { left: [36, 'start'], mid: [320, 'middle'], right: [604, 'end'] };
+
+  /* 組合底層畫面與上層文字圖層 */
+  function frame(shot, t, o) {
+    const fx = shot.fx || {}, P = o.palette, F = o.fonts;
+    const tt = clamp(t * (fx.speed || 1));
+    const c = shot.characters && shot.characters[0];
+    const ch = (x, y, s) => (c ? figure(c.look, c.expression, x, y, s) : '');
+    const z = fx.zoom || 1, cx = fx.cx ?? 320, cy = fx.cy ?? 180;
+    const tx = clamp(320 - cx * z, 640 - 640 * z, 0), ty = clamp(180 - cy * z, 360 - 360 * z, 0);
+    let g = `<g transform="translate(${f(tx)} ${f(ty)}) scale(${z})">${(SC[shot.scene] || SC.blank)(tt, P, ch, shot)}</g>`;
+    if (fx.light) g += `<rect width="640" height="360" fill="${fx.light > 0 ? '#fff' : '#000'}" opacity="${Math.min(0.4, Math.abs(fx.light) * 0.16)}"/>`;
+    const [ox, an] = POS[(shot.pos || ['left'])[0]], oy = (shot.pos || [0, 70])[1];
+    const dark = shot.scene === 'bars' || shot.scene === 'eye' || shot.scene === 'mail' || shot.scene === 'ui' || shot.scene === 'generic';
+    const col = dark ? '#1b2530' : '#fff', st = dark ? '#ffffff' : '#0c1624';
+    (shot.overlay || []).filter(Boolean).forEach((line, i) => {
+      const num = /\d/.test(line) && i === 0, size = i === 0 ? (num ? 54 : 34) : 18;
+      const y = oy + (i ? 34 + (i - 1) * 26 : 0);
+      g += `<text x="${ox}" y="${y}" text-anchor="${an}" font-family="${esc(num ? F.number : i === 0 ? F.title : F.body)}" font-weight="${i === 0 ? 700 : 500}" font-size="${size}" fill="${col}" stroke="${st}" stroke-width="${i === 0 ? 5 : 3}" stroke-opacity="${dark ? 0.8 : 0.55}" stroke-linejoin="round" paint-order="stroke">${esc(line)}</text>`;
+    });
+    return g;
+  }
+
+  window.Scenes = { frame, figure, face, LOOKS, clamp };
+})();
+</script>
+<script>
+/* 導演台原型：狀態都在記憶體中，重新整理會回到初始資料 */
+(function () {
+  'use strict';
+  const D = window.SEED, SCN = window.Scenes;
+  const S = {
+    projects: D.projects, characters: D.characters, styles: D.styles, fonts: D.fonts, audio: D.audio,
+    providers: D.providers, templates: D.templates, jobs: D.jobs, models: D.models, places: D.places, place: 0, alp: null,
+    ai: { provider: 'claude-cli', model: 'Claude Opus 5.6', effort: 'medium' },
+    q: '', ftype: '', tab: 'all', ptab: 'all', atab: 'all', proofShot: null, side: 'chat',
+    pick: false, region: null, shot: null, tracks: { voice: false, picture: true, sfx: false, music: false },
+    checks: {}, exp: null, chapter: null, draft: '',
+  };
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const by = (a, id) => a.find((x) => x.id === id);
+  const two = (n) => String(n).padStart(2, '0');
+  const tc = (s) => `${two(Math.floor(s / 60))}:${two(Math.floor(s % 60))}`;
+  const now = () => { const d = new Date(); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+
+  const I = {
+    pending: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+    needs: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5L15 14H1Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 6v4M8 11.4v1" stroke="currentColor" stroke-width="1.8"/></svg>',
+    approved: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.5 8.2L7 10.6L11.5 5.6" fill="none" stroke="#191919" stroke-width="1.9"/></svg>',
+    up: '<svg viewBox="0 0 16 16" width="14" aria-hidden="true"><path d="M3 10L8 5L13 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+    down: '<svg viewBox="0 0 16 16" width="14" aria-hidden="true"><path d="M3 6L8 11L13 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+    play: '<svg viewBox="0 0 16 16" width="14" aria-hidden="true"><path d="M4 2L14 8L4 14Z" fill="currentColor"/></svg>',
+    pause: '<svg viewBox="0 0 16 16" width="14" aria-hidden="true"><path d="M3 2H7V14H3ZM9 2H13V14H9Z" fill="currentColor"/></svg>',
+    slate: '<svg viewBox="0 0 24 24" width="22" aria-hidden="true"><path d="M3 10H21V20H3Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 10L2 6L20 2L21 6Z" fill="currentColor"/></svg>',
+  };
+  const ST = { pending: '待審核', needs: '待修改', approved: '已審核' };
+  const TK = { voice: '人聲', picture: '畫面', sfx: '音效', music: '音樂' };
+  const PSTATE = { ok: '已連線', login: '未登入', none: '未設定', down: '無法連線' };
+  const st = (s) => `<span class="st ${s}">${I[s]}${ST[s]}</span>`;
+
+  /* ---------- 專案運算 ---------- */
+  const route = () => { const h = decodeURIComponent(location.hash.replace(/^#\/?/, '')).split('/'); return h[0] === '' ? ['home'] : h; };
+  const P = () => by(S.projects, route()[1]);
+  const pal = (p) => (by(S.styles, p.style) || S.styles[0]).palette;
+  const fam = (id) => (by(S.fonts, id) || S.fonts[0]).family;
+  const opt = (p) => { const f = p.fonts || { title: 'noto', body: 'noto', number: 'noto' }; return { palette: pal(p), fonts: { title: fam(f.title), body: fam(f.body), number: fam(f.number) } }; };
+  const frame = (p, s, t = 0.8, id = '') => `<svg class="fr" ${id ? `id="${id}"` : ''} viewBox="0 0 640 360" role="img" aria-label="${esc(s.id + '：' + (s.summary || '尚未填寫畫面內容'))}">${SCN.frame(s, t, opt(p))}</svg>`.replace(/id="(g\d+)"/g, `id="$1-${s.id}${id}"`).replace(/url\(#(g\d+)\)/g, `url(#$1-${s.id}${id})`);
+  const times = (p) => { let t = 0; return p.shots.map((s) => { const r = { s, a: t, b: t + s.dur }; t = r.b; return r; }); };
+  const total = (p) => p.shots.reduce((a, s) => a + s.dur, 0);
+  const range = (p, s) => { const r = times(p).find((x) => x.s === s); return `${tc(r.a)}–${tc(r.b)}`; };
+  const nums = (s) => String(s || '').match(/\d+(?:\.\d+)?/g) || [];
+  const chars = (s) => String(s || '').replace(/[，。、？！；：「」（）\s]/g, '').length;
+  const need = (s) => Math.ceil(chars(s.narration) / 4.5);
+  const estMin = (sec) => (sec * 30) / 10.1 / 60; // 這台電腦實測 1080p 每秒約 10.1 格
+  const estTxt = (sec) => { const m = estMin(sec); return m < 1 ? '不到 1 分鐘' : `約 ${m.toFixed(1)} 分鐘`; };
+
+  /* 每個出現在旁白或螢幕文字的數字，都要有出處、相符、且由人確認 */
+  function numIssues(s) {
+    const out = [];
+    [...new Set([...nums(s.narration), ...s.overlay.flatMap(nums)])].forEach((n) => {
+      const src = s.sources.find((x) => nums(x.claim).includes(n));
+      if (!src) return out.push({ n, type: 'none', msg: `「${n}」沒有出處` });
+      const have = nums(src.quote + ' ' + src.calc);
+      if (!have.includes(n)) out.push({ n, type: 'mismatch', src, fix: have.length === 1 ? have[0] : null, msg: `「${n}」與出處不符${have.length === 1 ? `，出處寫的是 ${have[0]}` : ''}` });
+      else if (!src.verified) out.push({ n, type: 'unverified', src, msg: `「${n}」尚未由人確認求證` });
+    });
+    return out;
+  }
+  const missing = (s) => ['summary', 'subject', 'from', 'to', 'how'].filter((k) => !s[k].trim());
+
+  function scriptRules(p) {
+    const L = p.shots, r = [];
+    const grams = (x) => { const c = String(x).replace(/[，。、？！\s]/g, ''); const g = new Set(); for (let i = 0; i < c.length - 1; i++) g.add(c.slice(i, i + 2)); return g; };
+    const dup = [];
+    for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) { const a = grams(L[i].narration), b = grams(L[j].narration); const k = [...a].filter((x) => b.has(x)).length; if (a.size && b.size && k / Math.min(a.size, b.size) > 0.5) dup.push(`${L[i].id} 與 ${L[j].id}`); }
+    r.push(['一個意思只講一遍', dup.length ? `${dup.join('、')} 的說法很接近` : '沒有發現重複段落', !dup.length]);
+    const fast = L.filter((s) => need(s) > s.dur);
+    r.push(['聲音講重點，細節放畫面', fast.length ? `${fast.map((s) => s.id).join('、')} 旁白放不進時間，請刪短或移到畫面` : '每段旁白都放得進時間', !fast.length]);
+    const ni = L.flatMap((s) => numIssues(s).map((x) => `${s.id} ${x.msg}`));
+    r.push(['數字講真的', ni.length ? ni.join('；') : '所有數字都已求證', !ni.length]);
+    const un = L.filter((s) => s.sources.some((x) => !/^https?:\/\//.test(x.url)));
+    r.push(['佐證放原始出處', un.length ? `${un.map((s) => s.id).join('、')} 的出處沒有連結` : '已填的出處都有連結', !un.length]);
+    r.push(['原因推得結論', '正式版由 AI 檢查因果，原型不判斷', null]);
+    r.push(['開場先點出成果', '正式版由 AI 檢查第一段，原型不判斷', null]);
+    const long = L.filter((s) => s.overlay.some((o) => chars(o) > 20));
+    r.push(['使用動畫代替文字解說', long.length ? `${long.map((s) => s.id).join('、')} 螢幕文字太長，改用動態畫面` : '螢幕文字都夠短', !long.length]);
+    return r;
+  }
+
+  const STEPS = [
+    ['characters', '角色', '準備'], ['style', '風格', '準備'], ['fonts', '字體', '準備'], ['script', '講稿', '企劃'], ['storyboard', '分鏡', '企劃'],
+    ['sample', '樣片', '製作'], ['film', '導出成片', '製作'], ['chapters', '章節檢查', '檢查'], ['proof', '校對台', '檢查'],
+  ];
+  const TOOLS = [['assets', '素材與檔案'], ['templates', '範本'], ['versions', '版本'], ['handoff', '接手文件']];
+  const inSample = (p) => times(p).filter((x) => x.a < 60).map((x) => x.s);
+  function done(p, k) {
+    const L = p.shots;
+    return {
+      characters: p.characters.length > 0 || !!p.noChar, style: !!p.style, fonts: !!p.fonts, script: p.script,
+      storyboard: L.length > 0 && L.every((s) => s.storyboardStatus === 'approved'), sample: p.samplePassed,
+      film: !!p.film && !p.film.stale, chapters: !!p.film && p.chapters.every((c) => c.state === 'approved'),
+      proof: !!p.film && !p.film.stale && L.every((s) => s.proofStatus === 'approved'),
+    }[k];
+  }
+  const nextStep = (p) => (STEPS.find((s) => !done(p, s[0])) || STEPS[8])[0];
+  const pct = (p) => Math.round((STEPS.filter((s) => done(p, s[0])).length / STEPS.length) * 100);
+
+  function gate(p, scope) {
+    const g = [], L = scope === 'sample' ? inSample(p) : p.shots;
+    if (!L.length) g.push(['還沒有分鏡', 'storyboard']);
+    if (!p.script) g.push(['講稿還沒定稿', 'script']);
+    const w = L.filter((s) => s.storyboardStatus !== 'approved');
+    if (w.length) g.push([`${w.map((s) => s.id).join('、')} 分鏡還沒審核通過`, 'storyboard']);
+    const n = L.filter((s) => numIssues(s).length);
+    if (n.length) g.push([`${n.map((s) => s.id).join('、')} 有未求證的數字`, 'storyboard']);
+    if (scope === 'film' && !p.samplePassed) g.push(['樣片還沒按下通過', 'sample']);
+    return g;
+  }
+  const gateHtml = (p, g) => `<div class="note bad stack sm"><strong>完成以下事項後才能繼續</strong><ul>${g.map(([t, k]) => `<li>${esc(t)} <a href="#/p/${p.id}/${k}">前往${STEPS.find((s) => s[0] === k)[1]}</a></li>`).join('')}</ul></div>`;
+
+  function touch(p, s, o = {}) { // 內容改動後退回待審核
+    p.updated = now();
+    if (!o.proofOnly && s.storyboardStatus === 'approved') s.storyboardStatus = 'pending';
+    s.proofStatus = 'pending';
+    if (p.film) p.film.stale = true;
+  }
+
+  /* 軌道資料與版本 */
+  const tget = (s, k) => clone(k === 'voice' ? { narration: s.narration, dur: s.dur, align: s.align || null } : k === 'picture' ? { overlay: s.overlay, fx: s.fx } : k === 'sfx' ? { sfx: s.sfx } : { music: s.music });
+  const tset = (s, k, d) => Object.assign(s, clone(d));
+  function tv(s) { if (!s.tv) { s.tv = {}; Object.keys(TK).forEach((k) => { s.tv[k] = { active: 1, list: [tget(s, k)] }; }); } return s.tv; }
+  const syncTv = (s) => { const v = tv(s); Object.keys(TK).forEach((k) => { v[k].list[v[k].active - 1] = tget(s, k); }); };
+  const pushTv = (s, k) => { const v = tv(s)[k]; v.list.push(tget(s, k)); v.active = v.list.length; };
+
+  /* ---------- 播放器 ---------- */
+  const PL = { key: '', t: 0, a: 0, b: 1, on: false, last: 0, sub: true };
+  function player(key, a, b, o = {}) {
+    if (PL.key !== key) Object.assign(PL, { key, a, b, t: a + (o.at ?? 0), on: false }); else { PL.a = a; PL.b = b; PL.t = SCN.clamp(PL.t, a, b); }
+    return `<div><div class="stage ${S.pick && o.pick ? 'pick' : ''}" id="stage"></div>
+      <div class="ctl"><button class="btn icon" id="pl-btn" data-act="play" aria-label="播放或暫停"></button>
+      <input type="range" id="pl-range" data-in="seek" min="${a}" max="${b}" step="0.05" aria-label="播放位置"><span class="tc" id="pl-tc"></span>
+      <label class="check small"><input type="checkbox" data-in="subs" ${PL.sub ? 'checked' : ''}>字幕</label></div></div>`;
+  }
+  function paint() {
+    const el = $('#stage'); if (!el) return;
+    const p = P(), T = times(p), r = T.find((x) => PL.t >= x.a && PL.t < x.b) || T[T.length - 1]; if (!r) return;
+    const k = SCN.clamp((PL.t - r.a) / r.s.dur);
+    const rg = S.region && route()[2] === 'proof' ? `<div class="region" style="left:${S.region.x}%;top:${S.region.y}%;width:${S.region.w}%;height:${S.region.h}%"></div>` : '';
+    el.innerHTML = frame(p, r.s, k, 'pl') + (PL.sub ? `<div class="sub">${esc(r.s.narration)}</div>` : '') + rg;
+    $('#pl-range').value = PL.t; $('#pl-tc').textContent = `${tc(PL.t)} / ${tc(Math.round(PL.b))}　${r.s.id}`; $('#pl-btn').innerHTML = PL.on ? I.pause : I.play;
+    document.querySelectorAll('[data-strip]').forEach((x) => (x.dataset.strip === r.s.id ? x.setAttribute('aria-current', 'true') : x.removeAttribute('aria-current')));
+  }
+  function tick(ts) {
+    if (!PL.on || !$('#stage')) { PL.on = false; return; }
+    PL.t += Math.min(0.5, (ts - PL.last) / 1000); PL.last = ts;
+    if (PL.t >= PL.b) { PL.t = PL.b - 0.001; PL.on = false; }
+    paint(); if (PL.on) requestAnimationFrame(tick);
+  }
+  const strip = (p, L, o = {}) => `<div class="strip">${L.map((s) => { const c = o.proof ? s.proofStatus : s.storyboardStatus; const inner = `${frame(p, s)}<span class="row between"><span class="tc">${s.id}</span><span class="st ${c}" title="${ST[c]}">${I[c]}<span class="sr">${ST[c]}</span></span></span>`; return o.jump ? `<button class="${c}" style="--d:${s.dur}" data-act="jump" data-id="${s.id}" data-strip="${s.id}">${inner}</button>` : `<a class="${c}" style="--d:${s.dur}" href="#/p/${p.id}/storyboard" data-act="goshot" data-id="${s.id}">${inner}</a>`; }).join('')}</div>`;
+
+  /* ---------- 共用外框 ---------- */
+  function topbar() {
+    const r = route(), pr = by(S.providers, S.ai.provider);
+    return `<header class="top"><a class="brand" href="#/">${I.slate}導演台</a>
+      <nav aria-label="主選單"><a href="#/" ${r[0] !== 'settings' ? 'aria-current="page"' : ''}>專案</a><a href="#/settings/characters" ${r[0] === 'settings' ? 'aria-current="page"' : ''}>設定</a></nav>
+      <div class="ai"><a class="row small" href="#/settings/ai" title="查看 AI 連線"><span class="dot ${pr.state}"></span>${PSTATE[pr.state]}</a>
+      <select id="ai-p" data-in="aip" aria-label="AI 供應商">${S.providers.map((x) => `<option value="${x.id}" ${x.id === pr.id ? 'selected' : ''}>${x.name}（${x.method}）</option>`).join('')}</select>
+      <select id="ai-m" data-in="aim" aria-label="AI 模型">${pr.models.map((m) => `<option ${m === S.ai.model ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      ${pr.efforts.length ? `<select id="ai-e" data-in="aie" aria-label="思考程度">${pr.efforts.map((m) => `<option value="${m}" ${m === S.ai.effort ? 'selected' : ''}>思考：${m}</option>`).join('')}</select>` : ''}</div></header>
+      <div class="proto">這是介面原型：連線狀態、AI 回覆與算圖都是模擬，重新整理會還原資料。</div>`;
+  }
+  function side(p, cur) {
+    let g = '', h = `<aside class="side"><div class="pname"><strong class="wrap">${esc(p.name)}</strong><div class="small muted">${esc(p.type)}</div></div><nav aria-label="專案步驟"><a href="#/p/${p.id}/overview" ${cur === 'overview' ? 'aria-current="page"' : ''}><span class="mk" aria-hidden="true">·</span>總覽</a>`;
+    STEPS.forEach(([k, t, gr], i) => { if (gr !== g) { g = gr; h += `<div class="grp">${gr}</div>`; } const d = done(p, k); h += `<a href="#/p/${p.id}/${k}" ${cur === k ? 'aria-current="page"' : ''}><span class="mk ${d ? 'done' : ''}">${d ? '✓' : i + 1}</span>${t}${d ? '<span class="sr">（完成）</span>' : ''}</a>`; });
+    h += `<div class="grp">專案工具</div>`;
+    TOOLS.forEach(([k, t]) => { h += `<a href="#/p/${p.id}/${k}" ${cur === k ? 'aria-current="page"' : ''}><span class="mk" aria-hidden="true">·</span>${t}</a>`; });
+    return h + '</nav></aside>';
+  }
+  const head = (t, d, a = '') => `<div class="head"><div><h1>${t}</h1>${d ? `<p>${d}</p>` : ''}</div><div class="row">${a}</div></div>`;
+
+  /* ---------- 專案首頁 ---------- */
+  function vHome() {
+    const L = S.projects.filter((p) => (!S.q || (p.name + p.type).toLowerCase().includes(S.q.toLowerCase())) && (!S.ftype || p.type === S.ftype)).sort((a, b) => b.updated.localeCompare(a.updated));
+    return `<main id="main" tabindex="-1" class="home">${head('影片專案', '', `<a class="btn" href="#/" data-act="importTpl">匯入範本</a><button class="btn pri" data-act="newProj">新增專案</button>`)}
+      <div class="row" style="margin-bottom:14px"><label class="grow"><span class="sr">搜尋專案</span><input type="search" id="q" data-in="q" placeholder="搜尋專案名稱" value="${esc(S.q)}"></label>
+      <label><span class="sr">專案類型</span><select id="ftype" data-in="ftype"><option value="">所有類型</option>${S.templates.filter((t) => t.builtin).map((t) => `<option ${t.name === S.ftype ? 'selected' : ''}>${t.name}</option>`).join('')}</select></label></div>
+      ${L.length ? `<div class="plist">${L.map((p) => { const k = nextStep(p); return `<article class="proj"><a href="#/p/${p.id}/overview" aria-label="開啟 ${esc(p.name)}">${p.shots[0] ? frame(p, p.shots[0]) : `<div class="fr"></div>`}</a>
+        <div><a class="t" href="#/p/${p.id}/overview">${esc(p.name)}</a><div class="small muted">${esc(p.type)}・${p.shots.length} 個分鏡・${tc(total(p))}</div></div>
+        <div class="hide"><div class="small row between"><span>下一步：${STEPS.find((s) => s[0] === k)[1]}</span><span class="tc">${pct(p)}%</span></div><div class="bar"><i style="width:${pct(p)}%"></i></div></div>
+        <div class="small muted hide">修改於<br><span class="tc">${p.updated}</span></div>
+        <div class="row"><button class="btn sm" data-act="editProj" data-id="${p.id}">修改資料</button><a class="btn sm" href="#/p/${p.id}/${p.handoff ? 'overview' : k}">繼續</a></div></article>`; }).join('')}</div>`
+        : `<div class="empty"><p>找不到符合的專案。</p><button class="btn" data-act="clearq">清除搜尋條件</button></div>`}</main>`;
+  }
+
+  /* ---------- 設定 ---------- */
+  const SETS = [['characters', '角色'], ['styles', '影片風格'], ['fonts', '字體'], ['audio', '音效與音樂'], ['voice', '人聲來源'], ['models', '模型管理'], ['ai', 'AI 連線']];
+  const portrait = (look, e) => `<svg class="pic" viewBox="-90 -70 180 190" role="img" aria-label="${esc(e)}">${SCN.figure(look, e, 0, 0, 1)}</svg>`;
+  function vSettings(k) {
+    const nav = `<aside class="side"><div class="pname"><strong>設定</strong><div class="small muted">所有專案共用</div></div><nav aria-label="設定選單">${SETS.map(([a, t]) => `<a href="#/settings/${a}" ${a === k ? 'aria-current="page"' : ''}><span class="mk" aria-hidden="true">·</span>${t}</a>`).join('')}</nav></aside>`;
+    const V = {
+      characters: () => head('角色', '同一個角色可以有多種表情。專案選用後會複製一份，日後修改這裡不影響舊專案。', `<button class="btn pri" data-act="newChar">新增角色</button>`) +
+        `<div class="stack lg">${S.characters.map((c) => `<section class="panel stack"><div class="row between"><div><h2>${esc(c.name)}<span class="muted">　${esc(c.role)}</span></h2><p class="small muted">${esc(c.desc)}</p></div><button class="btn sm" data-act="editChar" data-id="${c.id}">修改角色</button></div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px">${c.expressions.map((e) => `<figure>${portrait(c.look, e)}<figcaption class="small" style="text-align:center;padding-top:4px">${esc(e)}</figcaption></figure>`).join('')}<button class="btn" style="min-height:112px" data-act="addExpr" data-id="${c.id}">新增表情</button></div>
+          <p class="small muted">聲音：${esc(c.voice)}　／　禁止事項：${esc(c.forbid)}</p></section>`).join('')}</div>`,
+      styles: () => head('影片風格', '定義顏色與畫風。點色塊可以直接換色，下方樣張會跟著更新。', `<button class="btn pri" data-act="newStyle">新增風格</button>`) +
+        `<div class="cols c3">${S.styles.map((s) => `<section class="panel stack">${sampleFrame(s.palette)}<h2>${esc(s.name)}</h2><div class="row">${[['main', '主色'], ['light', '亮色'], ['deep', '深色'], ['paper', '底色'], ['accent', '強調']].map(([c, n]) => `<label class="small" style="display:grid;gap:3px;justify-items:center">${n}<input type="color" data-in="color" data-id="${s.id}" data-v="${c}" value="${s.palette[c]}" style="width:42px;height:32px;padding:0;border:0;background:none;cursor:pointer"></label>`).join('')}</div>
+          <dl class="spec">${[['畫風', s.look], ['光線', s.light], ['鏡頭', s.camera], ['轉場', s.transition], ['禁止', s.forbid]].map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl></section>`).join('')}</div>`,
+      fonts: () => head('字體', '匯入時記下授權，匯出成片前會再提醒一次。', `<label class="btn pri">匯入字體<input class="sr" type="file" accept=".ttf,.otf" data-in="fontfile"></label>`) +
+        `<div class="stack">${S.fonts.map((f) => `<section class="panel row between"><div class="grow"><div style="font-family:${esc(f.family)};font-size:32px;line-height:1.4">天空為什麼是藍的 5.9</div><div class="small muted">${esc(f.name)}</div></div><label class="field" style="width:290px"><span>授權備註</span><input type="text" data-in="flic" data-id="${f.id}" value="${esc(f.license)}"></label></section>`).join('')}</div>`,
+      audio: () => head('音效與音樂', '授權沒填的項目，導出成片前會提醒。', `<label class="btn pri">匯入音檔<input class="sr" type="file" accept="audio/*" data-in="audiofile"></label>`) +
+        `<div class="tabs" role="group" aria-label="類型">${[['all', '全部'], ['music', '音樂'], ['sfx', '音效']].map(([a, t]) => `<button data-act="atab" data-v="${a}" aria-pressed="${S.atab === a}">${t}</button>`).join('')}</div>
+        <div style="overflow-x:auto"><table><thead><tr><th>試聽</th><th>名稱</th><th>情緒／用途</th><th>長度</th><th>BPM</th><th>授權備註</th></tr></thead><tbody>${S.audio.filter((a) => S.atab === 'all' || a.kind === S.atab).map((a) => `<tr><td><button class="btn icon" data-act="tone" data-id="${a.id}" aria-label="試聽 ${esc(a.name)}">${I.play}</button></td><td>${esc(a.name)}</td><td>${esc(a.mood)}</td><td class="tc">${a.len}</td><td class="tc">${a.bpm || '—'}</td><td><input type="text" data-in="alic" data-id="${a.id}" value="${esc(a.license)}" placeholder="授權未填" aria-label="${esc(a.name)} 的授權備註"></td></tr>`).join('')}</tbody></table></div><p class="small muted" style="margin-top:10px">試聽為合成音，只示範操作。</p>`,
+      ai: () => head('AI 連線', '月租方案使用你自己登入的官方 CLI；API KEY 則直接連到供應商。') +
+        `<div class="stack lg"><section class="panel"><h2>供應商</h2><div style="overflow-x:auto"><table><thead><tr><th>名稱</th><th>方式</th><th>狀態</th><th>設定</th><th></th></tr></thead><tbody>${S.providers.map((x) => `<tr><td><strong>${x.name}</strong><div class="small muted">${x.note}</div></td><td>${x.method}</td><td><span class="row small"><span class="dot ${x.state}"></span>${PSTATE[x.state]}</span></td><td>${x.method === 'API KEY' ? `<input type="password" disabled placeholder="原型不接受輸入金鑰" aria-label="${x.name} 金鑰">` : `<span class="tc">${x.id === 'ollama' ? '127.0.0.1:11434' : x.id === 'claude-cli' ? 'claude' : 'codex'}</span>`}</td><td><button class="btn sm" data-act="recheck" data-id="${x.id}">重新檢查</button></td></tr>`).join('')}</tbody></table></div></section>
+        <section class="panel"><h2>工作分配</h2><p class="small muted">不同工作可以交給不同的 AI。</p><table style="table-layout:fixed"><tbody>${S.jobs.map((j, i) => `<tr><td style="width:34%">${j.name}</td><td><select data-in="job" data-id="${i}" aria-label="${j.name} 使用的 AI">${S.providers.map((x) => `<option value="${x.id}" ${x.id === j.provider ? 'selected' : ''}>${x.name}（${x.method}）</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></section>
+        <div class="note"><strong>月租方案的使用範圍</strong><p class="small">Anthropic 規定訂閱登入供 Claude Code 與原生應用程式的一般使用。日後提供給學員的版本，會改用每位學員自己的 API KEY。</p></div></div>`,
+      voice: () => (alRoute() ? vAlign() : vVoice()), models: vModels,
+    };
+    return `<div class="shell">${nav}<main id="main" tabindex="-1">${(V[k] || V.characters)()}</main></div>`;
+  }
+  const sampleFrame = (palette) => `<svg class="fr" viewBox="0 0 640 360" role="img" aria-label="風格樣張">${SCN.frame({ scene: 'lookup', id: 'x', overlay: ['樣張標題'], pos: ['left', 336], characters: [{ look: 'guang', expression: '微笑' }] }, 0.8, { palette, fonts: { title: fam('noto'), body: fam('noto'), number: fam('noto') } }).replace(/g5/g, 'gs' + palette.main.slice(1) + palette.light.slice(1))}</svg>`;
+
+  /* ---------- 專案各頁 ---------- */
+  const V = {
+    overview(p) {
+      const k = nextStep(p), nm = STEPS.find((s) => s[0] === k)[1], h = p.handoff;
+      const cnt = (x) => p.shots.filter((s) => s.storyboardStatus === x).length;
+      const list = (key, title, hint) => `<section class="panel stack sm"><h2>${title}</h2><p class="small muted">${hint}</p><ul>${p.bounds[key].map((x, i) => `<li class="li"><span>${esc(x)}</span><button class="btn sm ghost" data-act="delBound" data-id="${key}" data-v="${i}" aria-label="移除：${esc(x)}">移除</button></li>`).join('') || '<li class="li muted">尚未設定</li>'}</ul><button class="btn sm" style="justify-self:start" data-act="addBound" data-id="${key}">新增一條</button></section>`;
+      return head(esc(p.name), `${esc(p.type)}・${p.shots.length} 個分鏡・全長 ${tc(total(p))}`, `<button class="btn" data-act="saveHandoff">儲存進度</button>`) + `<div class="stack lg">
+        <section class="panel row between"><div class="grow stack sm"><h2>${h ? `上次進度　<span class="tc muted">${h.at}</span>` : '從這裡開始'}</h2><p>${h ? esc(h.next) : `下一步是「${nm}」。`}</p></div><a class="btn pri" href="#/p/${p.id}/${k}">${h ? '從這裡繼續' : '開始'}：${nm}</a></section>
+        <section class="stack"><div class="row between"><h2>分鏡進度</h2><div class="row">${['approved', 'needs', 'pending'].map((x) => `<span class="st ${x}">${I[x]}${ST[x]} ${cnt(x)}</span>`).join('　')}</div></div>${p.shots.length ? strip(p, p.shots) : `<div class="empty"><p>還沒有分鏡。先寫講稿，再依講稿拆成分鏡。</p><a class="btn" href="#/p/${p.id}/script">寫講稿</a></div>`}</section>
+        <div class="cols c3">${list('never', '不可跨過', '每次請 AI 工作時都會附上，違反時會被擋下。')}${list('free', 'AI 可自由發揮', '在這些範圍內，AI 可以自己決定。')}${list('rules', '已確認規則', '製作中確認過的事，會寫入接手文件。')}</div></div>`;
+    },
+    characters: (p) => head('選取角色', '選擇這支影片會出場的角色。', `<button class="btn" data-act="noChar" aria-pressed="${!!p.noChar}">${p.noChar ? '已設定：不使用角色' : '這支影片不使用角色'}</button><a class="btn" href="#/settings/characters">管理角色</a>`) + `<div class="cols c3">${S.characters.map((c) => `<button class="card" data-act="togChar" data-id="${c.id}" aria-pressed="${p.characters.includes(c.id)}"><div class="row" style="flex-wrap:nowrap">${c.expressions.slice(0, 3).map((e) => portrait(c.look, e)).join('')}</div><strong>${esc(c.name)}　<span class="muted">${esc(c.role)}</span></strong><span class="small muted">${esc(c.desc)}</span><span class="small">${p.characters.includes(c.id) ? '已選取' : '點一下選取'}</span></button>`).join('')}</div>` + nextBtn(p, 'style'),
+    style: (p) => head('選取風格', '整支影片的顏色與畫風。', `<a class="btn" href="#/settings/styles">管理風格</a>`) + `<div class="cols c3">${S.styles.map((s) => `<button class="card" data-act="setStyle" data-id="${s.id}" aria-pressed="${p.style === s.id}">${sampleFrame(s.palette)}<div class="sw">${Object.values(s.palette).map((c) => `<i style="background:${c}"></i>`).join('')}</div><strong>${esc(s.name)}</strong><span class="small muted">適合${esc(s.use)}・${esc(s.look)}</span><span class="small">${p.style === s.id ? '已選取' : '點一下選取'}</span></button>`).join('')}</div>` + nextBtn(p, 'fonts'),
+    fonts(p) {
+      const f = p.fonts || { title: '', body: '', number: '' }, s = p.shots.find((x) => x.scene === 'bars') || D.shot({ id: 'F', dur: 5, scene: 'bars', overlay: ['5.9 倍', '內文會像這樣呈現'], pos: ['right', 120] });
+      return head('選取字體', '標題、內文與數字可以分開指定。', `<a class="btn" href="#/settings/fonts">管理字體</a>`) + `<div class="cols main-side"><div>${frame(p, s, 0.95)}</div><div class="panel stack">${[['title', '標題'], ['body', '內文與字幕'], ['number', '數字']].map(([k, t]) => `<label class="field"><span>${t}</span><select id="f-${k}" data-in="pfont" data-id="${k}"><option value="">請選擇</option>${S.fonts.map((x) => `<option value="${x.id}" ${f[k] === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('')}<p class="small muted">螢幕文字由 APP 疊在影片上，換字體不必重算影片。</p></div></div>` + nextBtn(p, 'script');
+    },
+    script(p) {
+      const R = scriptRules(p), ic = (x) => (x === null ? '<svg viewBox="0 0 16 16" style="color:#9a9a9a" aria-label="未判斷"><path d="M3 8H13" stroke="currentColor" stroke-width="2"/></svg>' : `<span class="st ${x ? 'approved' : 'needs'}">${x ? I.approved : I.needs}</span>`);
+      return head('講稿', '自己寫，或請 AI 改寫單一段落。AI 的建議要你接受才會寫入。', `${!p.script ? `<button class="btn" data-act="aiDraft">AI 產生草稿</button><button class="btn pri" data-act="lockScript">定稿</button>` : `<button class="btn" data-act="unlockScript">解除定稿</button>`}`) +
+        (p.script ? `<div class="note good" style="margin-bottom:16px">講稿已定稿，內容只能透過你確認的修改單更動。</div>` : '') +
+        `<div class="cols main-side"><section>${p.chapters.map((c) => { const L = p.shots.filter((s) => s.ch === c.id); return `<h2 style="padding:10px 0">${esc(c.name)}</h2>${L.map((s) => `<div class="para"><div><strong class="tc">${s.id}</strong><div class="small muted tc">${s.dur} 秒</div></div><label><span class="sr">${s.id} 旁白</span><textarea id="n-${s.id}" data-in="narr" data-id="${s.id}" ${p.script ? 'readonly' : ''}>${esc(s.narration)}</textarea></label><div class="stack sm"><span class="small ${need(s) > s.dur ? 'st needs' : 'muted'}" id="len-${s.id}">約需 ${need(s)} 秒</span><button class="btn sm" data-act="aiPara" data-id="${s.id}">AI 建議</button></div></div>`).join('')}`; }).join('')}
+        ${!p.script ? `<button class="btn" data-act="addShot">新增一段</button>` : ''}</section>
+        <aside class="panel"><h2 style="padding-bottom:8px">講稿規則</h2>${R.map(([t, d, ok]) => `<div class="rule">${ic(ok)}<div><strong>${t}</strong><p class="small muted">${esc(d)}</p></div></div>`).join('')}<button class="btn sm" data-act="rerule" style="margin-top:8px">重新檢查</button></aside></div>` + nextBtn(p, 'storyboard');
+    },
+    storyboard(p) {
+      const c = (x) => p.shots.filter((s) => x === 'all' || s.storyboardStatus === x), L = c(S.tab);
+      return head('分鏡', '每個分鏡都要寫清楚：什麼主體、從哪裡、到哪裡、如何動。', `<button class="btn" data-act="aiBoard">AI 補齊空白分鏡</button><button class="btn pri" data-act="addShot">新增分鏡</button>`) +
+        `<div class="tabs" role="group" aria-label="分鏡狀態" style="margin-bottom:14px">${[['all', '全部'], ['pending', '待審核'], ['needs', '待修改'], ['approved', '已審核']].map(([k, t]) => `<button data-act="tab" data-v="${k}" aria-pressed="${S.tab === k}">${t} ${c(k).length}</button>`).join('')}</div>
+        ${L.length ? `<div class="shots">${L.map((s) => shotCard(p, s)).join('')}</div>` : `<div class="empty"><p>${p.shots.length ? '這個狀態目前沒有分鏡。' : '還沒有分鏡。可以先寫講稿，或直接新增。'}</p></div>`}` + nextBtn(p, 'sample');
+    },
+    sample(p) {
+      if (!p.shots.length) return head('樣片') + gateHtml(p, [['還沒有分鏡', 'storyboard']]);
+      const end = Math.min(60, total(p)), g = gate(p, 'sample'), L = inSample(p);
+      return head('樣片（前 60 秒）', '動畫直接在瀏覽器播放，不必先算圖。確認內容與節奏後，再輸出檔案。', p.samplePassed ? `<span class="st approved">${I.approved}樣片已通過</span><button class="btn" data-act="unpass">取消通過</button>` : `<button class="btn pri" data-act="passSample" ${g.length ? 'disabled' : ''}>樣片通過</button>`) +
+        `<div class="cols main-side"><div class="stack">${player('sample-' + p.id, 0, end)}${strip(p, L, { jump: 1 })}${g.length && !p.samplePassed ? gateHtml(p, g) : ''}</div>
+        <div class="stack"><section class="panel stack sm"><h2>留言</h2><label class="field"><span>會記在目前播放的時間點</span><textarea id="note" rows="2" placeholder="例：這裡停久一點"></textarea></label><button class="btn" data-act="addNote">留言</button><ul>${p.notes.map((n, i) => `<li class="li"><div><button class="btn sm ghost tc" style="padding:0" data-act="seekTo" data-v="${n.t}">${tc(n.t)} ${n.shot}</button><p>${esc(n.text)}</p></div><button class="btn sm ghost" data-act="delNote" data-v="${i}">刪除</button></li>`).join('')}</ul></section>
+        <section class="panel stack sm"><h2>輸出樣片檔</h2><p class="small muted">要傳給別人看時，再輸出成 MP4。</p><p class="small">1080p、30 fps，預估${estTxt(end)}</p><button class="btn" data-act="expSample">輸出 MP4</button></section></div></div>`;
+    },
+    film(p) {
+      const g = gate(p, 'film'), E = S.exp && S.exp.pid === p.id ? S.exp : null, lic = [...new Set(p.shots.flatMap((s) => [s.sfx.name, s.music.name]))].filter((n) => { const a = S.audio.find((x) => x.name === n); return a && !a.license; });
+      return head('導出成片', '已完成的分鏡不會重算，中途可以暫停。') + `<div class="cols main-side"><div class="stack">
+        ${g.length ? gateHtml(p, g) : '<div class="note good">檢查完成，可以導出。</div>'}${lic.length ? `<div class="note">授權未填：${lic.map(esc).join('、')}。<a href="#/settings/audio">前往填寫</a></div>` : ''}
+        ${E ? `<section class="panel stack"><div class="row between"><h2>算圖中　${E.i} / ${p.shots.length}</h2><div class="row"><button class="btn sm" data-act="pauseExp">${E.on ? '暫停' : '繼續'}</button><button class="btn sm" data-act="stopExp">取消</button></div></div><div class="bar"><i style="width:${(E.i / p.shots.length) * 100}%"></i></div><p class="small muted">原型以快轉模擬。</p></section>` : ''}
+        ${p.film ? `<section class="panel stack"><div class="row between"><h2>成片第 ${p.film.v} 版</h2><span class="tc muted">${p.film.at}</span></div>${p.film.stale ? '<div class="note bad">導出後又修改過分鏡，需要重新導出。</div>' : ''}${player('film-' + p.id, 0, total(p))}<a class="btn" style="justify-self:start" href="#/p/${p.id}/chapters">分章節檢查</a></section>` : ''}
+        <section class="panel"><h2>分鏡算圖清單</h2><table><tbody>${p.shots.map((s, i) => `<tr><td class="tc">${s.id}</td><td>${s.visualType}</td><td class="tc">${s.dur} 秒</td><td>${E ? (i < E.i ? '完成' : i === E.i ? '處理中' : '等待') : p.film && !p.film.stale ? '完成' : '尚未算圖'}</td></tr>`).join('')}</tbody></table></section></div>
+        <aside class="panel stack"><h2>輸出規格</h2>${[['解析度', ['1920 × 1080', '3840 × 2160', '1280 × 720（快速預覽）']], ['影格率', ['30 fps', '60 fps']], ['字幕', ['另存 .srt', '燒入畫面', '不輸出']]].map(([t, o]) => `<label class="field"><span>${t}</span><select>${o.map((x) => `<option>${x}</option>`).join('')}</select></label>`).join('')}<p class="small muted">全片 ${tc(total(p))}，1080p、30 fps 預估${estTxt(total(p))}。以這台電腦的實測速度推算，其他電腦會不同。</p><button class="btn pri" data-act="startExp" ${g.length || E ? 'disabled' : ''}>${p.film ? '重新導出' : '開始導出'}</button></aside></div>`;
+    },
+    chapters(p) {
+      if (!p.film) return head('章節檢查', '成片導出後，分段落播放檢查。') + gateHtml(p, [['還沒有成片', 'film']]);
+      const T = times(p), cs = p.chapters.filter((c) => p.shots.some((s) => s.ch === c.id)), c = by(cs, S.chapter) || cs[0], R = T.filter((x) => x.s.ch === c.id);
+      return head('章節檢查', '一次看一章。只重做有問題的章節，其他沿用。') + `<div class="cols main-side"><div class="stack">${player('ch-' + p.id + c.id, R[0].a, R[R.length - 1].b)}${strip(p, R.map((x) => x.s), { jump: 1, proof: 1 })}<div class="row between"><h2>${esc(c.name)}</h2><div class="seg" role="group" aria-label="章節狀態">${Object.keys(ST).map((k) => `<button class="st ${k}" data-act="chState" data-id="${c.id}" data-v="${k}" aria-pressed="${c.state === k}">${I[k]}${ST[k]}</button>`).join('')}</div></div></div>
+        <aside class="stack sm">${cs.map((x) => { const r = T.filter((y) => y.s.ch === x.id); return `<button class="card" data-act="chapter" data-id="${x.id}" aria-pressed="${x === c}"><span class="row between"><strong>${esc(x.name)}</strong>${st(x.state)}</span><span class="tc muted">${tc(r[0].a)}–${tc(r[r.length - 1].b)}・${r.length} 個分鏡</span></button>`; }).join('')}</aside></div>` + nextBtn(p, 'proof');
+    },
+    proof(p) {
+      if (!p.shots.length) return head('校對台') + gateHtml(p, [['還沒有分鏡', 'storyboard']]);
+      const s = by(p.shots, S.proofShot) || p.shots[0]; S.proofShot = s.id; tv(s);
+      const T = times(p), r = T.find((x) => x.s === s), c = (x) => p.shots.filter((y) => x === 'all' || y.proofStatus === x), ck = S.checks[p.id];
+      const desc = { voice: s.narration || '（沒有旁白）', picture: `${s.visualType}・${s.overlay.filter(Boolean).join('／') || '無螢幕文字'}`, sfx: `${s.sfx.name}　${s.sfx.vol} dB`, music: `${s.music.name}　${s.music.vol} dB` };
+      return head('校對台', '選分鏡、勾軌道、說明要改哪裡。只會重做你勾選的部分。', done(p, 'proof') ? `<span class="st approved">${I.approved}定版完成</span>` : p.film && p.film.stale ? `<a class="btn pri" href="#/p/${p.id}/film">重新導出</a>` : '') +
+        (!p.film ? `<div class="note" style="margin-bottom:14px">正式流程要先導出成片。原型先開放這一頁，讓你試操作。</div>` : '') +
+        `<div class="proof"><section class="stack sm"><label class="field"><span>分鏡狀態</span><select id="ptab" data-in="ptab">${[['all', '全部'], ['pending', '待審核'], ['needs', '待修改'], ['approved', '已審核']].map(([k, t]) => `<option value="${k}" ${S.ptab === k ? 'selected' : ''}>${t}（${c(k).length}）</option>`).join('')}</select></label><div class="plist2">${c(S.ptab).map((x) => { const i = p.shots.indexOf(x); return `<div class="${x === s ? 'on' : ''}"><button class="pick" data-act="pshot" data-id="${x.id}" ${x === s ? 'aria-current="true"' : ''}>${frame(p, x)}<span><span class="tc">${x.id}</span><br>${st(x.proofStatus)}</span></button><span class="mv"><button data-act="move" data-id="${x.id}" data-v="-1" ${i === 0 ? 'disabled' : ''} aria-label="${x.id} 上移">${I.up}</button><button data-act="move" data-id="${x.id}" data-v="1" ${i === p.shots.length - 1 ? 'disabled' : ''} aria-label="${x.id} 下移">${I.down}</button></span></div>`; }).join('') || '<p class="panel muted">沒有符合的分鏡。</p>'}</div></section>
+        <section class="stack">${player('proof-' + p.id + s.id, r.a, r.b - 0.001, { pick: 1, at: s.dur * 0.8 })}
+          <div class="row between"><div><h2>${s.id}　<span class="tc muted">${range(p, s)}</span></h2><p class="small muted">${esc(s.summary)}</p></div><div class="seg" role="group" aria-label="校對狀態">${Object.keys(ST).map((k) => `<button class="st ${k}" data-act="status" data-id="${s.id}" data-v="${k}" data-k="proof" aria-pressed="${s.proofStatus === k}">${I[k]}${ST[k]}</button>`).join('')}</div></div>
+          ${s.proofStatus === 'needs' && s.proofReason ? `<div class="note bad">待修改原因：${esc(s.proofReason)}</div>` : ''}
+          <fieldset class="panel"><legend class="sr">要修改的軌道</legend><div class="row between"><h2>軌道</h2><span class="small muted">勾選這次要修改的軌道</span></div>${Object.keys(TK).map((k) => `<div class="trk"><label class="check"><input type="checkbox" id="tk-${k}" data-in="track" data-id="${k}" ${S.tracks[k] ? 'checked' : ''}>${TK[k]}</label><div class="clip" style="--k:var(--${k})" title="${esc(desc[k])}">${esc(desc[k])}</div><select id="tv-${k}" data-in="tver" data-id="${k}" aria-label="${TK[k]}版本">${s.tv[k].list.map((_, i) => `<option value="${i + 1}" ${s.tv[k].active === i + 1 ? 'selected' : ''}>v${i + 1}</option>`).join('')}</select>${k === 'voice' ? `<div class="row" style="grid-column:2/-1"><button class="btn sm" data-act="alGo" data-id="${s.id}" ${s.narration.trim() ? '' : 'disabled'}>對齊旁白</button><span class="small muted">${alState(s)}</span></div>` : ''}</div>`).join('')}</fieldset></section>
+        <section class="stack"><div class="tabs" role="group" aria-label="工具"><button data-act="side" data-v="chat" aria-pressed="${S.side === 'chat'}">修改對話</button><button data-act="side" data-v="check" aria-pressed="${S.side === 'check'}">自動檢查${ck ? `（${ck.filter((x) => !x.done).length}）` : ''}</button></div>${S.side === 'chat' ? chatView(p, s) : checkView(p, ck)}</section></div>`;
+    },
+    assets: (p) => head('素材與檔案', '這個專案的所有檔案都放在自己的資料夾，可以整包搬移或備份。', `<label class="btn pri">匯入素材<input class="sr" type="file" multiple data-in="asset"></label>`) + `<div class="cols c2"><section class="panel"><h2>素材</h2>${p.assets.length ? `<table><tbody>${p.assets.map((a) => `<tr><td class="wrap">${esc(a.name)}</td><td>${a.kind}</td><td class="tc">${a.size}</td></tr>`).join('')}</tbody></table>` : '<p class="muted" style="padding-top:8px">還沒有素材。操作教學片請匯入螢幕錄影。</p>'}</section><section class="panel stack sm"><h2>專案資料夾</h2><pre class="tree">projects/${esc(p.folder)}/
+├─ project.json      設定與邊界
+├─ script.json       講稿與求證紀錄
+├─ storyboard.json   分鏡表
+├─ 接手文件.md
+├─ snapshot/         角色、風格、字體快照
+├─ assets/           匯入的素材
+├─ shots/            ${p.shots.length} 個分鏡的動畫程式與聲音
+├─ renders/          樣片、章節、成片
+├─ versions/         專案版本
+└─ trash/            刪除的檔案先放這裡</pre></section></div>`,
+    templates: (p) => head('範本', '把這個專案的設定存成範本，或套用現有範本。', `<label class="btn">匯入範本檔<input class="sr" type="file" accept=".dtpl,.json" data-in="tplfile"></label>`) + `<div class="cols main-side"><div class="stack">${S.templates.map((t) => `<section class="panel row between"><div class="grow"><h2>${esc(t.name)}${t.builtin ? '<span class="small muted">　標準範本</span>' : ''}</h2><p class="small muted">${t.structure.map(esc).join(' → ')}</p></div><button class="btn" data-act="applyTpl" data-id="${t.id}">套用到此專案</button></section>`).join('')}</div>
+      <form class="panel stack" data-form="expTpl"><h2>導出範本</h2><label class="field"><span>範本名稱</span><input type="text" name="name" value="${esc(p.name)} 範本" required></label><fieldset><legend>包含內容</legend>${[['style', '風格', 1], ['fonts', '字體', 1], ['characters', '角色', 1], ['bounds', '專案邊界與規則', 1], ['structure', '章節結構', 1]].map(([k, t]) => `<label class="check"><input type="checkbox" name="${k}" checked>${t}</label>`).join('')}</fieldset><p class="small muted">講稿、成片與 API KEY 不會放進範本。</p><button class="btn pri">導出範本</button></form></div>`,
+    versions: (p) => head('版本', '還原前會自動先存一版，不會遺失目前內容。', `<button class="btn pri" data-act="newVer">建立版本</button>`) + (p.versions.length ? `<section class="panel"><table><thead><tr><th>名稱</th><th>說明</th><th>建立時間</th><th></th></tr></thead><tbody>${p.versions.slice().reverse().map((v) => `<tr><td><strong>${esc(v.name)}</strong></td><td>${esc(v.note)}</td><td class="tc">${v.at}</td><td>${v.snap ? `<button class="btn sm" data-act="restore" data-id="${v.id}">還原</button>` : '<span class="small muted">示範紀錄，無法還原</span>'}</td></tr>`).join('')}</tbody></table></section>` : `<div class="empty"><p>還沒有版本。大改之前，先建立一個。</p></div>`),
+    handoff: (p) => head('接手文件', p.handoff ? `上次儲存：${p.handoff.at}` : '還沒有儲存過進度。', `<button class="btn" data-act="dlHandoff">下載 .md</button><button class="btn pri" data-act="saveHandoff">儲存進度</button>`) + `<pre class="doc">${esc(handoffMd(p))}</pre>`,
+  };
+  const nextBtn = (p, k) => `<div class="row" style="justify-content:flex-end;margin-top:24px"><a class="btn" href="#/p/${p.id}/${k}">下一步：${STEPS.find((s) => s[0] === k)[1]}</a></div>`;
+
+  function shotCard(p, s) {
+    const i = p.shots.indexOf(s), ni = numIssues(s), ms = missing(s);
+    return `<article class="shot" id="shot-${s.id}" draggable="true" data-shot="${s.id}"><div class="stack sm">${frame(p, s)}<div class="row between"><strong class="tc">${s.id}</strong><span class="tc">${range(p, s)}</span></div><span class="small muted">${s.visualType}・${s.dur} 秒</span></div>
+      <div class="stack sm"><h2>${esc(s.summary) || '<span class="muted">尚未填寫畫面主要內容</span>'}</h2><dl class="spec">${[['主體', s.subject], ['從哪裡', s.from], ['到哪裡', s.to], ['如何動', s.how], ['旁白', s.narration], ['螢幕文字', s.overlay.filter(Boolean).join('／')]].map(([a, b]) => `<dt>${a}</dt><dd>${esc(b) || '<span class="muted">—</span>'}</dd>`).join('')}<dt>出處</dt><dd class="src">${s.sources.map((x, k) => `<div>${esc(x.claim)}：${/^https?:\/\//.test(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.quote || x.url)}</a>` : `${esc(x.quote || x.url)}<span class="st needs">缺少有效連結</span>`}${x.calc ? `<br><span class="muted">計算：${esc(x.calc)}</span>` : ''}　${x.verified ? '<span class="st approved">已求證</span>' : `<button class="btn sm" data-act="verify" data-id="${s.id}" data-v="${k}">標示已求證</button>`}</div>`).join('') || '<span class="muted">—</span>'}</dd></dl>
+      ${s.storyboardStatus === 'needs' && s.reason ? `<div class="note bad">待修改原因：${esc(s.reason)}</div>` : ''}${ni.map((x) => `<span class="st needs">${I.needs}${esc(x.msg)}</span>`).join('')}${ms.length ? `<span class="st needs">${I.needs}還有 ${ms.length} 個必填欄位空白</span>` : ''}</div>
+      <div class="stack sm"><div class="seg" role="group" aria-label="${s.id} 狀態">${Object.keys(ST).map((k) => `<button class="st ${k}" data-act="status" data-k="story" data-id="${s.id}" data-v="${k}" aria-pressed="${s.storyboardStatus === k}">${I[k]}${ST[k]}</button>`).join('')}</div><div class="row"><button class="btn sm" data-act="editShot" data-id="${s.id}">修改內容</button><button class="btn sm" data-act="aiFix" data-id="${s.id}">AI 建議</button>${s.scene === 'blank' ? (s.visualType === '程式動畫' ? `<button class="btn sm pri" data-act="aiAnim" data-id="${s.id}">AI 撰寫動畫</button>` : `<a class="btn sm" href="#/p/${p.id}/assets">匯入${s.visualType === '圖片' ? '圖片' : '錄影'}</a>`) : ''}</div><div class="row"><button class="btn icon" data-act="move" data-id="${s.id}" data-v="-1" ${i === 0 ? 'disabled' : ''} aria-label="${s.id} 上移">${I.up}</button><button class="btn icon" data-act="move" data-id="${s.id}" data-v="1" ${i === p.shots.length - 1 ? 'disabled' : ''} aria-label="${s.id} 下移">${I.down}</button><button class="btn sm ghost" data-act="delShot" data-id="${s.id}">刪除</button></div></div></article>`;
+  }
+
+  /* ---------- 校對台：對話與修改單 ---------- */
+  function chatView(p, s) {
+    const L = p.chat.filter((m) => m.shot === s.id), on = Object.keys(TK).filter((k) => S.tracks[k]);
+    const ex = [s.overlay[0] ? `把「${s.overlay[0]}」改成「${s.overlay[0]}！」` : '畫面亮一點', '放大圈選的地方', '音樂小聲一點'];
+    return `<div class="chat" id="chat">${L.map((m) => (m.order ? orderView(p, m) : `<div class="msg ${m.me ? 'me' : ''}">${esc(m.text)}${m.img ? `<img src="${m.img}" alt="附上的截圖">` : ''}</div>`)).join('') || `<p class="muted">說明 ${s.id} 要改的地方。可以圈選畫面，或直接貼上截圖。</p>`}</div>
+      <div class="panel stack sm"><div class="row"><button class="btn sm" data-act="pick" aria-pressed="${S.pick}">${S.pick ? '在畫面上拖曳框選' : '圈選畫面'}</button><label><span class="sr">以位置選取範圍</span><select id="rg" data-in="rg" style="min-height:30px;padding:2px 8px;font-size:13px"><option value="">選擇位置</option>${[['左上', '0,0'], ['右上', '50,0'], ['中央', '25,25'], ['左下', '0,50'], ['右下', '50,50']].map(([t, v]) => `<option value="${v}">${t}</option>`).join('')}</select></label><label class="btn sm">附上截圖<input class="sr" type="file" accept="image/*" data-in="shotimg"></label>${S.region || S.shot ? `<button class="btn sm ghost" data-act="clrRg">清除</button>` : ''}</div>
+      ${S.region ? '<p class="small">已圈選畫面範圍</p>' : ''}${S.shot ? `<img src="${S.shot}" alt="準備送出的截圖" style="max-width:130px;border-radius:3px">` : ''}
+      <label><span class="sr">修改說明</span><textarea id="msg" data-in="draft" rows="3" placeholder="例：把「A」改成「B」">${esc(S.draft)}</textarea></label>
+      <div class="row">${ex.map((x) => `<button class="btn sm" data-act="ex" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div class="row between"><span class="small muted">只改 ${s.id} 的${on.map((k) => TK[k]).join('、') || '（尚未勾選軌道）'}</span><button class="btn pri" data-act="send" ${on.length ? '' : 'disabled'}>產生修改單</button></div></div>`;
+  }
+  function orderView(p, m) {
+    const o = m.order, rest = p.shots.filter((x) => x.id !== m.shot).length;
+    return `<div class="order"><div class="row between"><strong>修改單　${m.shot}</strong><span class="small">${{ draft: '等你確認', applied: '已套用', rejected: '已放棄' }[o.state]}</span></div>
+      ${o.items.map((x) => `<div><strong>${TK[x.k]}</strong><div class="small"><del>${esc(x.before)}</del><br><ins>${esc(x.after)}</ins></div></div>`).join('')}
+      ${o.warn.map((w) => `<div class="small warn">${esc(w)}</div>`).join('')}
+      <p class="small muted">不會動到其他 ${rest} 個分鏡，也不會動到${Object.keys(TK).filter((k) => !o.items.some((x) => x.k === k)).map((k) => TK[k]).join('、') || '（無）'}。</p>
+      ${o.state === 'draft' && o.items.length ? `<div class="row"><button class="btn pri sm" data-act="apply" data-id="${o.id}">套用</button><button class="btn sm" data-act="reject" data-id="${o.id}">放棄</button></div>` : ''}</div>`;
+  }
+  function buildOrder(s, tracks, text, region) {
+    const items = [], warn = [], m = text.match(/把?「(.+?)」\s*(?:改成|換成|改為)\s*「(.*?)」/), has = (k) => tracks.includes(k);
+    if (m) {
+      const [, a, b] = m;
+      if (s.narration.includes(a)) { if (has('voice')) items.push({ k: 'voice', before: s.narration, after: s.narration.split(a).join(b), d: { narration: s.narration.split(a).join(b) } }); else warn.push(`旁白也有「${a}」，但沒有勾選人聲，這次不會改。`); }
+      if (s.overlay.some((o) => o.includes(a))) { const ov = s.overlay.map((o) => o.split(a).join(b)); if (has('picture')) items.push({ k: 'picture', before: s.overlay.join('／'), after: ov.join('／'), d: { overlay: ov } }); else warn.push(`螢幕文字也有「${a}」，但沒有勾選畫面，這次不會改。`); }
+      if (!items.length && !warn.length) warn.push(`${s.id} 的旁白與螢幕文字都沒有「${a}」。`);
+      items.forEach((x) => { x.rep = [a, b]; });
+      const v = items.find((x) => x.k === 'voice');
+      if (v) { const n = Math.ceil(chars(v.after) / 4.5); if (n > s.dur) { v.d.dur = n; warn.push(`旁白變長，${s.id} 會由 ${s.dur} 秒延長為 ${n} 秒，畫面內容不變，只依新長度重新配速；後面的分鏡只往後移。`); } }
+      return { items, warn };
+    }
+    const fx = { ...s.fx }, ch = [];
+    if (/放大|靠近|近一點|特寫/.test(text)) { const r = region || { x: 25, y: 25, w: 50, h: 50 }; Object.assign(fx, { zoom: 1.5, cx: (r.x + r.w / 2) * 6.4, cy: (r.y + r.h / 2) * 3.6 }); ch.push(region ? '放大圈選範圍' : '放大畫面中央'); }
+    if (/亮/.test(text)) { fx.light = (fx.light || 0) + 1; ch.push('提高亮度'); }
+    if (/暗/.test(text)) { fx.light = (fx.light || 0) - 1; ch.push('降低亮度'); }
+    if (/慢/.test(text)) { fx.speed = 0.7; ch.push('動作放慢為 0.7 倍'); }
+    if (ch.length) { if (has('picture')) items.push({ k: 'picture', before: '目前畫面', after: ch.join('、'), d: { fx } }); else warn.push('這項修改屬於畫面，但沒有勾選畫面軌道。'); }
+    const dir = /小聲|降低音量/.test(text) ? -6 : /大聲|提高音量/.test(text) ? 6 : 0;
+    if (dir) ['music', 'sfx'].forEach((k) => { const named = text.includes(TK[k]); if (named && has(k)) items.push({ k, before: `${s[k].vol} dB`, after: `${s[k].vol + dir} dB`, d: { [k]: { ...s[k], vol: s[k].vol + dir } } }); else if (named) warn.push(`沒有勾選${TK[k]}軌道，這次不會改。`); });
+    if (!items.length && !warn.length) warn.push('原型只認得幾種示範說法：把「A」改成「B」、放大、亮一點、暗一點、慢一點、音樂或音效的大小聲。正式版由 AI 理解任意說明。');
+    return { items, warn };
+  }
+  function applyItems(s, items) {
+    syncTv(s);
+    items.forEach((x) => {
+      Object.assign(s, clone(x.d));
+      if (x.rep) s.sources.forEach((c) => { const [a, b] = x.rep, na = nums(a), nb = nums(b); if (na.length && na.length === nb.length && na.join() !== nb.join()) { let t = c.claim; na.forEach((n, i) => { t = t.split(n).join(nb[i]); }); if (t !== c.claim) { c.claim = t; c.verified = false; } } });
+      pushTv(s, x.k);
+    });
+  }
+  function checkView(p, ck) {
+    return `<div class="stack"><button class="btn" data-act="runCheck">${ck ? '重新檢查全部分鏡' : '開始自動檢查'}</button>${!ck ? '<p class="muted">檢查數字、語速、螢幕文字與畫面，列出問題與建議。AI 只提建議，不會自己修改。</p>' : ck.length ? ck.map((x, i) => `<section class="panel stack sm"><div class="row between"><button class="btn sm ghost tc" style="padding:0" data-act="pshot" data-id="${x.shot}">${x.shot}</button><span class="small muted">${x.kind}・信心${x.conf}</span></div><strong>${esc(x.msg)}</strong><p class="small">建議：${esc(x.tip)}</p>${x.done ? '<span class="st approved">已帶入對話</span>' : `<button class="btn sm" style="justify-self:start" data-act="useCheck" data-v="${i}">帶入修改對話</button>`}</section>`).join('') : '<div class="note good">沒有發現問題。</div>'}</div>`;
+  }
+  function runChecks(p) {
+    const out = [];
+    p.shots.forEach((s) => {
+      numIssues(s).forEach((x) => out.push({ shot: s.id, kind: '事實', conf: '高', msg: x.msg, tip: x.fix ? `旁白與螢幕文字都改成 ${x.fix}` : x.type === 'unverified' ? '到分鏡頁確認出處後按「標示已求證」' : '補上原始出處，或刪除這個數字', text: x.fix ? `把「${x.n}」改成「${x.fix}」` : '', tracks: ['voice', 'picture'] }));
+      if (need(s) > s.dur) out.push({ shot: s.id, kind: '語音', conf: '高', msg: `旁白約需 ${need(s)} 秒，但分鏡只有 ${s.dur} 秒`, tip: '刪短旁白，或延長分鏡', text: '', tracks: ['voice'] });
+    });
+    if (by(p.shots, 'S05') && p.id === 'sky' && !by(p.shots, 'S05').fx.zoom) out.push({ shot: 'S05', kind: '畫面（示範結果）', conf: '中', msg: '分鏡重點是眼睛，但人物在畫面中偏小', tip: '放大人物的位置', text: '放大圈選的地方', region: { x: 32, y: 40, w: 36, h: 45 }, tracks: ['picture'] });
+    return out;
+  }
+
+  /* ---------- 接手文件 ---------- */
+  function handoffMd(p) {
+    const k = nextStep(p), prob = p.shots.flatMap((s) => [...numIssues(s).map((x) => `${s.id}：${x.msg}`), ...(s.storyboardStatus === 'needs' ? [`${s.id}：${s.reason}`] : [])]);
+    const nm = (a, ids) => ids.map((i) => (by(a, i) || {}).name).filter(Boolean).join('、') || '未選取';
+    const cell = (x) => String(x || '—').replace(/\|/g, '／');
+    return `# 接手文件：${p.name}
+
+- 類型：${p.type}
+- 產生時間：${now()}
+- 目前步驟：${STEPS.find((s) => s[0] === k)[1]}（整體 ${pct(p)}%）
+- 角色：${nm(S.characters, p.characters)}
+- 風格：${p.style ? by(S.styles, p.style).name : '未選取'}
+
+## 下一步
+${p.handoff && p.handoff.next ? p.handoff.next : `繼續「${STEPS.find((s) => s[0] === k)[1]}」。`}
+
+## 未解決問題
+${prob.map((x) => '- ' + x).join('\n') || '- 無'}
+
+## 已確認規則
+${p.bounds.rules.map((x) => '- ' + x).join('\n') || '- 無'}
+
+## 不可跨過的邊界
+${p.bounds.never.map((x) => '- ' + x).join('\n') || '- 無'}
+
+## 檔案位置
+- 樣片：${p.samplePassed ? `renders/sample.mp4（已通過）` : '尚未通過'}
+- 成片：${p.film ? `renders/film.v${p.film.v}.mp4${p.film.stale ? '（需重新導出）' : ''}` : '尚未導出'}
+
+## 講稿（${p.script ? '已定稿' : '未定稿'}）
+${p.shots.map((s) => `${s.id}　${s.narration}`).join('\n') || '尚無內容'}
+
+## 分鏡
+| 序號 | 時間 | 主要內容 | 分鏡 | 校對 |
+|---|---|---|---|---|
+${p.shots.map((s) => `| ${s.id} | ${range(p, s)} | ${cell(s.summary)} | ${ST[s.storyboardStatus]} | ${ST[s.proofStatus]} |`).join('\n')}
+`;
+  }
+
+  /* ---------- 對話框、提示、下載 ---------- */
+  let dlgDone = null;
+  function dialog(title, body, o = {}) {
+    const d = $('#dlg'); dlgDone = o.ok || null;
+    d.innerHTML = `<form method="dialog" data-form="dlg"><h2 id="dlg-title" style="font-size:20px;margin-bottom:14px">${esc(title)}</h2><div class="stack">${body}</div><div class="foot"><button type="button" class="btn" data-act="closeDlg">${o.cancel || '取消'}</button>${o.ok ? `<button class="btn pri">${o.label || '儲存'}</button>` : ''}</div></form>`;
+    if (!d.open) d.showModal();
+  }
+  let tt; const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 4200); };
+  const F = (n, l, v = '', o = {}) => `<label class="field"><span>${l}${o.req ? '（必填）' : ''}</span>${o.area ? `<textarea name="${n}" rows="${o.area}" ${o.req ? 'required' : ''} ${o.ro ? 'readonly' : ''}>${esc(v)}</textarea>` : o.opts ? `<select name="${n}">${o.opts.map((x) => { const [a, b] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(a)}" ${a === v ? 'selected' : ''}>${esc(b)}</option>`; }).join('')}</select>` : `<input type="${o.type || 'text'}" name="${n}" value="${esc(v)}" ${o.req ? 'required' : ''} ${o.min ? `min="${o.min}"` : ''}>`}</label>`;
+  function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+  function readImg(file) { if (!file || !file.type.startsWith('image/')) return; const r = new FileReader(); r.onload = () => { S.shot = r.result; render(); }; r.readAsDataURL(file); }
+  let ac; function tone(a) { ac = ac || new AudioContext(); a.tone.forEach((h, i) => { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * 0.22; o.frequency.value = h; g.gain.setValueAtTime(0.001, t); g.gain.linearRampToValueAtTime(0.12, t + 0.03); g.gain.exponentialRampToValueAtTime(0.001, t + 0.4); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.42); }); }
+  function saveVer(p, name, note) { const snap = clone({ ...p, versions: undefined }); p.versions.push({ id: 'v' + Date.now() + p.versions.length, name, note, at: now(), snap }); }
+  const newId = (p) => { let n = p.shots.length + 1; while (by(p.shots, 'S' + two(n))) n++; return 'S' + two(n); };
+  const blankShot = (p, narration = '') => D.shot({ id: newId(p), ch: p.chapters[p.chapters.length - 1].id, dur: 6, scene: 'blank', summary: '', subject: '', from: '', to: '', how: '', narration });
+  function fixFor(s) { const x = numIssues(s).find((y) => y.fix); return x ? { ...buildOrder(s, ['voice', 'picture'], `把「${x.n}」改成「${x.fix}」`), why: x.msg } : null; }
+  function suggest(p, s) {
+    const f = fixFor(s);
+    if (!f) return dialog(`AI 建議：${s.id}`, `<p>這個分鏡沒有觸發講稿規則，原型沒有可示範的建議。</p><p class="small muted">正式版會依你的說明改寫，並列出改前與改後。</p>`, { cancel: '關閉' });
+    dialog(`AI 建議：${s.id}`, `<p>${esc(f.why)}</p><div class="order">${f.items.map((x) => `<div><strong>${TK[x.k]}</strong><div class="small"><del>${esc(x.before)}</del><br><ins>${esc(x.after)}</ins></div></div>`).join('')}</div><p class="small muted">接受後，這個分鏡會回到「待審核」，出處仍要由你按下「標示已求證」。</p>`, { label: '接受建議', ok() { applyItems(s, f.items); touch(p, s); s.storyboardStatus = 'pending'; s.reason = ''; toast(`${s.id} 已修改，其他分鏡沒有變動`); } });
+  }
+
+  /* ---------- 動作 ---------- */
+  const A = {
+    play() { if (!PL.on && PL.t >= PL.b - 0.05) PL.t = PL.a; PL.on = !PL.on; PL.last = performance.now(); paint(); if (PL.on) requestAnimationFrame(tick); return false; },
+    jump(e) { PL.t = times(P()).find((x) => x.s.id === e.dataset.id).a + 0.01; paint(); return false; },
+    seekTo(e) { PL.t = SCN.clamp(+e.dataset.v, PL.a, PL.b); paint(); return false; },
+    goshot(e) { S.tab = 'all'; S.goto = e.dataset.id; return false; },
+    closeDlg() { $('#dlg').close(); return false; },
+    clearq() { S.q = ''; S.ftype = ''; },
+    newProj() {
+      dialog('新增專案', F('name', '專案名稱', '', { req: 1 }) + F('tpl', '套用範本', 't1', { opts: S.templates.map((t) => [t.id, t.name]) }) + '<p class="small muted">會建立獨立資料夾，並帶入範本的風格、字體與邊界。</p>', { label: '建立專案', ok(v) {
+        const t = by(S.templates, v.tpl), id = 'p' + Date.now(); const type = S.templates.find((x) => x.builtin && x.name === t.name) ? t.name : t.type || '專業知識教學';
+        S.projects.push(D.base({ id, name: v.name.trim(), type, updated: now(), folder: `${new Date().getFullYear()}-${v.name.trim().replace(/[\\/:*?"<>|]/g, '_')}`, style: t.style, fonts: t.fonts && { ...t.fonts }, bounds: clone(t.bounds || D.base({}).bounds) }));
+        location.hash = `#/p/${id}/overview`; } }); return false;
+    },
+    editProj(e) { const p = by(S.projects, e.dataset.id); dialog('修改專案資料', F('name', '專案名稱', p.name, { req: 1 }) + F('type', '影片類型', p.type, { opts: S.templates.filter((t) => t.builtin).map((t) => t.name) }), { ok(v) { p.name = v.name.trim(); p.type = v.type; p.updated = now(); } }); return false; },
+    importTpl() { dialog('匯入範本', '<p>選擇範本檔後，會加入範本清單，新增專案時就能選用。</p><label class="btn">選擇檔案<input class="sr" type="file" accept=".dtpl,.json" data-in="tplfile"></label>', { cancel: '關閉' }); return false; },
+    newChar() { dialog('新增角色', F('name', '名稱', '', { req: 1 }) + F('role', '定位', '講解員') + F('look', '外觀基底（原型限定）', 'guang', { opts: [['guang', '短髮、藍綠外套'], ['bo', '長髮、芥末黃外套'], ['dun', '灰短髮、靛藍外套']] }) + F('desc', '外觀描述', '', { area: 3 }) + F('voice', '聲音', '本機 TTS', { opts: ['本機 TTS', '雲端 TTS', '自己錄音'] }), { label: '建立角色', ok(v) { S.characters.push({ id: 'c' + Date.now(), forbid: '未設定', expressions: ['平常', '微笑'], ...v }); } }); return false; },
+    editChar(e) { const c = by(S.characters, e.dataset.id); dialog('修改角色', F('name', '名稱', c.name, { req: 1 }) + F('role', '定位', c.role) + F('desc', '外觀描述', c.desc, { area: 3 }) + F('voice', '聲音', c.voice) + F('forbid', '禁止事項', c.forbid), { ok(v) { Object.assign(c, v); } }); return false; },
+    addExpr(e) { const c = by(S.characters, e.dataset.id), L = D.EXPR.filter((x) => !c.expressions.includes(x)); if (!L.length) { toast('原型內建的 5 種表情都已加入，正式版可自訂'); return false; } dialog(`新增表情：${c.name}`, F('x', '表情', L[0], { opts: L }), { label: '新增', ok(v) { c.expressions.push(v.x); } }); return false; },
+    newStyle() { dialog('新增風格', F('name', '風格名稱', '', { req: 1 }) + F('from', '以哪個風格為基礎', 'flat', { opts: S.styles.map((s) => [s.id, s.name]) }) + F('look', '畫風描述', '', { area: 2 }), { label: '建立風格', ok(v) { const b = clone(by(S.styles, v.from)); S.styles.push({ ...b, id: 'st' + Date.now(), name: v.name, look: v.look || b.look }); } }); return false; },
+    atab(e) { S.atab = e.dataset.v; }, tone(e) { tone(by(S.audio, e.dataset.id)); return false; },
+    recheck(e) { const x = by(S.providers, e.dataset.id); toast(`${x.name}：${PSTATE[x.state]}（示範狀態，原型不會真的連線）`); return false; },
+    noChar() { const p = P(); p.noChar = !p.noChar; if (p.noChar) p.characters = []; },
+    togChar(e) { const p = P(); p.noChar = false; const i = p.characters.indexOf(e.dataset.id); i < 0 ? p.characters.push(e.dataset.id) : p.characters.splice(i, 1); },
+    setStyle(e) { P().style = e.dataset.id; },
+    addBound(e) { const p = P(), k = e.dataset.id; dialog('新增規則', F('x', '內容', '', { req: 1, area: 2 }), { label: '新增', ok(v) { p.bounds[k].push(v.x.trim()); } }); return false; },
+    delBound(e) { P().bounds[e.dataset.id].splice(+e.dataset.v, 1); },
+    lockScript() { const p = P(); if (!p.shots.length || p.shots.some((s) => !s.narration.trim())) { toast('還有空白段落，補完後才能定稿'); return false; } p.script = true; toast('講稿已定稿'); },
+    unlockScript() { const p = P(); dialog('解除定稿？', '<p>解除後可以直接修改講稿。改動過的段落，對應的分鏡會回到「待審核」。</p>', { label: '解除定稿', ok() { p.script = false; } }); return false; },
+    rerule() { toast('已重新檢查'); },
+    aiPara(e) { const p = P(); suggest(p, by(p.shots, e.dataset.id)); return false; },
+    aiFix(e) { const p = P(); suggest(p, by(p.shots, e.dataset.id)); return false; },
+    aiDraft() { const p = P(); dialog('AI 產生講稿草稿', F('topic', '影片主題', p.name, { req: 1 }) + '<p class="small muted">原型會放入結構範例，正式版由目前選擇的模型撰寫。</p>', { label: '產生草稿', ok(v) { const t = S.templates.find((x) => x.builtin && x.name === p.type) || S.templates[0]; t.structure.forEach((x) => p.shots.push(blankShot(p, `（${x}）關於「${v.topic}」，這裡寫一句重點。`))); toast(`已加入 ${t.structure.length} 段草稿`); } }); return false; },
+    aiAnim(e) { const p = P(), s = by(p.shots, e.dataset.id); if (missing(s).length) { toast(`請先填寫 ${s.id} 的主體、從哪裡、到哪裡、如何動`); return false; } s.scene = 'generic'; touch(p, s); toast(`${s.id} 的動畫已寫好（示範），請播放檢查`); },
+    aiBoard() { const p = P(), L = p.shots.filter((s) => missing(s).length); if (!L.length) { toast('所有分鏡的必填欄位都已填寫'); return false; } L.forEach((s) => { Object.assign(s, { summary: s.summary || `（AI 草稿）呈現：${s.narration.slice(0, 16)}`, subject: s.subject || '畫面主角', from: s.from || '畫面左側', to: s.to || '畫面中央', how: s.how || '等速移入後停住，鏡頭固定' }); s.storyboardStatus = 'pending'; }); toast(`已補齊 ${L.map((s) => s.id).join('、')}，請逐一審核`); },
+    tab(e) { S.tab = e.dataset.v; },
+    addShot() { const p = P(); p.shots.push(blankShot(p)); S.tab = 'all'; S.goto = p.shots[p.shots.length - 1].id; if (p.film) p.film.stale = true; toast(`已新增 ${S.goto}`); },
+    delShot(e) { const p = P(), s = by(p.shots, e.dataset.id); dialog(`刪除 ${s.id}？`, '<p>檔案會先移到專案的 trash 資料夾，後面的分鏡時間會往前補。</p>', { label: '刪除分鏡', ok() { p.shots.splice(p.shots.indexOf(s), 1); if (p.film) p.film.stale = true; } }); return false; },
+    editShot(e) {
+      const p = P(), s = by(p.shots, e.dataset.id), src = s.sources[0] || { claim: '', url: '', quote: '', calc: '' }, C = S.characters.filter((c) => p.characters.includes(c.id)), cc = s.characters[0];
+      dialog(`修改 ${s.id}`, `<div class="cols c2">${F('visualType', '畫面類型', s.visualType, { opts: ['程式動畫', '螢幕錄影', '圖片'] })}${F('dur', '長度（秒）', s.dur, { type: 'number', min: 1, req: 1 })}</div>` + F('summary', '畫面主要內容', s.summary, { area: 2 }) + F('subject', '什麼主體', s.subject) + `<div class="cols c2">${F('from', '從哪裡', s.from)}${F('to', '到哪裡', s.to)}</div>` + F('how', '如何動', s.how, { area: 2 }) + F('narration', p.script ? '旁白（已定稿，請到講稿頁修改）' : '旁白', s.narration, { area: 2, ro: p.script }) + F('overlay', '螢幕文字（每行一段）', s.overlay.join('\n'), { area: 2 }) +
+        (C.length ? `<div class="cols c2">${F('ch', '角色', cc ? cc.id : '', { opts: [['', '不出場'], ...C.map((c) => [c.id, c.name])] })}${F('expr', '表情', cc ? cc.expression : '平常', { opts: D.EXPR })}</div>` : '') + F('claim', '出處要證明的內容', src.claim) + F('url', '出處連結', src.url) + F('quote', '原文摘句', src.quote) + F('calc', '計算過程（如有）', src.calc), { ok(v) {
+          const before = JSON.stringify([s.visualType, s.dur, s.summary, s.subject, s.from, s.to, s.how, s.narration, s.overlay, s.characters, s.sources]);
+          ['visualType', 'summary', 'subject', 'from', 'to', 'how', 'narration'].forEach((k) => { s[k] = v[k]; }); s.dur = Math.max(1, Math.round(+v.dur) || s.dur); s.overlay = v.overlay.split('\n').map((x) => x.trim()).filter(Boolean);
+          if ('ch' in v) { const c = by(S.characters, v.ch); s.characters = c ? [{ id: c.id, look: c.look, expression: v.expr }] : []; }
+          if (v.claim || v.url) { const n = { claim: v.claim, url: v.url, quote: v.quote, calc: v.calc }; const same = ['claim', 'url', 'quote', 'calc'].every((k) => n[k] === src[k]); s.sources[0] = { ...n, verified: same ? !!src.verified : false }; } else s.sources.splice(0, 1);
+          const changed = before !== JSON.stringify([s.visualType, s.dur, s.summary, s.subject, s.from, s.to, s.how, s.narration, s.overlay, s.characters, s.sources]);
+          if (changed) { if (s.tv) syncTv(s); touch(p, s); toast(`${s.id} 已修改，狀態為「${ST[s.storyboardStatus]}」`); } } }); return false;
+    },
+    verify(e) { const p = P(), s = by(p.shots, e.dataset.id), x = s.sources[+e.dataset.v], have = nums(x.quote + ' ' + x.calc), bad = nums(x.claim).filter((n) => !have.includes(n)); if (bad.length) { toast(`無法標示：「${bad.join('、')}」沒有出現在原文摘句或計算過程`); return false; } if (!/^https?:\/\//.test(x.url)) { toast('無法標示：請先填寫出處連結'); return false; } x.verified = true; toast('已標示求證完成'); },
+    status(e) {
+      const p = P(), s = by(p.shots, e.dataset.id), v = e.dataset.v, pf = e.dataset.k === 'proof', key = pf ? 'proofStatus' : 'storyboardStatus', rk = pf ? 'proofReason' : 'reason';
+      if (v === 'needs') { dialog(`${s.id} 要修改什麼？`, F('x', '原因會成為修改的指示', s[rk], { req: 1, area: 3 }), { label: '標為待修改', ok(f) { s[key] = 'needs'; s[rk] = f.x.trim(); } }); return false; }
+      if (v === 'approved') { const ni = numIssues(s); if (ni.length) { toast(`不能通過：${ni[0].msg}`); return false; } if (missing(s).length) { toast('不能通過：還有必填欄位空白'); return false; } if (s.scene === 'blank') { toast('不能通過：這個分鏡還沒有畫面'); return false; } }
+      s[key] = v; if (v === 'approved') s[rk] = '';
+    },
+    move(e) { const p = P(), i = p.shots.findIndex((s) => s.id === e.dataset.id); reorder(p, i, i + +e.dataset.v); },
+    addNote() { const p = P(), v = $('#note').value.trim(); if (!v) { toast('請先輸入留言'); return false; } const r = times(p).find((x) => PL.t >= x.a && PL.t < x.b); p.notes.push({ t: Math.floor(PL.t), shot: r.s.id, text: v, at: now() }); p.notes.sort((a, b) => a.t - b.t); $('#note').value = ''; },
+    delNote(e) { P().notes.splice(+e.dataset.v, 1); },
+    passSample() { P().samplePassed = true; toast('樣片已通過，可以導出成片'); }, unpass() { P().samplePassed = false; },
+    expSample() { toast('原型不會真的輸出檔案；正式版會存到 renders 資料夾'); return false; },
+    startExp() { const p = P(); S.exp = { pid: p.id, i: 0, on: true }; stepExp(p); },
+    pauseExp() { S.exp.on = !S.exp.on; if (S.exp.on) stepExp(P()); }, stopExp() { S.exp = null; toast('已取消，完成的分鏡會保留'); },
+    chapter(e) { S.chapter = e.dataset.id; }, chState(e) { by(P().chapters, e.dataset.id).state = e.dataset.v; },
+    pshot(e) { S.proofShot = e.dataset.id; S.region = null; S.shot = null; S.pick = false; S.draft = ''; },
+    side(e) { S.side = e.dataset.v; }, pick() { S.pick = !S.pick; PL.on = false; }, clrRg() { S.region = null; S.shot = null; S.pick = false; },
+    ex(e) { S.draft = e.dataset.v; if (/音樂/.test(S.draft)) S.tracks.music = true; else S.tracks.picture = true; },
+    send() {
+      const p = P(), s = by(p.shots, S.proofShot), t = S.draft.trim(); if (!t) { toast('請先說明要改哪裡'); return false; }
+      p.chat.push({ shot: s.id, me: 1, text: t, img: S.shot }); const o = buildOrder(s, Object.keys(TK).filter((k) => S.tracks[k]), t, S.region);
+      if (o.items.length) p.chat.push({ shot: s.id, order: { id: 'o' + Date.now(), state: 'draft', ...o } }); else o.warn.forEach((w) => p.chat.push({ shot: s.id, text: w }));
+      S.draft = ''; S.shot = null; S.pick = false; S.scroll = true;
+    },
+    apply(e) { const p = P(), m = p.chat.find((x) => x.order && x.order.id === e.dataset.id), s = by(p.shots, m.shot); applyItems(s, m.order.items); m.order.state = 'applied'; p.chat.forEach((x) => { if (x.order && x.shot === s.id && x.order.state === 'draft') x.order.state = 'rejected'; }); touch(p, s, { proofOnly: true }); S.region = null; toast(`${s.id} 的${m.order.items.map((x) => TK[x.k]).join('、')}已產生新版本，其他分鏡沒有變動`); },
+    reject(e) { P().chat.find((x) => x.order && x.order.id === e.dataset.id).order.state = 'rejected'; },
+    runCheck() { const p = P(); S.checks[p.id] = runChecks(p); toast(`檢查完成，發現 ${S.checks[p.id].length} 個問題`); },
+    useCheck(e) { const p = P(), x = S.checks[p.id][+e.dataset.v]; if (!x.text) { toast(x.tip); return false; } x.done = true; S.proofShot = x.shot; S.draft = x.text; S.region = x.region || null; Object.keys(TK).forEach((k) => { S.tracks[k] = x.tracks.includes(k); }); S.side = 'chat'; },
+    applyTpl(e) { const p = P(), t = by(S.templates, e.dataset.id), L = [['style', '風格', t.style], ['fonts', '字體', t.fonts], ['characters', '角色', t.characters], ['bounds', '專案邊界與規則', t.bounds]].filter((x) => x[2]); dialog(`套用「${t.name}」`, `<p>選擇要覆蓋的項目，講稿與分鏡不會變動。套用前會自動存一版。</p><div>${L.map(([k, n]) => `<label class="check"><input type="checkbox" name="${k}" checked>${n}</label>`).join('')}</div>`, { label: '套用範本', ok(v) { saveVer(p, `套用「${t.name}」之前`, '自動儲存'); L.forEach(([k, , d]) => { if (v[k]) p[k] = clone(d); }); if (p.film) p.film.stale = true; toast('範本已套用'); } }); return false; },
+    newVer() { const p = P(); dialog('建立版本', F('name', '版本名稱', `版本 ${p.versions.length + 1}`, { req: 1 }) + F('note', '說明', '', { area: 2 }), { label: '建立版本', ok(v) { saveVer(p, v.name, v.note); toast('版本已建立'); } }); return false; },
+    restore(e) { const p = P(), v = by(p.versions, e.dataset.id); dialog(`還原到「${v.name}」？`, '<p>目前內容會先自動存成一個版本，再進行還原。</p>', { label: '還原', ok() { saveVer(p, '還原前自動儲存', `還原到「${v.name}」之前`); const keep = p.versions; Object.assign(p, clone(v.snap)); p.versions = keep; p.updated = now(); toast('已還原'); } }); return false; },
+    saveHandoff() { const p = P(), k = nextStep(p); dialog('儲存進度', F('next', '下次從哪裡繼續？', `繼續「${STEPS.find((s) => s[0] === k)[1]}」。`, { area: 3, req: 1 }) + '<p class="small muted">會更新接手文件，包含講稿、分鏡、樣片位置與已確認規則。</p>', { label: '儲存進度', ok(v) { p.handoff = { at: now(), step: k, next: v.next.trim() }; toast('進度已儲存'); } }); return false; },
+    dlHandoff() { const p = P(); download(`接手文件_${p.name}.md`, handoffMd(p), 'text/markdown'); return false; },
+  };
+  function reorder(p, i, j) { if (j < 0 || j >= p.shots.length || i === j) return; const [s] = p.shots.splice(i, 1); p.shots.splice(j, 0, s); const nb = p.shots[j > i ? j - 1 : j + 1]; if (nb && nb.ch !== s.ch && !(p.shots[j - 1] && p.shots[j - 1].ch === s.ch) && !(p.shots[j + 1] && p.shots[j + 1].ch === s.ch)) s.ch = nb.ch; p.updated = now(); if (p.film) p.film.stale = true; toast(`${s.id} 已移到第 ${j + 1} 個，時間已重排，請檢查前後是否順暢`); }
+  function stepExp(p) { setTimeout(() => { const E = S.exp; if (!E || !E.on || E.pid !== p.id) return; E.i++; if (E.i >= p.shots.length) { S.exp = null; p.film = { v: (p.film ? p.film.v : 0) + 1, at: now(), stale: false }; toast(`成片第 ${p.film.v} 版已完成（模擬）`); } else stepExp(p); if (route()[2] === 'film') render(); }, 380); }
+
+  /* 輸入：回傳 true 表示需要重繪 */
+  const N = {
+    q(e) { S.q = e.value; return true; }, ftype(e) { S.ftype = e.value; return true; },
+    seek(e) { PL.t = +e.value; paint(); }, subs(e) { PL.sub = e.checked; paint(); },
+    aip(e) { S.ai.provider = e.value; S.ai.model = by(S.providers, e.value).models[0]; return true; }, aim(e) { S.ai.model = e.value; }, aie(e) { S.ai.effort = e.value; },
+    color(e, ev) { by(S.styles, e.dataset.id).palette[e.dataset.v] = e.value; return ev.type === 'change'; }, flic(e) { by(S.fonts, e.dataset.id).license = e.value; }, alic(e) { by(S.audio, e.dataset.id).license = e.value; }, job(e) { S.jobs[+e.dataset.id].provider = e.value; },
+    pfont(e) { const p = P(), f = p.fonts || { title: 'noto', body: 'noto', number: 'noto' }; if (e.value) f[e.dataset.id] = e.value; p.fonts = f; return true; },
+    narr(e, ev) { const p = P(), s = by(p.shots, e.dataset.id); if (s.narration !== e.value) { s.narration = e.value; if (s.tv) syncTv(s); touch(p, s); const l = $('#len-' + s.id); l.textContent = `約需 ${need(s)} 秒`; l.className = 'small ' + (need(s) > s.dur ? 'st needs' : 'muted'); } },
+    ptab(e) { S.ptab = e.value; return true; }, track(e) { S.tracks[e.dataset.id] = e.checked; return true; }, draft(e) { S.draft = e.value; },
+    tver(e) { const p = P(), s = by(p.shots, S.proofShot), v = tv(s)[e.dataset.id]; syncTv(s); v.active = +e.value; tset(s, e.dataset.id, v.list[v.active - 1]); touch(p, s, { proofOnly: true }); toast(`${s.id} 的${TK[e.dataset.id]}已切換到 v${v.active}`); return true; },
+    rg(e) { if (!e.value) return; const [x, y] = e.value.split(',').map(Number); S.region = { x, y, w: 50, h: 50 }; return true; },
+    shotimg(e) { readImg(e.files[0]); },
+    asset(e) { const p = P(); [...e.files].forEach((f) => p.assets.push({ name: f.name, kind: f.type.startsWith('video') ? '影片' : f.type.startsWith('image') ? '圖片' : f.type.startsWith('audio') ? '音訊' : '文件', size: f.size > 1e6 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.ceil(f.size / 1024) + ' KB' })); if (e.files.length) toast('原型只登記檔名，不會複製檔案'); return true; },
+    fontfile(e) { const f = e.files[0]; if (!f) return; const id = 'f' + Date.now(); f.arrayBuffer().then((b) => new FontFace(id, b).load()).then((x) => { document.fonts.add(x); S.fonts.push({ id, name: f.name.replace(/\.\w+$/, ''), family: `'${id}',sans-serif`, license: '授權未填' }); render(); toast('字體已匯入'); }).catch(() => toast('無法讀取這個字體檔，請確認是 .ttf 或 .otf')); },
+    audiofile(e) { const f = e.files[0]; if (!f) return; S.audio.push({ id: 'a' + Date.now(), kind: 'music', name: f.name.replace(/\.\w+$/, ''), mood: '未分類', len: '—', license: '', tone: [330, 440] }); toast('原型只登記檔名，試聽仍為合成音'); return true; },
+    tplfile(e) { const f = e.files[0]; if (!f) return; f.text().then((x) => { const t = JSON.parse(x); if (t.kind !== 'director-template' || typeof t.name !== 'string' || !Array.isArray(t.structure)) throw 0; S.templates.push({ id: 't' + Date.now(), builtin: false, name: t.name, type: t.type, structure: t.structure.map(String), ...(by(S.styles, t.style) ? { style: t.style } : {}), ...(t.fonts ? { fonts: t.fonts } : {}), ...(Array.isArray(t.characters) ? { characters: t.characters.filter((c) => by(S.characters, c)) } : {}), ...(t.bounds && ['never', 'free', 'rules'].every((k) => Array.isArray(t.bounds[k])) ? { bounds: { never: t.bounds.never.map(String), free: t.bounds.free.map(String), rules: t.bounds.rules.map(String) } } : {}) }); $('#dlg').close(); render(); toast(`已匯入範本「${t.name}」`); }).catch(() => toast('這不是導演台的範本檔')); },
+  };
+  const FORMS = {
+    dlg(v) { const f = dlgDone; $('#dlg').close(); if (f) f(v); render(); },
+    expTpl(v) { const p = P(), t = { kind: 'director-template', name: v.name, type: p.type, structure: v.structure ? p.chapters.map((c) => c.name) : [] }; ['style', 'fonts', 'characters', 'bounds'].forEach((k) => { if (v[k] && p[k]) t[k] = clone(p[k]); }); download(`${v.name}.dtpl`, JSON.stringify(t, null, 2), 'application/json'); S.templates.push({ ...clone(t), id: 't' + Date.now(), builtin: false }); render(); toast('範本已導出，也已加入清單'); },
+  };
+
+  /* ---------- 模型管理（下載為模擬） ---------- */
+  const MST = { none: ['未安裝', 'none'], down: ['下載中', 'login'], paused: ['已暫停', 'login'], broken: ['檔案不完整', 'down'], ok: ['已安裝', 'ok'], linked: ['使用現有資料夾', 'ok'] };
+  const ready = (m) => m.state === 'ok' || m.state === 'linked';
+  const hasKind = (k) => S.models.some((m) => m.kind === k && ready(m));
+  const gb = (n) => `${n.toFixed(2)} GB`;
+  const place = () => S.places[S.place];
+  function voicesNow() { return D.voices.map((v) => (v.name === '本機 TTS' && hasKind('tts') ? { ...v, state: 'ok', label: '已安裝' } : v)); }
+  function modelRow(m) {
+    const busy = m.state === 'down' || m.state === 'paused', b = (act, t, c = '') => `<button class="btn sm ${c}" data-act="${act}" data-id="${m.id}" aria-label="${t} ${esc(m.name)}">${t}</button>`;
+    const acts = busy ? (m.state === 'down' ? b('mPause', '暫停') : b('mResume', '繼續', 'pri')) + b('mCancel', '取消')
+      : m.state === 'ok' ? b('mRemove', '移除') : m.state === 'linked' ? b('mUnlink', '取消使用') : m.state === 'broken' ? b('mGet', '重新下載', 'pri') + b('mRemove', '移除') : b('mGet', '下載', 'pri') + b('mLink', '使用現有資料夾');
+    return `<section class="panel stack sm"><div class="row between"><div class="grow"><h2>${esc(m.name)}</h2><p class="small muted">${esc(m.use)}</p></div><span class="row small"><span class="dot ${MST[m.state][1]}"></span>${MST[m.state][0]}</span></div>
+      <dl class="spec"><dt>語言</dt><dd class="small">${esc(m.lang)}</dd><dt>顯卡</dt><dd class="small">${esc(m.gpu)}</dd><dt>大小</dt><dd class="small">模型 ${gb(m.size)}；執行套件另計，下載前確認</dd><dt>授權</dt><dd class="small">${m.license}　<a href="${m.url}" target="_blank" rel="noopener noreferrer">官方來源</a></dd>${m.path ? `<dt>位置</dt><dd class="small wrap">${esc(m.path)}</dd>` : ''}</dl>
+      ${busy ? `<div class="bar" role="progressbar" aria-label="${esc(m.name)} 下載進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(m.pct)}" id="mb-${m.id}"><i style="width:${m.pct}%"></i></div><p class="small muted tc" id="mt-${m.id}">${gb(m.size * m.pct / 100)} / ${gb(m.size)}</p>` : ''}
+      <div class="row">${acts}</div></section>`;
+  }
+  function vModels() {
+    const group = (k, t, d) => `<section class="stack"><div><h2>${t}</h2><p class="small muted">${d}</p></div><div class="cols c2">${S.models.filter((m) => m.kind === k).map(modelRow).join('')}</div></section>`;
+    return head('模型管理', '模型都是選配，按下「下載」才會下載。沒有安裝時，其他功能照常運作。') + `<div class="stack lg">
+      <section class="panel row between"><label class="field grow" style="max-width:460px"><span>下載的存放位置</span><select id="m-place" data-in="mplace">${S.places.map((x, i) => `<option value="${i}" ${i === S.place ? 'selected' : ''}>${esc(x.path)}（剩餘 ${x.free} GB）</option>`).join('')}</select></label><p class="small muted">原型只模擬下載過程，不會真的下載檔案。位置與空間為示範資料。</p></section>
+      ${group('tts', '本機 TTS', '在自己的電腦產生人聲。')}
+      ${group('asr', '語音辨識', '自動找出每個字的時間，讓動畫對齊旁白。沒有安裝時，可以<a href="#/settings/voice">手動對齊旁白</a>。')}
+      <section class="panel row between"><div class="grow"><h2>Ollama 模型</h2><p class="small muted">由 Ollama 自行管理，這裡只顯示狀態。<a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama 官網</a></p></div><span class="row small"><span class="dot ${by(S.providers, 'ollama').state}"></span>${PSTATE[by(S.providers, 'ollama').state]}</span></section></div>`;
+  }
+  setInterval(() => {
+    let end = false;
+    S.models.filter((m) => m.state === 'down').forEach((m) => {
+      m.pct = Math.min(100, m.pct + 6 / m.size);
+      if (m.pct >= 100) { Object.assign(m, { state: 'ok', path: `${m.dest}\\${m.id}` }); end = true; toast(`${m.name} 已下載並核對完成（模擬）`); return; }
+      const b = $('#mb-' + m.id); if (b) { b.setAttribute('aria-valuenow', Math.round(m.pct)); b.firstElementChild.style.width = m.pct + '%'; $('#mt-' + m.id).textContent = `${gb(m.size * m.pct / 100)} / ${gb(m.size)}`; }
+    });
+    if (end && route()[0] === 'settings') render();
+  }, 300);
+
+  /* ---------- 手動對齊旁白 ---------- */
+  const AL = { key: '', on: false, t: 0, rate: 1, all: false, marks: {}, orig: '', err: null, from: '', last: 0, src: null, buf: null, bufKey: '' };
+  const alRoute = () => { const r = route(); return r[0] === 'settings' && r[1] === 'voice' && r[2] === 'align' ? r : null; };
+  const alP = () => { const r = alRoute(); return r && by(S.projects, r[3]); };
+  const alS = () => { const p = alP(); return p && (by(p.shots, alRoute()[4]) || null); };
+  /** 斷詞；每個語句的第一個詞是動畫用來對時的詞 */
+  function words(text) {
+    const cut = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter('zh-Hant', { granularity: 'word' }).segment(text)].map((x) => [x.segment, x.index]) : [...text].map((c, i) => [c, i]);
+    let first = true; const out = [];
+    cut.forEach(([w, i]) => { if (/[\p{L}\p{N}]/u.test(w)) { out.push({ w, i, key: first }); first = false; } else if (/[，。？！；：、]/.test(w)) first = true; });
+    return out;
+  }
+  /** 示範錄音：依字數與標點排出每個詞實際念出的時間 */
+  function spoken(s) {
+    const W = words(s.narration), n = (x) => Math.max(1, x.w.length); let u = 1.5; const at = W.map((x, i) => { if (i && x.key) u += 1.8; const r = u; u += n(x); return r; }), k = s.dur / (u + 1.5);
+    return W.map((x, i) => ({ ...x, at: at[i] * k, len: n(x) * k }));
+  }
+  const loud = (s, W, t) => { const x = W.find((y) => t >= y.at && t < y.at + y.len); if (!x) return 0.02; const c = x.len / Math.max(1, x.w.length), q = ((t - x.at) % c) / c; return 0.12 + 0.75 * Math.sin(Math.PI * Math.min(1, q * 1.15)) ** 1.5 * (0.7 + 0.3 * Math.abs(Math.sin(x.at * 7 + Math.floor((t - x.at) / c)))); };
+  const alValid = (s) => s.align && s.align.text === s.narration && s.align.dur === s.dur;
+  function alState(s) { return !s.narration.trim() ? '沒有旁白' : alValid(s) ? '已手動對齊' : s.align ? '旁白或長度已改，需重新對齊' : '尚未手動對齊'; }
+  function alOpen(p, s) { const key = p.id + s.id; if (AL.key === key) return; alStop(); Object.assign(AL, { key, t: 0, rate: 1, all: false, err: null, lastMark: null, marks: alValid(s) ? clone(s.align.marks) : {} }); AL.orig = JSON.stringify(AL.marks); }
+  const alList = (s) => words(s.narration).map((x, n) => ({ ...x, n })).filter((x) => AL.all || x.key || AL.marks[x.n] != null);
+  const alNext = (s) => { const L = alList(s); let last = -1; L.forEach((x, i) => { if (AL.marks[x.n] != null) last = i; }); return L.find((x, i) => i > last && AL.marks[x.n] == null) || L.find((x) => AL.marks[x.n] == null); };
+  /** 檢查標記；回傳 [詞的序號, 說明] 或 null */
+  function alCheck(s) {
+    const W = words(s.narration); let prev = null;
+    for (let n = 0; n < W.length; n++) {
+      const t = AL.marks[n];
+      if (t == null) { if (W[n].key) return [n, `「${W[n].w}」還沒有標記`]; continue; }
+      if (!(t >= 0 && t <= s.dur)) return [n, `「${W[n].w}」的時間超出聲音長度（${s.dur} 秒）`];
+      if (prev && t <= prev[1]) return [n, `「${W[n].w}」必須晚於前面的「${prev[0]}」`];
+      prev = [W[n].w, t];
+    }
+    return null;
+  }
+  /** 沒標記的詞依前後標記推算 */
+  function alTimes(s) {
+    const W = words(s.narration), A0 = [[-1, 0, 0]], len = s.narration.length; W.forEach((x, n) => { if (AL.marks[n] != null) A0.push([n, x.i, AL.marks[n]]); }); A0.push([W.length, len, s.dur]);
+    return W.map((x, n) => { if (AL.marks[n] != null) return AL.marks[n]; const j = A0.findIndex((a) => a[0] > n), a = A0[j - 1], b = A0[j]; return a[2] + (b[2] - a[2]) * ((x.i - a[1]) / Math.max(1, b[1] - a[1])); });
+  }
+  function alPaint() {
+    const s = alS(), st0 = $('#al-stage'); if (!s || !st0) return;
+    const p = alP(), T = alTimes(s), W = words(s.narration), len = s.narration.length; let i = -1; T.forEach((t, n) => { if (AL.t >= t) i = n; });
+    // 動畫原本依字數等速安排；用標記把播放時間換算成動畫進度
+    const a = i < 0 ? [0, 0] : [T[i], W[i].i / len], b = i + 1 < T.length ? [T[i + 1], W[i + 1].i / len] : [s.dur, 1], k = SCN.clamp(a[1] + (b[1] - a[1]) * SCN.clamp((AL.t - a[0]) / Math.max(0.01, b[0] - a[0])));
+    st0.innerHTML = frame(p, s, k, 'al-fr') + `<div class="sub">${i < 0 ? esc(s.narration) : `${esc(s.narration.slice(0, W[i].i))}<mark>${esc(W[i].w)}</mark>${esc(s.narration.slice(W[i].i + W[i].w.length))}`}</div>`;
+    $('#al-head').style.left = (AL.t / s.dur) * 100 + '%'; $('#al-tc').textContent = `${AL.t.toFixed(2)} / ${s.dur.toFixed(2)} 秒`; $('#al-play').innerHTML = (AL.on ? I.pause : I.play) + (AL.on ? '暫停' : '播放');
+  }
+  function alStop() { AL.on = false; if (AL.src) { try { AL.src.stop(); } catch { /* 已停止 */ } AL.src = null; } }
+  function alStart() {
+    const s = alS(); if (AL.t >= s.dur - 0.02) AL.t = 0; alStop(); AL.on = true; AL.last = performance.now();
+    try {
+      ac = ac || new AudioContext(); ac.resume();
+      const id = s.narration + s.dur;
+      if (AL.bufKey !== id) { const R = 8000, W = spoken(s), B = ac.createBuffer(1, Math.ceil(s.dur * R), R), d = B.getChannelData(0); let ph = 0; for (let i = 0; i < d.length; i++) { const t = i / R; ph += (2 * Math.PI * (150 + 35 * Math.sin(t * 5))) / R; d[i] = (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.3 * Math.sin(5 * ph)) * loud(s, W, t) * 0.16; } AL.buf = B; AL.bufKey = id; }
+      const n = ac.createBufferSource(); n.buffer = AL.buf; n.playbackRate.value = AL.rate; n.connect(ac.destination); n.start(0, AL.t); AL.src = n;
+    } catch { /* 無法發聲時仍可看波形標記 */ }
+    requestAnimationFrame(alTick);
+  }
+  function alTick() {
+    const s = alS(); if (!AL.on) return; if (!s || !$('#al-stage')) return alStop();
+    const t = performance.now(); AL.t += ((t - AL.last) / 1000) * AL.rate; AL.last = t;
+    if (AL.t >= s.dur) { AL.t = s.dur; alStop(); } alPaint(); if (AL.on) requestAnimationFrame(alTick);
+  }
+  const alMark = () => { const s = alS(), x = alNext(s); if (!x) { toast('需要的詞都已標記'); return false; } AL.marks[x.n] = +AL.t.toFixed(2); AL.err = null; AL.lastMark = x.n; return true; };
+  const alSet = (n, v) => { const s = alS(); AL.marks[n] = +SCN.clamp(v, 0, s.dur).toFixed(2); AL.err = null; };
+  const alBack = () => { alStop(); const p = alP(), s = alS(), from = AL.from; AL.key = ''; AL.from = ''; if (from === 'proof') { S.proofShot = s.id; location.hash = `#/p/${p.id}/proof`; } else location.hash = '#/settings/voice'; };
+  function vVoice() {
+    const ps0 = S.projects.filter((p) => p.shots.length), p = by(ps0, S.alp) || ps0[0];
+    return head('人聲來源', '三種來源可以混用；角色會各自綁定一種。') + `<div class="stack lg"><section class="panel"><table><thead><tr><th>來源</th><th>需要</th><th>狀態</th></tr></thead><tbody>${voicesNow().map((v) => `<tr><td><strong>${v.name}</strong><div class="small muted">${v.note}</div></td><td>${v.need}</td><td><span class="row small"><span class="dot ${v.state}"></span>${v.label}</span>${v.name === '本機 TTS' ? '<a class="small" href="#/settings/models">前往模型管理</a>' : ''}</td></tr>`).join('')}</tbody></table></section>
+      <section class="panel stack"><div class="row between"><div class="grow"><h2>手動對齊旁白</h2><p class="small muted">邊聽邊標出每個詞開始的時間，讓動畫跟上聲音。不需要安裝任何模型。</p></div><label class="field" style="width:300px"><span>專案</span><select id="alp" data-in="alp">${ps0.map((x) => `<option value="${x.id}" ${x === p ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label></div>
+      ${p ? `<div style="overflow-x:auto"><table><thead><tr><th>分鏡</th><th>旁白</th><th>對齊狀態</th><th></th></tr></thead><tbody>${p.shots.map((s) => `<tr><td class="tc">${s.id}</td><td>${esc(s.narration) || '—'}</td><td class="small">${alState(s)}</td><td><a class="btn sm" ${s.narration.trim() ? `href="#/settings/voice/align/${p.id}/${s.id}"` : 'aria-disabled="true" style="opacity:.45"'} aria-label="${s.id} 對齊旁白">對齊旁白</a></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">還沒有含分鏡的專案。</p>'}</section></div>`;
+  }
+  function vAlign() {
+    const p = alP(), s = alS(); if (!s || !s.narration.trim()) return head('手動對齊旁白') + '<div class="empty"><p>找不到這個分鏡，或它沒有旁白。</p><a class="btn" href="#/settings/voice">回到人聲來源</a></div>';
+    alOpen(p, s);
+    const W = words(s.narration), SP0 = spoken(s), L = alList(s), nx = alNext(s), T = alTimes(s), bars = Array.from({ length: 240 }, (_, i) => { const h = loud(s, SP0, ((i + 0.5) / 240) * s.dur) * 92; return `<rect x="${i * 4}" y="${(50 - h / 2).toFixed(1)}" width="2.6" height="${h.toFixed(1)}"/>`; }).join(''), left = W.filter((x, n) => x.key && AL.marks[n] == null).length;
+    return head(`手動對齊旁白：${s.id}`, `${esc(p.name)}・聲音 ${s.dur} 秒`, `<button class="btn" data-act="alCancel">取消</button><button class="btn pri" data-act="alSave">儲存</button>`) +
+      (s.align && !alValid(s) ? '<div class="note" style="margin-bottom:14px">旁白或聲音長度已經改變，原本的標記已失效，請重新對齊。</div>' : '') +
+      `<div class="cols main-side"><div class="stack"><section class="panel stack">
+        <div class="wave" id="al-wave"><svg viewBox="0 0 960 100" preserveAspectRatio="none" aria-hidden="true">${bars}</svg><i id="al-head"></i>${W.map((x, n) => (AL.marks[n] == null ? '' : `<button class="mk0 ${x.key ? 'key' : ''} ${AL.err && AL.err[0] === n ? 'bad' : ''}" id="mk-${n}" data-mark="${n}" role="slider" aria-label="${esc(x.w)} 的開始時間" aria-valuemin="0" aria-valuemax="${s.dur}" aria-valuenow="${AL.marks[n]}" aria-valuetext="${AL.marks[n]} 秒" style="left:${(AL.marks[n] / s.dur) * 100}%"><span>${esc(x.w)}</span></button>`)).join('')}</div>
+        <div class="row between"><div class="row"><button class="btn" id="al-play" data-act="alPlay"></button><button class="btn pri" data-act="alMark" ${nx ? '' : 'disabled'}>${nx ? `標記「${esc(nx.w)}」` : '已全部標記'}</button><span class="tc" id="al-tc"></span></div>
+        <div class="row"><label class="row small">速度<select id="al-rate" data-in="alRate" style="width:auto">${[[1, '1 倍'], [0.75, '0.75 倍'], [0.5, '0.5 倍']].map(([v, t]) => `<option value="${v}" ${AL.rate === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="btn sm" data-act="alUndo" ${Object.keys(AL.marks).length ? '' : 'disabled'}>移除最後一個</button><button class="btn sm" data-act="alClear" ${Object.keys(AL.marks).length ? '' : 'disabled'}>全部清除</button></div></div>
+        <p class="small muted">播放時按空白鍵標記下一個詞。點波形可跳到該處；拖曳標記，或選取後按左右鍵微調 0.01 秒（加 Shift 為 0.1 秒）。</p></section>
+        ${AL.err ? `<div class="note bad" role="alert" id="al-err">${esc(AL.err[1])}</div>` : `<div class="note ${left ? '' : 'good'}">${left ? `還有 ${left} 個必標的詞` : '必標的詞都已標記，可以預覽後儲存。'}</div>`}
+        <section class="panel stack"><div class="row between"><h2>詞的開始時間</h2><label class="check small"><input type="checkbox" id="al-all" data-in="alAll" ${AL.all ? 'checked' : ''}>顯示所有的詞</label></div>
+        <div class="wl">${L.map((x) => `<label class="wi ${x === nx || (nx && nx.n === x.n) ? 'next' : ''} ${AL.err && AL.err[0] === x.n ? 'bad' : ''}"><span>${esc(x.w)}${x.key ? '<b>必標</b>' : ''}</span><input type="number" id="wt-${x.n}" data-in="alTime" data-id="${x.n}" min="0" max="${s.dur}" step="0.01" value="${AL.marks[x.n] ?? ''}" placeholder="約 ${T[x.n].toFixed(2)}" aria-label="${esc(x.w)} 的開始秒數"></label>`).join('')}</div><p class="small muted">「必標」是動畫用來對時的詞；其他詞沒標時，依前後標記推算。</p></section></div>
+      <aside class="stack"><section><div class="stage" id="al-stage" style="border-radius:var(--r)"></div><p class="small muted" style="padding-top:8px">預覽：畫面與反白的字，會依目前的標記移動。</p></section>
+        <section class="panel stack sm"><h2>自動對齊</h2>${hasKind('asr') ? `<p class="small muted">只填入還沒標的詞，不會蓋掉你的標記。</p><button class="btn" data-act="alAuto">自動填入（模擬）</button>` : `<p class="small muted">需要語音辨識模型。不安裝也可以手動完成。</p><a class="btn" href="#/settings/models">前往模型管理</a>`}</section>
+        <p class="small muted">原型使用合成的示範音，不是真的錄音；放慢時音調會變低，正式版會保持原音調。</p></aside></div>`;
+  }
+  Object.assign(A, {
+    mGet(e) {
+      const m = by(S.models, e.dataset.id), lack = place().free < m.size + 5;
+      dialog(`下載 ${m.name}`, `<dl class="spec"><dt>來源</dt><dd class="wrap">${m.url}</dd><dt>授權</dt><dd>${m.license}</dd><dt>大小</dt><dd>模型 ${gb(m.size)}，另預留 5 GB 給執行套件</dd><dt>位置</dt><dd class="wrap">${esc(place().path)}</dd><dt>剩餘</dt><dd>${place().free} GB</dd></dl>${lack ? '<div class="note bad">空間不足，請先改選其他存放位置。</div>' : ''}<p class="small muted">執行套件會裝在導演台專用的資料夾，不動你原有的 Python，也不需要管理員權限。</p>`, lack ? { cancel: '關閉' } : { label: '開始下載', ok: () => Object.assign(m, { state: 'down', pct: 0, dest: place().path, path: '' }) }); return false;
+    },
+    mPause(e) { by(S.models, e.dataset.id).state = 'paused'; }, mResume(e) { by(S.models, e.dataset.id).state = 'down'; },
+    mCancel(e) { Object.assign(by(S.models, e.dataset.id), { state: 'none', pct: 0 }); toast('已取消，未完成的檔案已清除（模擬）'); },
+    mLink(e) { const m = by(S.models, e.dataset.id); dialog(`使用現有的 ${m.name}`, F('path', '模型資料夾', '', { req: 1 }) + '<p class="small muted">導演台只會讀取，不會修改或刪除這個資料夾。原型不會檢查資料夾內容。</p>', { label: '使用這個資料夾', ok: (v) => { if (v.path.trim()) Object.assign(m, { state: 'linked', path: v.path.trim() }); } }); return false; },
+    mUnlink(e) { Object.assign(by(S.models, e.dataset.id), { state: 'none', path: '' }); toast('已取消使用，原本的檔案沒有刪除'); },
+    mRemove(e) { const m = by(S.models, e.dataset.id); dialog(`移除 ${m.name}`, `<p>會釋出約 ${gb(m.size)}。使用這個模型的功能會停用，已產生的聲音與對齊結果不受影響。</p>`, { label: '移除', ok: () => { Object.assign(m, { state: 'none', pct: 0, path: '' }); toast(`${m.name} 已移除（模擬）`); } }); return false; },
+    alPlay() { if (AL.on) alStop(); else alStart(); alPaint(); return false; },
+    alMark() { return alMark(); },
+    alUndo() { const k = Object.keys(AL.marks).map(Number); delete AL.marks[AL.marks[AL.lastMark] != null ? AL.lastMark : Math.max(...k)]; AL.err = null; },
+    alClear() { AL.marks = {}; AL.err = null; },
+    alAuto() { const s = alS(); let n = 0; spoken(s).forEach((x, i) => { if (AL.marks[i] == null) { AL.marks[i] = +x.at.toFixed(2); n++; } }); AL.err = null; toast(`已填入 ${n} 個詞，你原本的標記沒有改動`); },
+    alSave() {
+      const p = alP(), s = alS(); alStop(); AL.err = alCheck(s); if (AL.err) { setTimeout(() => { const n = $('#wt-' + AL.err[0]); if (n) n.focus(); }); return true; }
+      s.align = { text: s.narration, dur: s.dur, marks: clone(AL.marks) }; if (s.tv) syncTv(s); touch(p, s, { proofOnly: true }); toast(`${s.id} 已對齊，只會重算這個分鏡的畫面與字幕時間`); alBack(); return false;
+    },
+    alCancel() { if (JSON.stringify(AL.marks) === AL.orig) { alBack(); return false; } alStop(); dialog('放棄這次的標記？', '<p>還沒儲存的標記會消失。</p>', { cancel: '繼續編輯', label: '放棄標記', ok: alBack }); return false; },
+    alGo(e) { AL.key = ''; AL.from = 'proof'; location.hash = `#/settings/voice/align/${P().id}/${e.dataset.id}`; return false; },
+  });
+  Object.assign(N, {
+    mplace(e) { S.place = +e.value; return true; }, alp(e) { S.alp = e.value; return true; },
+    alRate(e) { AL.rate = +e.value; if (AL.on) alStart(); }, alAll(e) { AL.all = e.checked; return true; },
+    alTime(e, ev) { if (ev.type !== 'change') return; const n = +e.dataset.id; if (e.value === '') delete AL.marks[n]; else if (Number.isFinite(+e.value)) AL.marks[n] = +(+e.value).toFixed(2); AL.err = null; AL.err = Object.keys(AL.marks).length && alCheck(alS()); if (AL.err && /還沒有標記/.test(AL.err[1])) AL.err = null; return true; },
+  });
+  // 播放中按空白鍵標記；暫停時空白鍵維持原本的按鈕操作
+  ['keydown', 'keyup'].forEach((t) => document.addEventListener(t, (e) => { if (e.code !== 'Space' || !AL.on || !alRoute() || $('#dlg').open || e.target.matches('input,select,textarea')) return; e.preventDefault(); if (t === 'keydown' && !e.repeat && alMark()) render(); }));
+  document.addEventListener('keydown', (e) => { const m = e.target.dataset && e.target.dataset.mark; if (m == null || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return; e.preventDefault(); alSet(+m, AL.marks[m] + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.1 : 0.01)); render(); });
+  let md = null; const alX = (e) => { const r = $('#al-wave').getBoundingClientRect(); return SCN.clamp((e.clientX - r.left) / r.width) * alS().dur; };
+  document.addEventListener('pointerdown', (e) => { const w = e.target.closest && e.target.closest('#al-wave'); if (!w) return; const m = e.target.closest('[data-mark]'); if (m) { md = m.dataset.mark; m.focus({ preventScroll: true }); e.preventDefault(); } else { const on = AL.on; AL.t = alX(e); if (on) alStart(); alPaint(); } });
+  document.addEventListener('pointermove', (e) => { if (md == null || !$('#al-wave')) return; alSet(md, alX(e)); $('#mk-' + md).style.left = (AL.marks[md] / alS().dur) * 100 + '%'; $('#wt-' + md) && ($('#wt-' + md).value = AL.marks[md]); alPaint(); });
+  ['pointerup', 'pointercancel'].forEach((t) => document.addEventListener(t, () => { if (md == null) return; md = null; if (alRoute()) render(); }));
+
+  /* ---------- 繪製與事件 ---------- */
+  let lastRoute = '';
+  const fkey = (e) => (!e || e === document.body ? null : e.id ? '#' + CSS.escape(e.id) : e.dataset && e.dataset.act ? `[data-act="${e.dataset.act}"]${e.dataset.id ? `[data-id="${CSS.escape(e.dataset.id)}"]` : ''}${e.dataset.v ? `[data-v="${CSS.escape(e.dataset.v)}"]` : ''}` : null);
+  function render() {
+    const r = route(), key = r.join('/'), same = key === lastRoute, y = window.scrollY, fe = document.activeElement, fk = same ? fkey(fe) : null, sel = fe && 'selectionStart' in fe && fe.type !== 'range' ? (() => { try { return fe.selectionStart; } catch { return null; } })() : null, l2 = $('.plist2'), ly = l2 ? l2.scrollTop : 0;
+    let body, title = '專案';
+    if (r[0] === 'settings') { body = vSettings(r[1]); title = '設定'; }
+    else if (r[0] === 'p' && P()) { const p = P(), k = V[r[2]] ? r[2] : 'overview'; body = `<div class="shell">${side(p, k)}<main id="main" tabindex="-1">${V[k](p)}</main></div>`; title = p.name; }
+    else body = vHome();
+    $('#app').innerHTML = topbar() + body; document.title = `${title}｜AI 影片導演台原型`;
+    paint(); alPaint();
+    if (!alRoute()) { alStop(); AL.key = ''; }
+    if (same) { window.scrollTo(0, y); if ($('.plist2')) $('.plist2').scrollTop = ly; if (fk) { const n = $(fk); if (n) { n.focus({ preventScroll: true }); if (sel != null) try { n.setSelectionRange(sel, sel); } catch { /* 不支援游標位置的欄位 */ } } } }
+    else { PL.on = false; window.scrollTo(0, 0); if (lastRoute) $('#main').focus({ preventScroll: true }); }
+    lastRoute = key;
+    if (S.goto) { const n = $('#shot-' + S.goto) || $('#n-' + S.goto); if (n) { n.scrollIntoView({ block: 'center' }); S.goto = null; } }
+    if (S.scroll) { const c = $('#chat'); if (c) c.scrollTop = c.scrollHeight; S.scroll = false; }
+  }
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (!b || b.disabled) return; if (b.dataset.act === 'importTpl') e.preventDefault(); if (A[b.dataset.act](b, e) !== false) render(); });
+  ['input', 'change'].forEach((t) => document.addEventListener(t, (e) => { const n = e.target.dataset && e.target.dataset.in; if (!n) return; const late = e.target.matches('select,[type=checkbox],[type=file]'); if (late !== (t === 'change') && n !== 'color' && n !== 'alTime') return; if (N[n](e.target, e)) render(); }));
+  document.addEventListener('submit', (e) => { const k = e.target.dataset.form; if (!k) return; e.preventDefault(); FORMS[k](Object.fromEntries(new FormData(e.target))); });
+  document.addEventListener('paste', (e) => { if (route()[2] !== 'proof' || !e.clipboardData) return; const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); readImg(f); } });
+  window.addEventListener('hashchange', () => { if ($('#dlg').open) $('#dlg').close(); render(); });
+
+  /* 圈選畫面 */
+  let ps = null;
+  const pct2 = (e) => { const r = $('#stage').getBoundingClientRect(); return [SCN.clamp(((e.clientX - r.left) / r.width) * 100, 0, 100), SCN.clamp(((e.clientY - r.top) / r.height) * 100, 0, 100)]; };
+  document.addEventListener('pointerdown', (e) => { if (S.pick && e.target.closest('#stage')) { ps = pct2(e); e.preventDefault(); } });
+  document.addEventListener('pointermove', (e) => { if (!ps) return; const [x, y] = pct2(e); S.region = { x: Math.min(x, ps[0]), y: Math.min(y, ps[1]), w: Math.abs(x - ps[0]), h: Math.abs(y - ps[1]) }; paint(); });
+  document.addEventListener('pointerup', () => { if (!ps) return; ps = null; if (S.region && (S.region.w < 3 || S.region.h < 3)) S.region = null; else S.pick = false; render(); });
+
+  /* 拖曳調整分鏡順序（另有上移／下移按鈕） */
+  let dg = null;
+  document.addEventListener('dragstart', (e) => { const c = e.target.closest && e.target.closest('[data-shot]'); if (c) { dg = c.dataset.shot; c.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dg); } });
+  document.addEventListener('dragover', (e) => { const c = dg && e.target.closest('[data-shot]'); document.querySelectorAll('.shot.over').forEach((x) => x !== c && x.classList.remove('over')); if (c) { e.preventDefault(); c.classList.add('over'); } });
+  document.addEventListener('drop', (e) => { const c = dg && e.target.closest('[data-shot]'); if (!c) return; e.preventDefault(); const p = P(), i = p.shots.findIndex((s) => s.id === dg), j = p.shots.findIndex((s) => s.id === c.dataset.shot); dg = null; reorder(p, i, i < j ? j - 1 : j); render(); });
+  document.addEventListener('dragend', () => { dg = null; document.querySelectorAll('.drag,.over').forEach((x) => x.classList.remove('drag', 'over')); });
+
+  render();
+})();
+</script>
+</body>
+</html>

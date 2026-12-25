@@ -1,0 +1,93 @@
+// AI 工作：送出前說明會傳什麼、進行中可取消、完成後由人選擇要不要採用
+import { useState } from 'react';
+import { charCount, estimateMs, VISUAL_NAMES } from '../shared/rules.ts';
+import type { AiTask, Job, JobInput } from '../shared/types.ts';
+import { api, useApp, useProject } from './api.ts';
+import { Dialog, Field } from './ui.tsx';
+
+const NAMES: Record<JobInput['kind'], string> = { draft: '撰寫講稿', rewrite: '改寫段落', plan: '設計分鏡', check: '檢查講稿', sources: '尋找出處', revise: '產生修改單' };
+const SENDS: Record<JobInput['kind'], string> = { draft: '專案邊界、角色與風格的文字設定，以及下方填寫的內容', rewrite: '專案邊界、完整講稿、這一段的求證資料', plan: '專案邊界、角色與風格的文字設定、完整講稿、分鏡內容與求證說法', check: '專案邊界、角色與風格的文字設定、完整講稿', sources: '這個分鏡的旁白與要查證的說法（AI 會上網搜尋）', revise: '專案邊界、角色與風格的文字設定、這個分鏡的內容與軌道設定、音效與音樂的名稱、你的說明' };
+const TASK: Record<JobInput['kind'], AiTask> = { draft: 'script', rewrite: 'script', plan: 'storyboard', check: 'review', sources: 'review', revise: 'storyboard' };
+const target = (i: JobInput) => (i.kind === 'rewrite' || i.kind === 'sources' || i.kind === 'revise' ? `（${i.id}）` : '');
+
+type SendKind = JobInput['kind'] | 'animation' | 'look';
+/** 這項工作會交給哪一個 AI */
+export function useAiFor(kind: SendKind) {
+  const { state } = useApp(), c = state.settings.tasks[kind === 'animation' ? 'animation' : kind === 'look' ? 'review' : TASK[kind]] ?? state.settings.ai, p = state.providers.find((x) => x.id === c.provider)!, m = p.models.find((x) => x.id === c.model);
+  return { c, p, m, local: p.method === '本機', name: `${p.name}・${m?.name ?? c.model}` };
+}
+/** pics 說明這次會不會送出畫面 */
+export function SendNote({ kind, pics }: { kind: SendKind; pics?: string }) {
+  const { c, p, m } = useAiFor(kind);
+  return <div className="note small"><strong>交給 {p.name}・{m?.name ?? c.model}{m?.efforts.length ? `・思考 ${c.effort}` : ''}</strong><p>{p.method === '本機' ? '只在這台電腦處理' : '會送出'}：{kind === 'animation' ? '專案邊界、角色與風格的文字設定、這個分鏡的內容與旁白時間、前後分鏡的摘要，以及選用的範本動畫程式' : kind === 'look' ? '分鏡的畫面描述、螢幕文字與旁白' : SENDS[kind]}。{pics ?? '不會送出素材檔案'}。</p>{p.state !== 'ok' && p.state !== 'checking' && <p className="err">目前狀態：{p.detail}</p>}</div>;
+}
+
+export type AskKind = { kind: 'draft' } | { kind: 'rewrite'; id: string } | { kind: 'plan'; ids: string[]; title: string } | { kind: 'check' } | { kind: 'sources'; id: string };
+export function AskDialog({ ask, onClose }: { ask: AskKind; onClose(): void }) {
+  const { p, startJob } = useProject(), [note, setNote] = useState(''), [d, setD] = useState({ topic: p.name, audience: '', goal: '', seconds: 60, reference: '' });
+  const input: JobInput = ask.kind === 'draft' ? { kind: 'draft', ...d } : ask.kind === 'rewrite' ? { kind: 'rewrite', id: ask.id, note } : ask.kind === 'plan' ? { kind: 'plan', ids: ask.ids, note } : ask;
+  const title = { draft: 'AI 產生講稿草稿', rewrite: `AI 改寫 ${'id' in ask ? ask.id : ''}`, plan: ask.kind === 'plan' ? ask.title : '', check: 'AI 檢查講稿', sources: `AI 尋找 ${'id' in ask ? ask.id : ''} 的出處` }[ask.kind];
+  return (
+    <Dialog title={title} submit="開始" onClose={onClose} disabled={ask.kind === 'draft' && !d.topic.trim()} onSubmit={() => startJob(input)}>
+      {ask.kind === 'draft' && <>
+        <Field label="主題"><input type="text" data-focus value={d.topic} onChange={(e) => setD({ ...d, topic: e.target.value })} /></Field>
+        <div className="cols c2"><Field label="觀眾"><input type="text" placeholder="例：沒有物理背景的上班族" value={d.audience} onChange={(e) => setD({ ...d, audience: e.target.value })} /></Field><Field label="影片長度（秒）"><input type="number" min={15} max={1800} value={d.seconds} onChange={(e) => setD({ ...d, seconds: Number(e.target.value) })} /></Field></div>
+        <Field label="看完要能做到什麼"><input type="text" placeholder="例：能向孩子解釋天空的顏色" value={d.goal} onChange={(e) => setD({ ...d, goal: e.target.value })} /></Field>
+        <Field label="參考內容" hint="貼上你手邊的資料，AI 會優先使用。"><textarea rows={5} value={d.reference} onChange={(e) => setD({ ...d, reference: e.target.value })} /></Field>
+        {p.shots.length > 0 && <div className="note bad small">{p.shots.some((s) => s.narration.trim()) ? `採用新草稿時，會取代目前的 ${p.shots.length} 段講稿與分鏡；原內容會移到專案的 trash 資料夾。` : '採用草稿後，章節名稱相同的段落會沿用範本的畫面設計，其餘的範本分鏡會移除。'}</div>}
+      </>}
+      {(ask.kind === 'rewrite' || ask.kind === 'plan') && <Field label="額外要求（可不填）"><textarea rows={3} data-focus placeholder={ask.kind === 'rewrite' ? '例：改短一點，先講結論' : '例：多用長條比較，少用角色'} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
+      {ask.kind === 'check' && <p>檢查重複、旁白塞太多細節、因果跳躍、開場是否先點出成果。只列出問題，不會改動講稿。</p>}
+      {ask.kind === 'sources' && <p>AI 會搜尋並開啟網頁，導演台再自動檢查連結與原文。結果仍要由你確認求證。使用 API KEY 時，網頁搜尋會另外計費。</p>}
+      <SendNote kind={ask.kind} />
+    </Dialog>
+  );
+}
+
+export function JobBar() {
+  const { jobs, dropJob, tasks, refreshTasks } = useProject(), { attempt } = useApp(), [view, setView] = useState<Job | null>(null);
+  return <>
+    {jobs.map((j) => (
+      <div className="jobbar" key={j.id} role="status">
+        {j.state === 'running' && <span className="spin" />}
+        <span className="grow">{j.state === 'running' ? <>AI 正在{NAMES[j.input.kind]}{target(j.input)}　<span className="tc muted">{Math.round(j.ms / 1000)} 秒</span></> : j.state === 'error' ? <span className="err">{NAMES[j.input.kind]}{target(j.input)}沒有完成：{j.error}</span> : <>{NAMES[j.input.kind]}{target(j.input)}完成，等你確認　<span className="small muted">{Math.round(j.ms / 1000)} 秒</span></>}</span>
+        {j.state === 'running' ? <button className="btn sm" onClick={() => attempt(() => api('DELETE', `jobs/${j.id}`))}>取消</button> : <>{j.state === 'done' && <button className="btn sm pri" onClick={() => setView(j)}>查看建議</button>}<button className="btn sm ghost" onClick={() => dropJob(j.id)}>{j.state === 'done' ? '捨棄' : '關閉'}</button></>}
+      </div>))}
+    {tasks.map((t) => { const bad = t.items.filter((i) => i.state === 'error'), n = t.items.filter((i) => i.state === 'done').length, run = t.state === 'running', name = { voice: '產生人聲', align: '自動對齊', picture: '撰寫動畫', check: '自動檢查' }[t.kind], now = t.items.filter((i) => i.state === 'running'); return (run || bad.length > 0) && (
+      <div className="jobbar" key={t.id} role="status">{run && <span className="spin" />}
+        <span className="grow">{name}　{n}/{t.items.length}{run && <span className="small muted">　{now.map((i) => `${i.id} ${i.step}`).join('、') || t.items.find((i) => i.state === 'waiting')?.step}　<span className="tc">{Math.round(t.ms / 1000)} 秒</span></span>}{bad.map((i) => <span className="err wrap" key={i.id} style={{ display: 'block' }}>{i.id} 沒有完成：{i.error}</span>)}</span>
+        <button className={`btn sm ${run ? '' : 'ghost'}`} onClick={() => attempt(async () => { await api('DELETE', `media/${t.id}${run ? '' : '/dismiss'}`); await refreshTasks(); })}>{run ? '取消' : '關閉'}</button></div>); })}
+    {view && <ResultDialog job={view} onClose={() => setView(null)} />}
+  </>;
+}
+
+function ResultDialog({ job, onClose }: { job: Job; onClose(): void }) {
+  const { p, op, dropJob } = useProject(), r = job.result!, all = r.kind === 'plan' ? r.plans.map((x) => x.id) : r.kind === 'sources' ? r.sources.map((_, i) => String(i)) : [], [on, setOn] = useState(all);
+  const accept = async (ids?: string[]) => { const n = await op({ op: 'applyJob', jobId: job.id, ids }, '已採用'); if (!n) return false; dropJob(job.id); };
+  const box = (id: string, label: string) => <label className="check"><input type="checkbox" checked={on.includes(id)} onChange={(e) => setOn(e.target.checked ? [...on, id] : on.filter((x) => x !== id))} />{label}</label>;
+  switch (r.kind) {
+    case 'draft': { const L = r.chapters.flatMap((c) => c.paragraphs); return (
+      <Dialog wide title="講稿草稿" submit={p.shots.length ? '採用並取代目前講稿' : '採用這份講稿'} onClose={onClose} onSubmit={() => accept()}>
+        <p className="muted">共 {L.length} 段，約 {Math.round(L.reduce((a, x) => a + estimateMs(x.text), 0) / 1000)} 秒。採用後可以逐段修改。</p>{r.notes && <div className="note small">AI 提醒：{r.notes}</div>}
+        {r.chapters.map((c, i) => <section key={i} className="stack sm"><h3>{c.name}</h3>{c.paragraphs.map((x, k) => <div key={k} className="srcbox"><p>{x.text}</p>{x.claims.length > 0 && <p className="small muted">需要查證：{x.claims.join('；')}</p>}</div>)}</section>)}
+      </Dialog>); }
+    case 'rewrite': return (
+      <Dialog wide title={`${r.id} 的改寫建議`} submit="接受" onClose={onClose} onSubmit={() => accept()}>
+        <div className="diff"><div><span className="small muted">原文（{charCount(r.before)} 字）</span><p>{r.before}</p></div><div><span className="small muted">建議（{charCount(r.after)} 字）</span><p>{r.after}</p></div></div><p className="small muted">{r.why}</p>
+      </Dialog>);
+    case 'plan': return (
+      <Dialog wide title="分鏡建議" submit={`採用勾選的 ${on.length} 個`} disabled={!on.length} onClose={onClose} onSubmit={() => accept(on)}>
+        <p className="muted">採用後狀態是「待審核」，仍要由你逐一確認。沒有勾選的分鏡不會變動。</p>
+        {r.plans.map((x) => { const s = p.shots.find((y) => y.id === x.id); return <section key={x.id} className="srcbox"><div className="row between">{box(x.id, `${x.id}　${x.summary}`)}<span className="chip">{VISUAL_NAMES[x.visualType]}</span></div>{s && <p className="small muted">旁白：{s.narration || '（無）'}</p>}
+          <dl className="spec"><dt>主體</dt><dd>{x.motion.subject}</dd><dt>從哪裡</dt><dd>{x.motion.from}</dd><dt>到哪裡</dt><dd>{x.motion.to}</dd><dt>如何動</dt><dd>{x.motion.how}</dd>{x.overlayText.length > 0 && <><dt>螢幕文字</dt><dd>{x.overlayText.join('／')}</dd></>}{x.characters.length > 0 && <><dt>角色</dt><dd>{x.characters.map((c) => `${p.snapshot.characters.find((y) => y.id === c.characterId)?.name}（${c.expression}）`).join('、')}</dd></>}</dl>
+          {s?.summary && <p className="small muted">會取代目前的內容：{s.summary}</p>}</section>; })}
+      </Dialog>);
+    case 'sources': return (
+      <Dialog wide title={`${r.id} 的出處建議`} submit={r.sources.length ? `加入勾選的 ${on.length} 筆` : undefined} disabled={!on.length} onClose={onClose} onSubmit={() => accept(on)}>
+        {r.note && <div className="note small">{r.note}</div>}{!r.sources.length && <p>沒有找到可靠的出處。可以改寫旁白，或自行填寫。</p>}
+        {r.sources.map((x, i) => <section key={i} className="srcbox">{box(String(i), x.claim)}<q>{x.quote}</q><a className="small wrap" href={x.url} target="_blank" rel="noopener noreferrer">{x.url}</a><span className={`st ${x.link.quoteFound ? 'approved' : 'pending'}`}>{x.link.status}</span></section>)}
+        {r.sources.length > 0 && <p className="small muted">加入後仍是「未求證」。請開啟連結確認，再按「標示已求證」。</p>}
+      </Dialog>);
+    default: return null;
+  }
+}

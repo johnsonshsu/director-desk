@@ -1,0 +1,205 @@
+import { useEffect, useState } from 'react';
+import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, LibraryKind, Palette, ProviderId, Style } from '../shared/types.ts';
+import { api, libFile, useApp, when } from './api.ts';
+import { fontAvailable, fontStack, Portrait, StyleSample } from './figure.tsx';
+import { STATE_NAMES } from './main.tsx';
+import { ModelsPage } from './models.tsx';
+import { AutoText, Dialog, Empty, Field, Head, newId, pickFile } from './ui.tsx';
+import { VoicePage, VoiceSelect } from './voice.tsx';
+
+const PAGES: [string, string, (x: { rest: string[] }) => React.ReactNode][] = [['general', '一般', General], ['characters', '角色', Characters], ['styles', '影片風格', Styles], ['fonts', '字體', Fonts], ['audio', '音效與音樂', Audio], ['voice', '人聲來源', VoicePage], ['models', '模型管理', ModelsPage], ['ai', 'AI 連線', AiPage], ['about', '關於與授權', About]];
+const COLORS: [keyof Palette, string][] = [['main', '主色'], ['light', '亮色'], ['deep', '深色'], ['paper', '底色'], ['accent', '強調'], ['ink', '文字'], ['good', '成功'], ['bad', '警告']];
+const BASES = ['平常', '微笑', '驚訝', '思考', '嚴肅'];
+
+export function SettingsPage({ page, rest }: { page: string; rest: string[] }) {
+  const View = (PAGES.find(([k]) => k === page) ?? PAGES[0])[2];
+  return (
+    <div className="shell">
+      <aside className="side"><div className="pname"><strong>設定</strong><div className="small muted">所有專案共用</div></div>
+        <nav aria-label="設定選單">{PAGES.map(([k, t]) => <a key={k} href={`#/settings/${k}`} aria-current={k === page ? 'page' : undefined}><span className="mk" aria-hidden="true">·</span>{t}</a>)}</nav>
+      </aside>
+      <main id="main" tabIndex={-1}><View rest={rest} /></main>
+    </div>
+  );
+}
+
+function useLibrary() {
+  const { state, setState, attempt, toast } = useApp();
+  return {
+    library: state.library, toast, attempt,
+    put: (kind: LibraryKind, item: object, done = '已儲存') => attempt(async () => { setState(await api<AppState>('PUT', `library/${kind}`, item)); if (done) toast(done); return true; }),
+    remove: (kind: LibraryKind, id: string) => attempt(async () => { setState(await api<AppState>('DELETE', `library/${kind}/${encodeURIComponent(id)}`)); toast('已移除'); return true; }),
+  };
+}
+function RemoveButton({ kind, id, name }: { kind: LibraryKind; id: string; name: string }) {
+  const { remove } = useLibrary(), [ask, setAsk] = useState(false);
+  return <><button type="button" className="btn sm ghost" onClick={() => setAsk(true)}>移除</button>{ask && <Dialog title={`移除「${name}」？`} submit="移除" danger onClose={() => setAsk(false)} onSubmit={async () => (await remove(kind, id)) ?? false}><p>已經選用它的專案保有自己的一份，不受影響。</p></Dialog>}</>;
+}
+
+function General() {
+  const { state, setState, attempt, toast } = useApp(), [root, setRoot] = useState(state.settings.projectsRoot);
+  const save = (patch: object) => attempt(async () => { setState(await api('PATCH', 'settings', patch)); toast('已儲存'); });
+  return <>
+    <Head title="一般" />
+    <div className="stack lg" style={{ maxWidth: 760 }}>
+      <form className="panel stack" onSubmit={(e) => { e.preventDefault(); void save({ projectsRoot: root }); }}>
+        <Field label="專案存放位置" hint="更換後，原位置的專案不會搬移，也不會刪除；要在新位置繼續使用，請自行把專案資料夾搬過去。"><input type="text" value={root} onChange={(e) => setRoot(e.target.value)} /></Field>
+        {state.rootWarning && <div className="note small">{state.rootWarning}</div>}
+        <button className="btn" style={{ justifySelf: 'start' }} disabled={root.trim() === state.settings.projectsRoot}>更換位置</button>
+      </form>
+      <section className="panel"><Field label="求證人名稱" hint="你按下「已求證」時，會和日期一起記錄在專案裡。"><AutoText value={state.settings.reviewer} maxLength={40} placeholder="例：你的名字" save={(reviewer) => void save({ reviewer })} /></Field></section>
+      <p className="small muted wrap">設定資料存放在：{state.dataDir}<br />版本 {state.version}</p>
+    </div>
+  </>;
+}
+
+/* ---------- 角色 ---------- */
+function Characters() {
+  const { library, put } = useLibrary(), [edit, setEdit] = useState<Character | null>(null);
+  const blank = (): Character => ({ ...structuredClone(library.characters[0]), id: newId(), name: '', role: '', desc: '', forbid: '', expressions: BASES.map((name) => ({ name, base: name })) });
+  return <>
+    <Head title="角色" desc="同一個角色可以有多種表情。專案選用後會複製一份，日後修改這裡不影響舊專案。"><button className="btn pri" onClick={() => setEdit(blank())}>新增角色</button></Head>
+    <div className="stack lg">{library.characters.map((c) => (
+      <section className="panel stack" key={c.id}>
+        <div className="row between"><div className="grow"><h2>{c.name}<span className="muted">　{c.role}</span></h2><p className="small muted">{c.desc}</p></div><div className="row"><button className="btn sm" onClick={() => setEdit(structuredClone(c))}>修改角色</button><RemoveButton kind="characters" id={c.id} name={c.name} /></div></div>
+        <div className="exp">{c.expressions.map((e) => <figure key={e.name}><Portrait c={c} expr={e} src={libFile} /><figcaption className="small" style={{ textAlign: 'center', paddingTop: 4 }}>{e.name}</figcaption></figure>)}</div>
+        <p className="small muted">禁止事項：{c.forbid || '無'}</p>
+      </section>))}</div>
+    {edit && <CharacterDialog value={edit} onClose={() => setEdit(null)} save={(c) => put('characters', c)} />}
+  </>;
+}
+function CharacterDialog({ value, save, onClose }: { value: Character; save(c: Character): Promise<unknown>; onClose(): void }) {
+  const { attempt } = useApp(), [c, setC] = useState(value), [bad, setBad] = useState('');
+  const set = (v: Partial<Character>) => setC({ ...c, ...v }), look = (v: Partial<Character['look']>) => set({ look: { ...c.look, ...v } }), expr = (i: number, v: object) => set({ expressions: c.expressions.map((e, k) => (k === i ? { ...e, ...v } : e)) });
+  return (
+    <Dialog wide title={value.name ? `修改角色：${value.name}` : '新增角色'} submit="儲存" onClose={onClose} onSubmit={async () => {
+      const n = c.expressions.map((e) => e.name.trim());
+      if (n.some((x) => !x) || new Set(n).size !== n.length) { setBad('表情名稱不能空白或重複'); return false; }
+      return (await save({ ...c, name: c.name.trim(), expressions: c.expressions.map((e, i) => ({ ...e, name: n[i] })) })) ?? false;
+    }} disabled={!c.name.trim()}>
+      <div className="cols c2"><Field label="名稱"><input type="text" value={c.name} onChange={(e) => set({ name: e.target.value })} /></Field><Field label="定位"><input type="text" placeholder="例：講解員" value={c.role} onChange={(e) => set({ role: e.target.value })} /></Field></div>
+      <Field label="人聲" hint="這個角色出場的分鏡，會用這個聲音唸旁白。"><VoiceSelect inherit value={c.voice} onChange={(voice) => set({ voice })} /></Field>
+      <Field label="外觀與個性描述"><textarea rows={2} value={c.desc} onChange={(e) => set({ desc: e.target.value })} /></Field>
+      <Field label="禁止事項"><input type="text" placeholder="例：不可更換外套顏色" value={c.forbid} onChange={(e) => set({ forbid: e.target.value })} /></Field>
+      <fieldset><legend>內建造型的顏色（有匯入圖片的表情不使用）</legend><div className="row" style={{ gap: 16 }}>{([['skin', '膚色'], ['hair', '頭髮'], ['coat', '外套'], ['shirt', '內搭']] as const).map(([k, t]) => <label key={k} className="row small"><input type="color" value={c.look[k]} onChange={(e) => look({ [k]: e.target.value })} />{t}</label>)}<label className="check"><input type="checkbox" checked={c.look.long} onChange={(e) => look({ long: e.target.checked })} />長髮</label></div></fieldset>
+      <fieldset><legend>表情</legend><div className="exp" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))' }}>{c.expressions.map((e, i) => (
+        <div key={i} className="stack sm"><Portrait c={c} expr={e} src={libFile} />
+          <input type="text" aria-label="表情名稱" value={e.name} onChange={(x) => expr(i, { name: x.target.value })} />
+          {!e.image && <select aria-label="內建五官" value={e.base} onChange={(x) => expr(i, { base: x.target.value })}>{BASES.map((b) => <option key={b}>{b}</option>)}</select>}
+          <div className="row"><button type="button" className="btn sm" onClick={async () => { const [f] = await pickFile('.png,.webp,.svg,.jpg,.jpeg'); if (f) await attempt(async () => expr(i, { image: (await api<{ file: string }>('POST', `upload/image?name=${encodeURIComponent(f.name)}`, f)).file })); }}>{e.image ? '換圖片' : '匯入圖片'}</button>
+            {e.image ? <button type="button" className="btn sm ghost" onClick={() => expr(i, { image: undefined })}>用內建</button> : c.expressions.length > 1 && <button type="button" className="btn sm ghost" onClick={() => set({ expressions: c.expressions.filter((_, k) => k !== i) })}>移除</button>}</div>
+        </div>))}<button type="button" className="btn" style={{ minHeight: 112 }} onClick={() => set({ expressions: [...c.expressions, { name: '', base: '平常' }] })}>新增表情</button></div></fieldset>
+      {bad && <p className="err" role="alert">{bad}</p>}
+    </Dialog>
+  );
+}
+
+/* ---------- 風格 ---------- */
+const STYLE_TEXT: [keyof Style, string, string][] = [['use', '適合用途', '例：專業知識教學'], ['look', '畫風', '例：扁平向量、乾淨色塊'], ['light', '光線', '例：明亮均勻'], ['camera', '鏡頭', '例：平視，緩慢推近'], ['transition', '轉場', '例：同方向滑動'], ['rhythm', '動態節奏', '例：每個動作 0.4～0.8 秒'], ['forbid', '禁止出現', '例：寫實人臉']];
+function Styles() {
+  const { library, put } = useLibrary(), [edit, setEdit] = useState<Style | null>(null), who = library.characters[0];
+  return <>
+    <Head title="影片風格" desc="定義顏色與畫風，每次請 AI 設計分鏡時都會附上。"><button className="btn pri" onClick={() => setEdit({ ...structuredClone(library.styles[0]), id: newId(), name: '' })}>新增風格</button></Head>
+    <div className="cols c3">{library.styles.map((s) => (
+      <section className="panel stack" key={s.id}><StyleSample palette={s.palette} character={who} src={libFile} /><h2>{s.name}</h2><div className="sw">{COLORS.map(([k, t]) => <i key={k} title={t} style={{ background: s.palette[k] }} />)}</div>
+        <dl className="spec">{STYLE_TEXT.map(([k, t]) => <div key={k} style={{ display: 'contents' }}><dt>{t.slice(0, 4)}</dt><dd>{(s[k] as string) || '—'}</dd></div>)}</dl>
+        <div className="row"><button className="btn sm" onClick={() => setEdit(structuredClone(s))}>修改</button><button className="btn sm" onClick={() => setEdit({ ...structuredClone(s), id: newId(), name: `${s.name} 複本` })}>複製</button><RemoveButton kind="styles" id={s.id} name={s.name} /></div></section>))}</div>
+    {edit && <StyleDialog value={edit} who={who} onClose={() => setEdit(null)} save={(s) => put('styles', s)} />}
+  </>;
+}
+function StyleDialog({ value, who, save, onClose }: { value: Style; who: Character; save(s: Style): Promise<unknown>; onClose(): void }) {
+  const [s, setS] = useState(value);
+  return (
+    <Dialog wide title={value.name ? `風格：${value.name}` : '新增風格'} submit="儲存" onClose={onClose} onSubmit={async () => (await save({ ...s, name: s.name.trim() })) ?? false} disabled={!s.name.trim()}>
+      <div className="cols c2"><div className="stack"><StyleSample palette={s.palette} character={who} src={libFile} /><div className="row">{COLORS.map(([k, t]) => <label key={k} className="small" style={{ display: 'grid', gap: 3, justifyItems: 'center' }}>{t}<input type="color" value={s.palette[k]} onChange={(e) => setS({ ...s, palette: { ...s.palette, [k]: e.target.value } })} /></label>)}</div></div>
+        <div className="stack"><Field label="風格名稱"><input type="text" value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} /></Field>{STYLE_TEXT.map(([k, t, hint]) => <Field key={k} label={t}><input type="text" placeholder={hint} value={s[k] as string} onChange={(e) => setS({ ...s, [k]: e.target.value })} /></Field>)}</div></div>
+    </Dialog>
+  );
+}
+
+/* ---------- 字體 ---------- */
+function Fonts() {
+  const { library, put, attempt, toast } = useLibrary();
+  const add = async () => {
+    const [f] = await pickFile('.ttf,.otf'); if (!f) return;
+    await attempt(async () => {
+      const r = await api<{ file: string; missing: string }>('POST', `upload/font?name=${encodeURIComponent(f.name)}`, f), id = newId();
+      if (await put('fonts', { id, name: f.name.replace(/\.\w+$/, ''), family: `DD-${id}`, license: '', file: r.file } satisfies Font, '')) toast(r.missing ? `已匯入，但缺少 ${[...r.missing].length} 個常用字：${r.missing.slice(0, 20)}` : '已匯入，常用字都有');
+    });
+  };
+  return <>
+    <Head title="字體" desc="匯入時請記下授權，導出成片前會再提醒一次。"><button className="btn pri" onClick={add}>匯入字體</button></Head>
+    <div className="stack">{library.fonts.map((f) => (
+      <section className="panel row between" key={f.id}><div className="grow"><div style={{ fontFamily: fontStack(f), fontSize: 32, lineHeight: 1.4 }}>天空為什麼是藍的 5.9</div><div className="small muted">{f.name}　{f.file ? '已匯入' : fontAvailable(f.family) ? '電腦已安裝' : <span className="err">這台電腦沒有這個字體，上方以替代字體顯示</span>}</div></div>
+        <label className="field" style={{ width: 290 }}><span>授權備註</span><AutoText value={f.license} placeholder="授權未填" save={(license) => void put('fonts', { ...f, license })} /></label><RemoveButton kind="fonts" id={f.id} name={f.name} /></section>))}</div>
+  </>;
+}
+
+/* ---------- 音效與音樂 ---------- */
+function Audio() {
+  const { library, put, attempt, toast } = useLibrary(), [tab, setTab] = useState<'all' | 'music' | 'sfx'>('all'), list = library.audio.filter((a) => tab === 'all' || a.kind === tab);
+  const seconds = (f: File) => new Promise<number>((ok) => { const a = document.createElement('audio'), u = URL.createObjectURL(f), end = (n: number) => { URL.revokeObjectURL(u); ok(n); }; a.onloadedmetadata = () => end(Number.isFinite(a.duration) ? Math.round(a.duration * 10) / 10 : 0); a.onerror = () => end(0); a.src = u; });
+  const add = async () => {
+    let n = 0;
+    for (const f of await pickFile('.mp3,.wav,.m4a,.ogg,.flac', true)) await attempt(async () => {
+      const len = await seconds(f), { file } = await api<{ file: string }>('POST', `upload/audio?name=${encodeURIComponent(f.name)}`, f);
+      if (await put('audio', { id: newId(), kind: tab === 'all' ? (len > 15 ? 'music' : 'sfx') : tab, name: f.name.replace(/\.\w+$/, ''), mood: '', seconds: len, bpm: null, file, sourceUrl: '', license: '' } satisfies AudioItem, '')) n++;
+    });
+    if (n) toast(`已匯入 ${n} 個音檔`);
+  };
+  const cell = (a: AudioItem, k: 'name' | 'mood' | 'sourceUrl' | 'license', label: string, hint = '') => <AutoText value={a[k]} placeholder={hint} aria-label={`${a.name} 的${label}`} save={(v) => void put('audio', { ...a, [k]: v })} />;
+  return <>
+    <Head title="音效與音樂" desc="授權沒填的項目，導出成片前會提醒。"><button className="btn pri" onClick={add}>匯入音檔</button></Head>
+    <div className="tabs" role="group" aria-label="類型">{([['all', '全部'], ['music', '音樂'], ['sfx', '音效']] as const).map(([k, t]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div>
+    {!list.length ? <Empty><p>還沒有音檔。可以匯入 mp3、wav、m4a、ogg、flac。</p></Empty> : <div style={{ overflowX: 'auto' }}><table style={{ minWidth: 1080 }}><thead><tr><th>試聽</th><th>名稱</th><th>類型</th><th>情緒／用途</th><th>長度</th><th>BPM</th><th>來源網址</th><th>授權備註</th><th /></tr></thead><tbody>{list.map((a) => (
+      <tr key={a.id}><td><audio controls preload="none" src={libFile(a.file)} /></td><td>{cell(a, 'name', '名稱')}</td><td><select aria-label={`${a.name} 的類型`} value={a.kind} onChange={(e) => void put('audio', { ...a, kind: e.target.value })}><option value="music">音樂</option><option value="sfx">音效</option></select></td><td>{cell(a, 'mood', '情緒')}</td><td className="tc">{a.seconds ? `${a.seconds} 秒` : '—'}</td><td style={{ width: 76 }}>{a.kind === 'music' ? <AutoText inputMode="numeric" value={a.bpm ? String(a.bpm) : ''} aria-label={`${a.name} 的 BPM`} save={(v) => void put('audio', { ...a, bpm: Number(v) > 0 ? Math.round(Number(v)) : null })} /> : '—'}</td><td>{cell(a, 'sourceUrl', '來源網址')}</td><td>{cell(a, 'license', '授權備註', '授權未填')}</td><td><RemoveButton kind="audio" id={a.id} name={a.name} /></td></tr>))}</tbody></table></div>}
+  </>;
+}
+
+/* ---------- AI 連線 ---------- */
+const TASKS: [AiTask, string, string][] = [['script', '寫稿與改寫', '產生草稿、改寫單一段落'], ['storyboard', '設計分鏡', '依定稿講稿設計畫面'], ['animation', '撰寫動畫', '把已審核的分鏡寫成動畫程式'], ['review', '檢查與查證', '檢查講稿規則、尋找出處']];
+function AiPage() {
+  const { state, setState, attempt, toast } = useApp(), [busy, setBusy] = useState(''), [key, setKey] = useState(''), { settings, providers } = state, student = state.edition === 'student';
+  const run = (id: string, fn: () => Promise<AppState>, done = '') => attempt(async () => { setBusy(id); try { setState(await fn()); if (done) toast(done); return true; } finally { setBusy(''); } });
+  const setTask = (t: AiTask, c: AiChoice | null) => { const tasks = { ...settings.tasks }; if (c) tasks[t] = c; else delete tasks[t]; void run('', () => api('PATCH', 'settings', { tasks })); };
+  return <>
+    <Head title="AI 連線" desc={student ? '使用你自己的 Claude API KEY（依用量計費），或這台電腦上的 Ollama 模型。沒有設定時，其他功能照常運作。' : '月租方案使用你自己登入的官方程式；API KEY 則直接連到供應商，依用量計費。'}><button className="btn" disabled={!!busy} onClick={() => run('all', () => api('POST', 'check'))}>{busy === 'all' && <span className="spin" />}全部重新檢查</button></Head>
+    <div className="stack lg">
+      <section className="panel"><h2>供應商</h2><div style={{ overflowX: 'auto' }}><table><thead><tr><th>名稱</th><th>方式</th><th>狀態</th><th>設定</th><th /></tr></thead><tbody>{providers.map((x) => (
+        <tr key={x.id}><td><strong>{x.name}</strong><div className="small muted">{x.note}</div></td><td>{x.method}</td>
+          <td><span className="row small"><span className={`dot ${x.state}`} />{STATE_NAMES[x.state]}</span><div className="small muted">{x.detail}{x.checkedAt && <><br />檢查於 {when(x.checkedAt).slice(5)}</>}</div></td>
+          <td style={{ minWidth: 250 }}>{x.id === 'claude-api' ? <form className="stack sm" onSubmit={(e) => { e.preventDefault(); void run('key', () => api('PUT', 'key', { key }), '金鑰已存入 Windows 認證管理員').then((ok) => { if (ok) setKey(''); }); }}>
+            {x.keyTail && <span className="small">目前的金鑰：<span className="tc">••••{x.keyTail}</span></span>}
+            <div className="row" style={{ flexWrap: 'nowrap' }}><input type="password" autoComplete="off" spellCheck={false} aria-label="Claude API 金鑰" placeholder={x.keyTail ? '貼上新的金鑰' : '貼上 API KEY'} value={key} onChange={(e) => setKey(e.target.value)} /><button className="btn sm" disabled={!key.trim() || !!busy}>儲存</button></div>
+            {x.keyTail && <button type="button" className="btn sm ghost" style={{ justifySelf: 'start' }} disabled={!!busy} onClick={() => run('key', () => api('DELETE', 'key'), '金鑰已刪除')}>刪除金鑰</button>}
+          </form> : x.id === 'ollama' ? <AutoText aria-label="Ollama 網址" value={settings.ollamaUrl} save={(ollamaUrl) => void run('', () => api('PATCH', 'settings', { ollamaUrl }))} /> : <span className="small muted">自動尋找電腦上的程式</span>}</td>
+          <td><button className="btn sm" disabled={!!busy} onClick={() => run(x.id, () => api('POST', `check/${x.id}`))}>{busy === x.id && <span className="spin" />}重新檢查</button></td></tr>))}</tbody></table></div></section>
+      <section className="panel"><h2>工作分配</h2><p className="small muted">不同工作可以交給不同的 AI。「使用預設」就是畫面右上角選擇的 AI。</p><table><tbody>{TASKS.map(([k, t, d]) => {
+        const c = settings.tasks[k], p = providers.find((x) => x.id === c?.provider), m = p?.models.find((x) => x.id === c?.model);
+        return <tr key={k}><td><strong>{t}</strong><div className="small muted">{d}</div></td><td><div className="row" style={{ justifyContent: 'flex-end' }}>
+          <select style={{ width: 'auto' }} aria-label={`${t}使用的 AI`} value={c?.provider ?? ''} onChange={(e) => { const n = providers.find((x) => x.id === (e.target.value as ProviderId)); if (!n) return setTask(k, null); if (!n.models.length) return toast(`${n.name} 目前沒有可用的模型`); setTask(k, { provider: n.id, model: n.models[0].id, effort: settings.ai.effort }); }}><option value="">使用預設</option>{providers.filter((x) => x.usable).map((x) => <option key={x.id} value={x.id}>{x.name}（{x.method}）</option>)}</select>
+          {c && <select style={{ width: 'auto' }} aria-label={`${t}使用的模型`} value={c.model} onChange={(e) => setTask(k, { ...c, model: e.target.value })}>{!m && <option value={c.model}>{c.model}</option>}{p?.models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
+          {c && !!m?.efforts.length && <select style={{ width: 'auto' }} aria-label={`${t}的思考程度`} value={c.effort} onChange={(e) => setTask(k, { ...c, effort: e.target.value as AiChoice['effort'] })}>{m.efforts.map((x) => <option key={x} value={x}>思考：{x}</option>)}</select>}</div></td></tr>;
+      })}</tbody></table></section>
+      {student ? <div className="note"><strong>如何取得 API KEY</strong><p className="small">用自己的帳號登入 <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a>，建立一組 API KEY 後貼到上方。金鑰只存在這台電腦的 Windows 認證管理員，請勿和別人共用。Claude 的月租方案不能用在這裡。</p><p className="small">「AI 找出處」會使用 Claude 的網頁搜尋，除了一般用量，搜尋次數也會另外計費。</p></div>
+        : <div className="note"><strong>月租方案的使用範圍</strong><p className="small">Anthropic 規定訂閱登入供 Claude Code 與原生應用程式的一般使用。提供給學員的版本沒有月租連線，只能使用每位學員自己的 API KEY 或本機模型。</p></div>}
+    </div>
+  </>;
+}
+
+/* ---------- 關於與授權 ---------- */
+interface Item { name: string; version?: string; use: string; license: string; url: string; files?: string[] }
+function About() {
+  const { state, attempt } = useApp(), [L, setL] = useState<Record<'bundled' | 'optional' | 'external', Item[]> | null>(null);
+  useEffect(() => { void attempt(() => api<NonNullable<typeof L>>('GET', 'licenses')).then((x) => x && setL(x)); }, [attempt]);
+  const table = (title: string, note: string, list: Item[]) => <section className="panel"><h2>{title}</h2><p className="small muted">{note}</p><div style={{ overflowX: 'auto' }}><table><thead><tr><th>名稱</th><th>用途</th><th>授權</th></tr></thead><tbody>{list.map((x) => (
+    <tr key={x.name}><td><strong>{x.name}</strong>{x.version && <div className="small muted">{x.version}</div>}{x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">來源</a>}</td><td>{x.use}</td><td>{x.license}{x.files && <div className="row small">{x.files.map((f) => <a key={f} href={`/files/license/${f}`} target="_blank" rel="noreferrer">{f}</a>)}</div>}</td></tr>))}</tbody></table></div></section>;
+  return <>
+    <Head title="關於與授權" desc={`導演台 ${state.version}（${state.edition === 'student' ? '學員版' : '自用版'}）`} />
+    {L && <div className="stack lg">
+      {table(state.edition === 'student' ? '隨程式附帶' : '學員版安裝檔會附帶', '點檔名可以閱讀授權全文。', L.bundled)}
+      {table('選配，需要時才下載', '不在安裝檔內，由你在「模型管理」自行下載。', L.optional)}
+      {table('使用電腦上已有的程式與字體', '導演台不附帶也不散布。', L.external)}
+    </div>}
+  </>;
+}

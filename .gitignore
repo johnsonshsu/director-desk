@@ -1,0 +1,14 @@
+# 套件、建置結果與安裝檔（安裝檔放在 GitHub Release）
+node_modules/
+dist/
+/app/release/
+# 打包用的 FFmpeg，超過 GitHub 單檔上限；取得方式見 README
+/app/pack/vendor/
+# 技術驗證用的模型與測試檔
+/phase0/
+# 作者自用版的啟動檔
+/啟動導演台.cmd
+# 個人設定與金鑰
+.env*
+.claude/
+*.log

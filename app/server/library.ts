@@ -1,0 +1,101 @@
+// 全域設定與素材庫：放在使用者設定資料夾，不放在程式的位置
+import { execFile } from 'node:child_process';
+import { copyFile, mkdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { SCHEMA } from '../shared/types.ts';
+import type { Character, Library, LibraryKind, Settings, Style } from '../shared/types.ts';
+import { NAMES, POWERSHELL, ROOT, STUDENT } from './edition.ts';
+import { AppError, inside, readJson, toTrash, writeJson } from './files.ts';
+
+const exec = promisify(execFile);
+const EXPR = ['平常', '微笑', '驚訝', '思考', '嚴肅'].map((name) => ({ name, base: name }));
+const person = (id: string, name: string, role: string, desc: string, forbid: string, look: Character['look']): Character => ({ id, name, role, desc, forbid, look, expressions: structuredClone(EXPR) });
+const style = (id: string, name: string, use: string, colors: string[], text: string[]): Style => {
+  const [main, light, deep, paper, accent, ink, good, bad] = colors, [look, l, camera, transition, rhythm, forbid] = text;
+  return { id, name, use, palette: { main, light, deep, paper, accent, ink, good, bad }, look, light: l, camera, transition, rhythm, forbid };
+};
+/** 第一次使用時的內容，之後都可以修改 */
+const seed = (): Library => ({
+  characters: [
+    person('guang', '阿光', '講解員', '短黑髮、藍綠色外套、米白內搭，親切但不浮誇。', '不可更換外套顏色', { skin: '#f1c7a3', hair: '#2f2a28', coat: '#2f7f86', shirt: '#f4efe4', long: false }),
+    person('bo', '小波', '提問者', '棕色長髮、芥末黃外套，負責替觀眾發問。', '不可出現專業術語', { skin: '#e9b48d', hair: '#6b3f2a', coat: '#d99a2b', shirt: '#fff7e6', long: true }),
+    person('dun', '阿盾', '資安同事', '灰短髮、靛藍外套，語氣冷靜。', '不可表現恐嚇語氣', { skin: '#f3cfb0', hair: '#4b4f57', coat: '#4d5b8c', shirt: '#eef1f8', long: false }),
+  ],
+  styles: [
+    style('flat', '晴空扁平', '專業知識教學', ['#3f97e8', '#bfe3fb', '#1d3f73', '#f3efe4', '#ffd76a', '#1b2530', '#2f9e5b', '#c8402f'], ['扁平向量、乾淨色塊、少量紋理', '明亮均勻，陰影少', '平視，緩慢推近', '同方向滑動', '每個動作 0.4～0.8 秒，緩入緩出', '寫實人臉']),
+    style('notice', '沉穩公告', '工作宣導片', ['#5f7f8f', '#d5e0e2', '#263843', '#f1f1ec', '#e28b4b', '#1b2530', '#3f8f63', '#b8432f'], ['低彩度、幾何構圖', '柔和側光', '固定鏡位', '直接切換', '動作少而穩，停留時間長', '誇張表情、閃爍']),
+    style('screen', '清楚操作', '系統操作教學片', ['#4f8f7a', '#d9ece4', '#1f4438', '#ffffff', '#f2b632', '#1b2530', '#2f9e5b', '#c8402f'], ['實際錄影，重點放大', '不加濾鏡', '跟隨游標放大', '淡入淡出', '每一步操作後停 0.5 秒', '用動畫假造的系統畫面']),
+  ],
+  fonts: [
+    { id: 'noto', name: 'Noto Sans TC', family: 'Noto Sans TC', license: 'SIL OFL，可商用' },
+    { id: 'jhenghei', name: '微軟正黑體', family: 'Microsoft JhengHei', license: 'Windows 內建字體，不隨 APP 散布' },
+    { id: 'kai', name: '標楷體', family: 'DFKai-SB', license: '' },
+    { id: 'ming', name: '新細明體', family: 'PMingLiU', license: '' },
+  ],
+  audio: [],
+});
+
+export class LibraryStore {
+  dir: string;
+  settings!: Settings;
+  library!: Library;
+  constructor(dir: string) { this.dir = dir; }
+  get filesDir() { return join(this.dir, 'files'); }
+
+  async load() {
+    const s = await readJson<Settings>(join(this.dir, 'settings.json')), l = await readJson<Library>(join(this.dir, 'library.json'));
+    if ((s?.schema ?? 0) > SCHEMA) throw new AppError('設定檔由較新版的導演台建立，請更新程式後再開啟', 409);
+    const def: Settings = { schema: SCHEMA, projectsRoot: '', reviewer: '', ollamaUrl: 'http://127.0.0.1:11434', ai: { provider: STUDENT ? 'claude-api' : 'claude-cli', model: 'claude-opus-5-6', effort: 'medium' }, tasks: {}, voice: { source: 'record', speaker: '' }, azureRegion: '', modelsRoot: '' };
+    this.settings = { ...def, ...s };
+    if (!this.settings.projectsRoot) this.settings.projectsRoot = join(await videosFolder(), NAMES.projects);
+    if (STUDENT) { // 從自用版帶來的設定可能指定月租，改回 API KEY
+      const ok = (c?: { provider: string }) => c?.provider === 'claude-api' || c?.provider === 'ollama', S = this.settings;
+      if (!ok(S.ai)) S.ai = def.ai;
+      S.tasks = Object.fromEntries(Object.entries(S.tasks).filter(([, c]) => ok(c)));
+    }
+    this.library = { ...seed(), ...l };
+    if ((await this.#bundledFont()) || !l) await this.saveLibrary();
+  }
+  /** 學員版附上預設字體：舊一點的 Windows 11 沒有內建 Noto Sans TC */
+  async #bundledFont() {
+    const f = this.library.fonts.find((x) => x.id === 'noto'), from = join(ROOT, 'fonts/NotoSansTC-VF.ttf'), file = 'noto-sans-tc.ttf', to = join(this.filesDir, file), size = (p: string) => stat(p).then((s) => s.size, () => 0);
+    if (!STUDENT || !f || (f.file && f.file !== file) || !(await size(from))) return false;
+    if ((await size(from)) !== (await size(to))) { await mkdir(this.filesDir, { recursive: true }); await copyFile(from, to); }
+    if (f.file) return false;
+    f.file = file; return true;
+  }
+
+  /** 登記由導演台建立的專案；解除安裝時只會刪除登記過的資料夾 */
+  async register(path: string, createdAt: string) {
+    const file = join(this.dir, 'projects.json'), old = await readJson<{ path: string; createdAt: string }[]>(file).catch(() => null);
+    await writeJson(file, [...(old ?? []).filter((x) => x.path !== path), { path, createdAt }]);
+  }
+  saveSettings = () => writeJson(join(this.dir, 'settings.json'), this.settings);
+  saveLibrary = () => writeJson(join(this.dir, 'library.json'), this.library);
+
+  async put(kind: LibraryKind, item: { id: string; name: string }) {
+    if (!item.id || !item.name?.trim()) throw new AppError('名稱不能空白');
+    const list = this.library[kind] as { id: string; name: string }[], i = list.findIndex((x) => x.id === item.id);
+    if (list.some((x) => x.id !== item.id && x.name === item.name)) throw new AppError(`已經有名為「${item.name}」的項目`);
+    if (i < 0) list.push(item); else list[i] = item;
+    await this.saveLibrary();
+  }
+  async remove(kind: LibraryKind, id: string) {
+    const list = this.library[kind] as { id: string; file?: string }[], i = list.findIndex((x) => x.id === id);
+    if (i < 0) throw new AppError('找不到這個項目', 404);
+    if (kind !== 'audio' && list.length === 1) throw new AppError('至少要保留一個項目');
+    const [item] = list.splice(i, 1);
+    await this.saveLibrary();
+    if (item.file) await toTrash(join(this.dir, 'trash'), inside(this.filesDir, item.file), item.file).catch(() => {});
+  }
+}
+
+/** 「影片」資料夾可能被使用者移到別的磁碟，因此向 Windows 查詢 */
+async function videosFolder() {
+  try {
+    const { stdout } = await exec(POWERSHELL, ['-NoProfile', '-Command', "[Console]::OutputEncoding=[Text.Encoding]::UTF8;[Environment]::GetFolderPath('MyVideos')"], { windowsHide: true });
+    if (stdout.trim()) return stdout.trim();
+  } catch { /* 查不到就用預設位置 */ }
+  return join(process.env.USERPROFILE ?? '.', 'Videos');
+}

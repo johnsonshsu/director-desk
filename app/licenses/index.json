@@ -1,0 +1,19 @@
+{
+  "bundled": [
+    { "name": "導演台", "use": "本程式", "license": "MIT", "url": "", "files": ["director-desk.txt"] },
+    { "name": "Node.js", "version": "26.14.0", "use": "執行導演台的後端程式", "license": "MIT（內含元件另有各自授權）", "url": "https://github.com/nodejs/node/tree/v26.14.0", "files": ["nodejs.txt"] },
+    { "name": "FFmpeg", "version": "n9.1-7-gb19b76de55（LGPL 組建）", "use": "讀取錄影、混音、輸出 MP4", "license": "LGPL 3.0 以上", "url": "https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45", "files": ["ffmpeg.txt", "lgpl-3.0.txt", "gpl-3.0.txt"] },
+    { "name": "Noto Sans TC", "version": "2.04", "use": "預設字體", "license": "SIL Open Font License 1.1", "url": "https://fonts.google.com/noto/specimen/Noto+Sans+TC", "files": ["ofl-1.1.txt"] },
+    { "name": "React、React DOM、Scheduler", "version": "19.3", "use": "操作畫面", "license": "MIT", "url": "https://github.com/facebook/react", "files": ["react.txt"] },
+    { "name": "Vite", "version": "8.4", "use": "操作畫面的載入程式", "license": "MIT", "url": "https://github.com/vitejs/vite", "files": ["vite.txt"] }
+  ],
+  "optional": [
+    { "name": "Qwen3-TTS 1.7B CustomVoice", "use": "本機人聲；由使用者在「模型管理」自行下載", "license": "Apache-2.0", "url": "https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice" },
+    { "name": "faster-whisper large-v3-turbo", "use": "自動對齊旁白；由使用者在「模型管理」自行下載", "license": "MIT", "url": "https://huggingface.co/dropbox-dash/faster-whisper-large-v3-turbo" },
+    { "name": "uv、Python 與執行套件", "use": "執行上述模型；下載模型時才會安裝", "license": "依各套件的授權", "url": "https://github.com/astral-sh/uv" }
+  ],
+  "external": [
+    { "name": "Google Chrome", "use": "顯示操作畫面、檢查動畫與算圖；由使用者自行安裝", "license": "依 Google 的服務條款", "url": "https://www.google.com/chrome/" },
+    { "name": "微軟正黑體、標楷體、新細明體", "use": "Windows 內建字體；只使用電腦上已安裝的，不隨程式散布", "license": "依 Windows 的授權條款", "url": "" }
+  ]
+}

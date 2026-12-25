@@ -1,0 +1,79 @@
+FFmpeg n9.1-7-gb19b76de55 (win64, LGPL build)
+
+This software uses code of FFmpeg (https://ffmpeg.org) licensed under the GNU Lesser General Public License
+version 3 or later. The unmodified ffmpeg.exe and ffprobe.exe are shipped as separate programs and can be
+replaced by the user with another build of the same tools (folder "ffmpeg" next to the application).
+
+Binary:        https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45
+               ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip
+               sha256 b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536
+FFmpeg source: https://github.com/FFmpeg/FFmpeg/commit/b19b76de55
+Build scripts: https://github.com/BtbN/FFmpeg-Builds (every bundled library has its own script in "scripts.d",
+               which gives the source location and exact version used for the build)
+
+Full licence texts: lgpl-3.0.txt and gpl-3.0.txt in this folder.
+
+Build configuration:
+--enable-version3
+--enable-pthreads
+--enable-iconv
+--enable-zlib
+--enable-libxml2
+--enable-libvmaf
+--enable-fontconfig
+--enable-libharfbuzz
+--enable-libfreetype
+--enable-libfribidi
+--enable-lcms2
+--enable-vulkan
+--enable-libdav1d
+--enable-libvorbis
+--enable-librav1e
+--enable-librsvg
+--enable-gmp
+--enable-lzma
+--enable-liblcevc-dec
+--enable-opencl
+--enable-amf
+--enable-libaom
+--enable-chromaprint
+--enable-ffnvcodec
+--enable-cuda-llvm
+--enable-libgme
+--enable-libkvazaar
+--enable-libaribb24
+--enable-libaribcaption
+--enable-libass
+--enable-libbluray
+--enable-libcurl
+--enable-libjxl
+--enable-libmp3lame
+--enable-libopus
+--enable-libplacebo
+--enable-librist
+--enable-libssh
+--enable-libtheora
+--enable-libvpx
+--enable-libwebp
+--enable-libzmq
+--enable-lv2
+--enable-libvpl
+--enable-openal
+--enable-liboapv
+--enable-libopencore-amrnb
+--enable-libopencore-amrwb
+--enable-libopenh264
+--enable-libopenjpeg
+--enable-libopenmpt
+--enable-schannel
+--enable-sdl2
+--enable-libsnappy
+--enable-libsoxr
+--enable-libsrt
+--enable-libsvtav1
+--enable-libtwolame
+--enable-libuavs3d
+--enable-vaapi
+--enable-vapoursynth
+--enable-libvvenc
+--enable-libzimg

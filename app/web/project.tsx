@@ -10,13 +10,14 @@ import { CastVoice } from './settings.tsx';
 import { ScriptPage } from './script.tsx';
 import { ChaptersPage } from './chapters.tsx';
 import { ExportPage } from './output.tsx';
+import { SoundPage } from './audio.tsx';
 import { KeepAssets, ProofPage } from './proof.tsx';
 import { StoryboardPage } from './storyboard.tsx';
 import { TemplatesPage } from './templates.tsx';
 import { VersionsPage } from './versions.tsx';
 import { Dialog, Empty, Field, Head, pickFile, Status } from './ui.tsx';
 
-const VIEWS: Record<string, (x: { focus?: string }) => React.ReactNode> = { overview: Overview, characters: PickCharacters, style: PickStyle, fonts: PickFonts, script: ScriptPage, storyboard: StoryboardPage, sample: SamplePage, export: ExportPage, chapters: ChaptersPage, proof: ProofPage, assets: Assets, templates: TemplatesPage, versions: VersionsPage, handoff: HandoffPage };
+const VIEWS: Record<string, (x: { focus?: string }) => React.ReactNode> = { overview: Overview, characters: PickCharacters, style: PickStyle, fonts: PickFonts, script: ScriptPage, storyboard: StoryboardPage, sample: SamplePage, sound: SoundPage, export: ExportPage, chapters: ChaptersPage, proof: ProofPage, assets: Assets, templates: TemplatesPage, versions: VersionsPage, handoff: HandoffPage };
 
 export function ProjectPage({ folder, page, focus }: { folder: string; page: string; focus?: string }) {
   const { attempt, toast } = useApp(), [p, setP] = useState<Project | null>(null), [jobs, setJobs] = useState<Job[]>([]), [error, setError] = useState(''), queue = useRef<Promise<unknown>>(Promise.resolve());
@@ -37,6 +38,8 @@ export function ProjectPage({ folder, page, focus }: { folder: string; page: str
       // 修改單已存在專案裡，直接到校對台確認
       for (const j of got) if (j.state === 'done' && j.result?.kind === 'revise') { const { order } = j.result; await reload(); setJobs((l) => l.filter((x) => x.id !== j.id)); toast(order.items.length ? `${order.shotId} 的修改單好了，請到校對台確認` : `${order.shotId} 這次沒有可套用的修改，請看校對台的說明`); }
       for (const j of got) if (j.state === 'done' && j.result?.kind === 'check') { await reload(); setJobs((l) => l.filter((x) => x.id !== j.id)); toast(j.result.findings.length ? `AI 檢查完成，找到 ${j.result.findings.length} 個問題` : 'AI 檢查完成，沒有發現問題'); }
+      // 音效已經直接加進影片，到「配樂與音效」調整
+      for (const j of got) if (j.state === 'done' && j.result?.kind === 'sfx') { const n = j.result.shots.reduce((a, x) => a + x.cues.length, 0); await reload(); setJobs((l) => l.filter((x) => x.id !== j.id)); toast(n ? `AI 加入了 ${n} 個音效，可以在「配樂與音效」試聽與調整` : 'AI 看過後，認為這些分鏡不需要音效'); }
     }, 1000);
     return () => clearInterval(t);
   }, [running, jobs, reload, toast]);
@@ -65,7 +68,7 @@ export function ProjectPage({ folder, page, focus }: { folder: string; page: str
       <div className="shell">
         <aside className="side"><div className="pname"><strong className="wrap">{p.name}</strong><div className="small muted">{p.type}</div></div>
           <nav aria-label="專案步驟">{item('overview', '總覽', '·')}
-            {STEPS.map((s, i) => { const d = stepDone(p, s.key); return <div key={s.key}>{s.group !== STEPS[i - 1]?.group && <div className="grp">{s.group}</div>}{item(s.key, s.name, d ? '✓' : i + 1, d)}</div>; })}
+            {STEPS.map((s, i) => { const d = stepDone(p, s.key); return <div key={s.key}>{s.group !== STEPS[i - 1]?.group && <div className="grp">{s.group}</div>}{item(s.key, s.name, d ? '✓' : i + 1, d)}{s.key === 'sample' && item('sound', '配樂與音效', '·')}</div>; })}
             <div className="grp">專案工具</div>{item('assets', '素材與檔案', '·')}{item('templates', '範本', '·')}{item('versions', '專案版本', '·')}{item('handoff', '接手文件', '·')}
           </nav></aside>
         <main id="main" tabIndex={-1}><JobBar />{p.outdated.length > 0 && <Outdated />}<View key={page} focus={focus} /></main>
@@ -149,7 +152,7 @@ function Assets() {
   return <>
     <Head title="素材與檔案" desc="這個專案的所有檔案都在自己的資料夾，可以整包搬移或備份。"><button className="btn" onClick={() => attempt(() => api('POST', `${projectPath(p.folder)}/open`, {}))}>開啟資料夾</button><button className="btn pri" disabled={!!busy} onClick={add}>{busy && <span className="spin" />}{busy ? `匯入 ${busy}` : '匯入素材'}</button></Head>
     <div className="cols c2"><section className="panel"><h2>素材</h2>{p.assets.length ? <table><tbody>{p.assets.map((a) => <tr key={a.name}><td className="wrap">{a.name}</td><td className="tc">{size(a.size)}</td></tr>)}</tbody></table> : <p className="muted" style={{ paddingTop: 8 }}>還沒有素材。操作教學片請匯入螢幕錄影。</p>}<div style={{ paddingTop: 12 }}><KeepAssets /><p className="small muted">勾選後，校對台只會把文字送給雲端 AI，不會送出畫面與截圖。改用本機模型時不受影響。</p></div></section>
-      <section className="panel stack sm"><h2>專案資料夾</h2><p className="small muted wrap">{p.path}</p><pre className="tree">{[row('project.json', '設定與邊界'), row('script.json', '講稿與求證紀錄'), row('storyboard.json', '分鏡表'), row('接手文件.md', '按「儲存進度」後產生'), row('snapshot/', '角色、風格、字體快照'), row('assets/', '匯入的素材'), row('shots/', '各分鏡的人聲、動畫與算好的影片'), row('renders/', '樣片、章節、成片與定版'), row('proof.json', '修改單與自動檢查結果'), row('versions/', '專案版本（只存設定）'), '└─ trash/            刪除的檔案先放這裡'].join('\n')}</pre></section></div>
+      <section className="panel stack sm"><h2>專案資料夾</h2><p className="small muted wrap">{p.path}</p><pre className="tree">{[row('project.json', '設定、邊界與背景音樂'), row('script.json', '講稿與求證紀錄'), row('storyboard.json', '分鏡表'), row('接手文件.md', '按「儲存進度」後產生'), row('snapshot/', '角色、風格、字體快照'), row('assets/', '匯入的素材'), row('shots/', '各分鏡的人聲、動畫與算好的影片'), row('renders/', '樣片、章節、成片與定版'), row('proof.json', '修改單與自動檢查結果'), row('versions/', '專案版本（只存設定）'), '└─ trash/            刪除的檔案先放這裡'].join('\n')}</pre></section></div>
   </>;
 }
 function SaveHandoff() {

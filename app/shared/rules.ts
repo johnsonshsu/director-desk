@@ -157,6 +157,8 @@ export function sampleGate(p: Project): { text: string; step: StepKey }[] {
 
 /** 還缺哪些人聲與畫面 */
 export const needsVoice = (s: Shot) => !!s.narration.trim() && (!s.media.voice || s.media.voice.stale);
+/** 還沒設計過音效；已經通過校對的分鏡不會自動加上 */
+export const needsSfx = (s: Shot) => !s.sfx && s.proofStatus !== 'approved';
 export const needsPicture = (s: Shot) => (s.visualType !== 'animation' ? !!clipProblem(s) : isDrawn(s) ? !s.media.picture || s.media.picture.stale : s.layout === 'auto' || !!pageProblem(s, s.characters.length));
 /** 可以播放與輸出的畫面，不論內容是否已改過 */
 export const hasPicture = (s: Shot) => (s.visualType !== 'animation' ? !clipProblem(s) : isPage(s) ? !pageProblem(s, s.characters.length) : isDrawn(s) && !!s.media.picture);
@@ -170,7 +172,7 @@ function missingMedia(L: Shot[]): string[] {
 
 /* ---------- 導出前檢查 ---------- */
 /** block 為 true 時不能導出，其餘只是提醒 */
-export interface Check { text: string; step: StepKey | 'assets' | 'settings/audio' | 'settings/fonts'; block: boolean }
+export interface Check { text: string; step: StepKey | 'sound' | 'assets' | 'settings/audio' | 'settings/fonts'; block: boolean }
 /** shots 是這次要輸出的分鏡；整部成片、單一章節與樣片都用同一份規則 */
 export function exportChecks(p: Project, shots: Shot[], audio: AudioItem[], spec: OutputSpec, final = false): Check[] {
   const out: Check[] = [], add = (block: boolean, step: Check['step'], text: string) => out.push({ text, step, block });
@@ -186,11 +188,13 @@ export function exportChecks(p: Project, shots: Shot[], audio: AudioItem[], spec
   for (const s of shots) {
     const c = s.media.clip;
     if (c && s.visualType !== 'animation' && !p.assets.some((a) => a.name === c.file)) add(true, 'assets', `${s.id} 找不到素材「${c.file}」`);
-    for (const k of ['sfx', 'music'] as const) if (s[k] && !audio.some((a) => a.id === s[k]!.id)) add(true, 'storyboard', `${s.id} 的${k === 'sfx' ? '音效' : '音樂'}「${s[k]!.name}」已不在素材庫`);
+    for (const n of new Set((s.sfx ?? []).filter((x) => !audio.some((a) => a.id === x.id)).map((x) => x.name))) add(true, 'sound', `${s.id} 的音效「${n}」已不在素材庫`);
   }
+  if (p.music.pick && !audio.some((a) => a.id === p.music.pick!.id)) add(true, 'sound', `背景音樂「${p.music.pick.name}」已不在素材庫`);
+  if (p.music.pick && p.music.db > 8) add(false, 'sound', '背景音樂的音量調得很大，可能蓋過人聲');
   for (const x of p.missingGlyphs) add(true, 'fonts', `字體「${x.font}」缺少這些字：${x.chars}`);
   if (!p.sample.passed || p.sample.stale) add(false, 'sample', p.sample.passed ? '樣片通過後內容又有變動' : '樣片還沒通過');
-  const used = audio.filter((a) => !a.license.trim() && shots.some((s) => s.sfx?.id === a.id || s.music?.id === a.id)), fonts = [...new Map(Object.values(p.snapshot.fonts ?? {}).map((f) => [f.id, f])).values()].filter((f) => !f.license.trim());
+  const used = audio.filter((a) => !a.license.trim() && (p.music.pick?.id === a.id || shots.some((s) => s.sfx?.some((x) => x.id === a.id)))), fonts = [...new Map(Object.values(p.snapshot.fonts ?? {}).map((f) => [f.id, f])).values()].filter((f) => !f.license.trim());
   if (used.length) add(false, 'settings/audio', `授權未填：${used.map((a) => a.name).join('、')}`);
   if (fonts.length) add(false, 'settings/fonts', `字體授權未填：${fonts.map((f) => f.name).join('、')}`);
   const blur = shots.filter((s) => s.visualType !== 'animation' && s.media.clip && enlarge(s.media.clip, (spec.height * 16) / 9) > 1.25);

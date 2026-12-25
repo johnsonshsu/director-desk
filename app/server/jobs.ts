@@ -10,10 +10,11 @@ import { checkLink } from './links.ts';
 import { revisePlan } from './orders.ts';
 import { planShots, splitScript } from './plans.ts';
 import type { ProjectStore } from './projects.ts';
+import { designSfx } from './sfx.ts';
 
 const str = { type: 'string' }, arr = (items: object) => ({ type: 'array', items });
 const obj = (properties: Record<string, object>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-const TASK: Record<JobInput['kind'], AiTask> = { draft: 'script', rewrite: 'script', split: 'storyboard', plan: 'storyboard', check: 'review', sources: 'review', revise: 'storyboard' };
+const TASK: Record<JobInput['kind'], AiTask> = { draft: 'script', rewrite: 'script', split: 'storyboard', plan: 'storyboard', check: 'review', sources: 'review', revise: 'storyboard', sfx: 'storyboard' };
 /** 檢查不通過時，把原因退回給 AI 重做 */
 export class Rejected extends Error {}
 
@@ -88,6 +89,7 @@ function prepare(p: Project, input: JobInput, o: { audio: AudioItem[]; settings:
         },
       };
     }
+    case 'sfx': return designSfx(p, input, o.audio);
     case 'plan': return planShots(p, input);
     case 'split': return splitScript(p, input);
     case 'check': {
@@ -134,6 +136,7 @@ function prepare(p: Project, input: JobInput, o: { audio: AudioItem[]; settings:
 export class Jobs {
   #jobs = new Map<string, Job>();
   #stops = new Map<string, AbortController>();
+  #ends = new Map<string, Promise<void>>();
   store: ProjectStore; ai: Ai; settings: () => Settings; look: (p: Project, l: Look, signal: AbortSignal) => Promise<Picture[]>;
   constructor(store: ProjectStore, ai: Ai, settings: () => Settings, look: Jobs['look']) { this.store = store; this.ai = ai; this.settings = settings; this.look = look; }
 
@@ -157,8 +160,15 @@ export class Jobs {
     const job: Job = { id: randomUUID(), folder, input, choice: { ...choice }, state: 'running', startedAt: Date.now(), ms: 0, step: '', outputTokens: 0, error: '', result: null, applied: false };
     this.#jobs.set(job.id, job); this.#stops.set(job.id, stop);
     for (const [id, j] of this.#jobs) if (this.#jobs.size > 60 && j.state !== 'running') this.#jobs.delete(id);
-    void this.#run(job, p, plan, stop.signal);
+    this.#ends.set(job.id, this.#run(job, p, plan, stop.signal).finally(() => this.#ends.delete(job.id)));
     return this.get(job.id);
+  }
+  /** 開始一份工作並等它完成；一鍵製作用。沒有完成時丟出原因 */
+  async finish(folder: string, input: JobInput, signal: AbortSignal, onStep: (s: string) => void) {
+    const { id } = await this.start(folder, input), end = this.#ends.get(id), stop = () => this.#stops.get(id)?.abort(), timer = setInterval(() => onStep(this.#jobs.get(id)?.step ?? ''), 500);
+    signal.addEventListener('abort', stop, { once: true }); if (signal.aborted) stop();
+    try { await end; } finally { clearInterval(timer); signal.removeEventListener('abort', stop); }
+    signal.throwIfAborted(); const j = this.get(id); if (j.state !== 'done') throw new AppError(j.error);
   }
 
   async #run(job: Job, p: Project, plan: Plan, stopped: AbortSignal) {
@@ -177,6 +187,7 @@ export class Jobs {
           // 每一段各自計算時間與重試次數
           if (plan.next) { plan = plan.next(); prompt = plan.prompt; job.step = plan.step ?? ''; signal = limit(); n = 0; continue; }
           if (r.kind === 'revise') await this.store.addOrder(job.folder, r.order);
+          if (r.kind === 'sfx') { const late = await this.store.saveSfx(job.folder, r.shots.map((x) => ({ ...x, narration: p.shots.find((s) => s.id === x.id)!.narration }))); r = { ...r, shots: r.shots.filter((x) => !late.includes(x.id)) }; }
           job.result = r; job.state = 'done'; return;
         } catch (e) {
           if (!(e instanceof Rejected)) throw e;

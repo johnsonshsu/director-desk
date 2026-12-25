@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test';
 import type { AppState, Job, JobInput, Op, OutputSpec, Project } from '../shared/types.ts';
 import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
+import { upgradeSound } from '../server/upgrade.ts';
 import { partsFor, sentencesOf } from '../server/plans.ts';
 import { exportChecks, numberIssues, scriptRules, suggestCode } from '../shared/rules.ts';
 
@@ -204,6 +205,34 @@ test('AI 設計分鏡：文字版面接連出現時改用動畫，使用者指�
   p = await op(f, { op: 'applyJob', jobId: j.id }); const r = scriptRules(p).find((x) => x.rule === '使用動畫代替文字解說')!; assert.equal(r.ok, false); assert.deepEqual(r.ids, ids.slice(1)); assert.match(r.text, /4 個分鏡中有 4 個只用文字/);
 });
 
+test('配樂與音效：整部片一首音樂、音效指定時刻、AI 設計後直接放好', async () => {
+  let p = await ok('POST', 'projects', { name: '配樂', type: '專業知識教學' }); const f = p.folder, N = ['天空是藍的，因為空氣散射藍光。', '傍晚的天空會變紅。', '下次抬頭看看。'];
+  await op(f, { op: 'pasteScript', text: N.join('\n\n') }); p = await op(f, { op: 'finalize', on: true }); const [a, b, c] = p.shots.map((s) => s.id); assert.deepEqual([p.music, p.shots[0].sfx], [{ pick: null, db: 0 }, null]);
+  const lib = (await ok<AppState>('GET', 'state')).library.audio, song = lib.find((x) => x.kind === 'music')!, pop = lib.find((x) => x.id === 'sfx-pop')!, cue = { id: pop.id, name: pop.name, db: -5, at: 0 };
+  p = await op(f, { op: 'music', music: { pick: { id: song.id, name: song.name }, db: -3 } }); assert.equal(p.music.db, -3);
+  await deny(f, { op: 'music', music: { pick: { id: pop.id, name: '' }, db: 0 } }, /找不到/); await deny(f, { op: 'music', music: { ...p.music, db: NaN } }, /音量/); await deny(f, { op: 'sfx', items: [{ id: a, cues: [{ ...cue, id: song.id }] }] }, /找不到/); await deny(f, { op: 'sfx', items: [{ id: a, cues: [{ ...cue, at: NaN }] }] }, /時間/); await deny(f, { op: 'sfx', items: [{ id: a, cues: Array(21).fill(cue) }] }, /最多 20/);
+  p = await op(f, { op: 'sfx', items: [{ id: a, cues: [{ ...cue, at: 2000 }, { ...cue, at: 500 }] }] }); assert.deepEqual(p.shots[0].sfx!.map((x) => x.at), [500, 2000], '依時間排列');
+  // 第一次用了旁白沒有的字，退回重做；太密集的只留前面的
+  const x = (id: string, ...L: string[]) => ({ id, cues: L.map((word) => ({ sound: pop.name, word, loud: '輕', why: '重點' })) });
+  let j = await job(f, { kind: 'sfx', ids: [a, b], note: '少一點' }, [{ shots: [x(a, '海洋'), x(b)] }, { shots: [x(a, '天空', '空是', '散射藍光'), x(b)] }]); assert.equal(j.state, 'done', j.error); assert.equal(seen.length, 2); assert.match(JSON.stringify(seen[1]), /旁白裡沒有「海洋」/); assert.match(JSON.stringify(seen[0]), /少一點/);
+  p = await ok('GET', P(f)); assert.deepEqual(p.shots.map((s) => s.sfx?.map((y) => [y.word!.text, y.db, y.why])), [[['天空', -6, '重點'], ['散射藍光', -6, '重點']], [], undefined]);
+  assert.deepEqual(p.shots[0].media.tracks.sfx.list.at(-1)!.by, 'ai'); assert.match((await call('POST', `${P(f)}/op`, { op: 'applyJob', jobId: j.id })).data.error, /直接套用/);
+  // 沒有寫要求時，放太多會自動減少
+  j = await job(f, { kind: 'sfx', ids: [a, b, c], note: '' }, [{ shots: [x(a, '天空', '散射藍光'), x(b, '傍晚', '變紅'), x(c, '下次', '看看')] }]); assert.equal(j.state, 'done', j.error);
+  assert.ok(j.result?.kind === 'sfx'); const few = j.result.shots.map((y) => y.cues.length); assert.ok(few.reduce((m, n) => m + n, 0) <= 3, few.join()); p = await op(f, { op: 'sfx', items: [{ id: a, cues: p.shots[0].sfx! }, { id: b, cues: [] }] });
+  // 設計期間改了旁白：那個分鏡不寫入
+  let go = () => {}; replies = [{ wait: new Promise<void>((r) => { go = r; }), data: { shots: [x(b, '變紅'), x(c, '抬頭')] } }];
+  j = await ok<Job>('POST', `${P(f)}/job`, { kind: 'sfx', ids: [b, c], note: '每段都放' }); await op(f, { op: 'finalize', on: false }); await op(f, { op: 'narration', id: b, text: '傍晚的天空會變橘。' }); go();
+  while (j.state === 'running') { await new Promise((r) => setTimeout(r, 20)); j = await ok<Job>('GET', `jobs/${j.id}`); }
+  assert.equal(j.state, 'done', j.error); p = await ok('GET', P(f)); assert.deepEqual(p.shots.map((s) => s.sfx!.length), [2, 0, 1]); assert.ok(j.result?.kind === 'sfx' && j.result.shots.length === 1);
+});
+test('舊專案：每個分鏡各自的音樂與音效換成新格式', () => {
+  const m = (sfx: number, sfxAt: number, music: number) => ({ sound: { voice: 2, sfx, sfxAt, music, clip: 0 }, music: { active: 1, versions: [] }, sfx: { active: 1, versions: [{ version: 1, pick: { id: 's', name: '彈出' }, db: -4, at: 700 }, { version: 2, pick: null, db: 0, at: 0 }] } }), mixes: Record<string, any> = { S01: m(-4, 700, -6), S02: m(0, 0, 3) };
+  const shots: any[] = [{ id: 'S01', sfx: { id: 's', name: '彈出' }, music: { id: 'a', name: '甲' } }, { id: 'S02', sfx: null, music: { id: 'b', name: '乙' } }, { id: 'S03', sfx: null, music: { id: 'a', name: '甲' } }], file: any = {};
+  assert.equal(upgradeSound(file, shots, (id) => mixes[id]), true); assert.deepEqual(file.music, { pick: { id: 'a', name: '甲' }, db: -6 }, '採用最多分鏡使用的那一首');
+  assert.deepEqual(shots, [{ id: 'S01', sfx: [{ id: 's', name: '彈出', db: -4, at: 700 }] }, { id: 'S02', sfx: null }, { id: 'S03', sfx: null }]); assert.deepEqual(mixes.S01.sfx.versions.map((v: any) => v.cues.length), [1, 0]); assert.equal(mixes.S01.sound.voice, 2);
+  const again = JSON.stringify([file, shots, mixes]); assert.equal(upgradeSound(file, shots, (id) => mixes[id]), false); assert.equal(JSON.stringify([file, shots, mixes]), again, '重複轉換結果相同');
+});
 test('舊專案：分鏡換成新格式，做好的動畫與審核狀態都保留，原檔有備份', async () => {
   let p = await ok('POST', 'projects', { name: '舊專案', type: '專業知識教學' }); const f = p.folder; p = await op(f, { op: 'pasteScript', text: '第一段。\n第二段。\n第三段。' });
   const file = join(p.path, 'storyboard.json'), board = JSON.parse(await readFile(file, 'utf8')), motion = { subject: '藍光', from: '左', to: '右', how: '移動' }, none = { subject: '', from: '', to: '', how: '' };

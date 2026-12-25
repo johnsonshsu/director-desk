@@ -50,7 +50,8 @@ test('準備：匯入素材、剪輯與檢查', async () => {
   for (const [n, k] of [['m.mp3', 'music'], ['s.wav', 'sfx']]) { const { file } = await ok<{ file: string }>('POST', `upload/audio?name=${n}`, await readFile(join(dir, n))); await ok<AppState>('PUT', 'library/audio', { id: k, kind: k, name: k, mood: '', seconds: k === 'music' ? 2 : 0.3, bpm: null, file, sourceUrl: '', license: '' }); }
   await op({ op: 'pasteScript', text: '第一段是動畫。' }); await op({ op: 'addShot' }); p = await op({ op: 'addShot', chapterId: p.chapters[1].id });
   const types = ['animation', 'screen', 'image'] as const;
-  for (const [i, s] of p.shots.entries()) await op({ op: 'shot', id: s.id, patch: { summary: '主', note: '由左向右移動', layout: types[i], durationMs: [null, 4500, 1500][i], music: i < 2 ? { id: 'music', name: 'music' } : null, sfx: i === 2 ? { id: 'sfx', name: 'sfx' } : null } });
+  for (const [i, s] of p.shots.entries()) await op({ op: 'shot', id: s.id, patch: { summary: '主', note: '由左向右移動', layout: types[i], durationMs: [null, 4500, 1500][i] } });
+  await op({ op: 'music', music: { pick: { id: 'music', name: 'music' }, db: 0 } }); await op({ op: 'sfx', items: [{ id: 'S03', cues: [{ id: 'sfx', name: 'sfx', db: 0, at: 0 }] }] });
   await op({ op: 'finalize', on: true }); for (const s of p.shots) p = await op({ op: 'status', id: s.id, status: 'approved' });
   assert.equal(p.shots[2].media.clip, null, '舊專案沒有剪輯設定也能開啟');
 

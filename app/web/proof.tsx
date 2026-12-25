@@ -15,7 +15,9 @@ import { RecordDialog } from './record.tsx';
 import { hasSound, SoundDialog } from './sound.tsx';
 import { Dialog, Empty, Field, Head, Icon, pickFile, Status } from './ui.tsx';
 
-const TRACKS: Record<TrackKind, string> = { voice: '人聲', picture: '畫面', sfx: '音效', music: '音樂' }, KINDS = Object.keys(TRACKS) as TrackKind[];
+const TRACKS: Record<TrackKind, string> = { voice: '人聲', picture: '畫面', sfx: '音效' }, KINDS = Object.keys(TRACKS) as TrackKind[];
+/** 以前的修改單與檢查結果可能有音樂 */
+const NAMES: Record<TrackKind | 'music', string> = { ...TRACKS, music: '音樂' };
 const KEYS = Object.keys(STATUS_NAMES) as ReviewStatus[];
 const CHECKS = { program: '程式', voice: '語音', picture: '畫面', fact: '事實' };
 const proofFile = (folder: string, f: string) => `/files/proof/${encodeURIComponent(folder)}/${encodeURIComponent(f)}`;
@@ -72,7 +74,7 @@ function Desk({ cur, T, pick }: { cur: ReturnType<typeof timeline>[number]; T: R
     </section>
     <section className="stack side2"><div className="tabs" role="group" aria-label="工具"><button aria-pressed={side === 'chat'} onClick={() => setSide('chat')}>修改對話</button><button aria-pressed={side === 'check'} onClick={() => setSide('check')}>自動檢查{n > 0 && `（${n}）`}</button></div>
       {side === 'chat' ? <Chat key={s.id} s={s} t={t} d={d} set={set} sel={sel} setSel={(v) => { if (v) pl.stop(); setSel(v); }} stop={pl.stop} locked={why.length > 0} />
-        : <Findings s={s} pick={pick} seek={(ms) => { pl.stop(); pl.seek(cur.start + ms); }} use={(f) => { set({ note: `${f.problem}。${f.suggestion}`.replace(/。。/g, '。'), tracks: [f.track], region: null }); if (f.at !== null) { pl.stop(); pl.seek(cur.start + f.at); } setSide('chat'); }} />}</section>
+        : <Findings s={s} pick={pick} seek={(ms) => { pl.stop(); pl.seek(cur.start + ms); }} use={(f) => { set({ note: `${f.problem}。${f.suggestion}`.replace(/。。/g, '。'), tracks: [KINDS.includes(f.track) ? f.track : 'sfx'], region: null }); if (f.at !== null) { pl.stop(); pl.seek(cur.start + f.at); } setSide('chat'); }} />}</section>
     {ask && <Reason id={s.id} old={s.proofReason ?? ''} onClose={() => setAsk(false)} save={(reason) => op({ op: 'proofStatus', id: s.id, status: 'needs_changes', reason })} />}
   </>;
 }
@@ -90,10 +92,11 @@ function Tracks({ s, on, set, stop }: { s: Shot; on: TrackKind[]; set(l: TrackKi
       <label className="check"><input type="checkbox" checked={on.includes(k)} onChange={(e) => set(KINDS.filter((x) => (x === k ? e.target.checked : on.includes(x))))} />{TRACKS[k]}</label>
       <div className="tk" style={{ '--k': `var(--${k})` } as React.CSSProperties}>{cur ? cur.text : list.length ? '分鏡改過，需要重做' : k === 'voice' && !s.narration.trim() ? '沒有旁白' : '還沒製作'}{cur?.note && <span className="muted">　{cur.note}</span>}</div>
       {list.length > 0 ? <select aria-label={`${s.id} ${TRACKS[k]}的版本`} value={active} disabled={busy} onChange={(e) => op({ op: 'take', id: s.id, track: k, version: Number(e.target.value) }, `${TRACKS[k]}已切換到第 ${e.target.value} 版`)}>{!cur && <option value={active}>請選擇</option>}{[...list].reverse().map((x) => <option key={x.version} value={x.version} disabled={!!x.bad}>v{x.version}　{x.text}{x.by === 'ai' ? '・AI' : ''}{x.at && `・${when(x.at).slice(5)}`}{x.bad && `（${x.bad}）`}</option>)}</select> : <span />}
-      {(k === 'voice' ? !!s.narration.trim() : k === 'picture' ? s.visualType !== 'animation' : k === 'sfx' && hasSound(s)) && <div className="row tools">
+      {(k === 'voice' ? !!s.narration.trim() || hasSound(s) : k === 'picture' ? s.visualType !== 'animation' : true) && <div className="row tools">
         {k === 'voice' && <>{v && !v.stale && <a className="btn sm" href={`#/settings/voice/align/${encodeURIComponent(p.folder)}/${s.id}/proof`}>對齊旁白</a>}{src === 'record' && <button type="button" className="btn sm" disabled={!p.finalized || busy} onClick={() => openIt('rec')}>{v && !v.stale ? '重錄' : '錄音或匯入'}</button>}<span className="small muted">{ALIGN_NAMES[alignState(s)]}</span></>}
         {k === 'picture' && <button type="button" className="btn sm" disabled={!p.snapshot.style} onClick={() => openIt('clip')}>{s.visualType === 'image' ? '修改圖片' : '剪輯錄影'}</button>}
-        {k === 'sfx' && <button type="button" className="btn sm" onClick={() => openIt('sound')}>自己調整音量</button>}</div>}
+        {k === 'voice' && hasSound(s) && <button type="button" className="btn sm" onClick={() => openIt('sound')}>調整音量</button>}
+        {k === 'sfx' && <a className="btn sm" href={`${link(p.folder, 'sound')}/${s.id}`}>調整音樂與音效</a>}</div>}
     </div>; })}
     {show === 'clip' && <ClipDialog s={s} onClose={() => setShow(null)} />}{show === 'sound' && <SoundDialog s={s} onClose={() => setShow(null)} />}{show === 'rec' && <RecordDialog p={p} s={s} onClose={() => setShow(null)} />}
   </fieldset>;
@@ -111,9 +114,9 @@ function Chat({ s, t, d, set, sel, setSel, stop, locked }: { s: Shot; t: number;
   useEffect(() => { const e = end.current; if (e) e.scrollTop = e.scrollHeight; }, [L.length, L.at(-1)?.state, !!job]);
   const attach = async (f?: File) => { if (!f) return; setUp(true); const r = await attempt(() => api<{ file: string }>('POST', `${projectPath(p.folder)}/screenshot?name=${encodeURIComponent(f.name || 'screenshot.png')}`, f)); setUp(false); if (r) { set({ file: r.file }); toast('已附上截圖'); } };
   const send = async () => { stop(); if (await startJob({ kind: 'revise', id: s.id, tracks: d.tracks, note: d.note, at: Math.round(t), region: d.region, screenshot: d.file })) { setSel(false); set({ note: '', region: null, file: '' }); } };
-  const eg: [string, TrackKind][] = [...(s.overlayText[0] ? [[`把「${s.overlayText[0]}」改成「…」`, 'picture'] as [string, TrackKind]] : []), ...(d.region ? [['放大圈選的地方', 'picture'] as [string, TrackKind]] : []), ...(s.music ? [['音樂小聲一點', 'music'] as [string, TrackKind]] : [])];
+  const eg: [string, TrackKind][] = [...(s.overlayText[0] ? [[`把「${s.overlayText[0]}」改成「…」`, 'picture'] as [string, TrackKind]] : []), ...(d.region ? [['放大圈選的地方', 'picture'] as [string, TrackKind]] : []), ...(s.sfx?.length ? [['音效小聲一點', 'sfx'] as [string, TrackKind]] : [])];
   return <>
-    {(L.length > 0 || job) && <div className="chat" ref={end}>{L.map((o) => <div key={o.id} className="stack sm"><div className="msg me wrap">{o.instruction}<span className="small muted"><br />{o.tracks.map((k) => TRACKS[k]).join('、')}・第 {(o.atMs / 1000).toFixed(1)} 秒{o.region && '・已圈選範圍'}</span>{o.screenshot && <img src={proofFile(p.folder, o.screenshot)} alt="附上的截圖" />}</div><Order o={o} s={s} /></div>)}
+    {(L.length > 0 || job) && <div className="chat" ref={end}>{L.map((o) => <div key={o.id} className="stack sm"><div className="msg me wrap">{o.instruction}<span className="small muted"><br />{o.tracks.map((k) => NAMES[k]).join('、')}・第 {(o.atMs / 1000).toFixed(1)} 秒{o.region && '・已圈選範圍'}</span>{o.screenshot && <img src={proofFile(p.folder, o.screenshot)} alt="附上的截圖" />}</div><Order o={o} s={s} /></div>)}
       {job && job.input.kind === 'revise' && <><div className="msg me wrap">{job.input.note}</div><div className="msg row"><span className="spin" />正在產生修改單</div></>}</div>}
     <form className="panel stack sm" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       {!L.length && !job && <p className="small muted">說明 {s.id} 要改的地方。可以圈選畫面，或直接貼上截圖。旁白文字請到<a href={link(p.folder, 'script')}>講稿</a>修改。</p>}
@@ -136,7 +139,7 @@ function Order({ o, s }: { o: ChangeOrder; s: Shot }) {
   const old = !!o.stale && (o.state === 'draft' || o.state === 'accepted');
   return <div className="order"><div className="row between"><strong>修改單　{o.shotId}</strong><span className="small">{run ? '套用中' : old ? '已過期' : { draft: '等你確認', accepted: '還沒完成', applied: '已套用', rejected: '已放棄' }[o.state]}</span></div>
     <p className="wrap">{o.summary}</p>
-    {o.items.map((x, i) => <div key={i} className="wrap"><strong>{TRACKS[x.track]}：{x.name}</strong><div className="small"><del>{x.before}</del><br /><ins>{x.after}</ins></div></div>)}
+    {o.items.map((x, i) => <div key={i} className="wrap"><strong>{NAMES[x.track]}：{x.name}</strong><div className="small"><del>{x.before}</del><br /><ins>{x.after}</ins></div></div>)}
     {o.effects.map((x) => <p className="small warn wrap" key={x}>{x}</p>)}{o.outside && <p className="small warn wrap">這次不會處理：{o.outside}</p>}
     <p className="small muted">不會動到{p.shots.length > 1 && `其他 ${p.shots.length - 1} 個分鏡，也不會動到`} {o.shotId} 的{rest.length ? rest.map((k) => TRACKS[k]).join('、') : '旁白文字'}。{o.state === 'draft' && (o.estimateMs ? `預估約 ${Math.round(o.estimateMs / 1000)} 秒。` : '不必重做，立即生效。')}</p>
     {later && !old && <label className="small">人聲長度改變時，錄影怎麼配合<select value={fit} onChange={(e) => setFit(e.target.value as Clip['fit'])}><option value="hold">停在最後一格</option><option value="speed">微調播放速度（最多 10%）</option></select></label>}

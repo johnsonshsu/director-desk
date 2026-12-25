@@ -63,13 +63,13 @@ function ApplyDialog({ t, onClose, onDone }: { t: TemplateInfo; onClose(): void;
   const { attempt } = useApp(), { p } = useProject(), off: Partial<Record<TemplatePart, string>> = p.shots.length ? { structure: '這個專案已經有分鏡，不能套用' } : {}, [parts, setParts] = useState(partsIn(t).filter((k) => !off[k]));
   return <Dialog title={`套用「${t.name}」`} submit="套用" disabled={!parts.length} onClose={onClose} onSubmit={async () => { const r = await attempt(() => api<Applied>('POST', `templates/${t.id}/apply`, { folder: p.folder, parts })); if (!r) return false; await onDone(r); }}>
     <ApplyParts t={t} parts={parts} set={setParts} off={off} />
-    <p className="small muted">風格與字體會取代目前的選擇；角色、邊界與規則會加到現有內容。講稿與分鏡內容不會變動。套用前會自動存一版，可以隨時還原。</p>
+    <p className="small muted">風格、字體與背景音樂會取代目前的選擇；角色、邊界與規則會加到現有內容。講稿與分鏡內容不會變動。套用前會自動存一版，可以隨時還原。</p>
     {p.shots.some((s) => s.proofStatus === 'approved') && (parts.includes('style') || parts.includes('fonts') || parts.includes('characters')) && <div className="note small">風格、字體或角色改變後，已校對的分鏡要重新校對。</div>}
   </Dialog>;
 }
 
 function ExportDialog({ onClose, onDone }: { onClose(): void; onDone(t: TemplateInfo): Promise<void> }) {
-  const { state, attempt } = useApp(), { p } = useProject(), n = p.snapshot, used = new Set(p.shots.flatMap((s) => [s.sfx?.id, s.music?.id])), sounds = state.library.audio.filter((a) => used.has(a.id)), anims = p.shots.filter((s) => (s.visualType === 'animation' && s.media.picture) || s.component).length;
+  const { state, attempt } = useApp(), { p } = useProject(), n = p.snapshot, used = new Set([p.music.pick?.id, ...p.shots.flatMap((s) => (s.sfx ?? []).map((c) => c.id))]), sounds = state.library.audio.filter((a) => used.has(a.id)), anims = p.shots.filter((s) => (s.visualType === 'animation' && s.media.picture) || s.component).length;
   const own = n.fonts ? [...new Map(Object.values(n.fonts).filter((f) => f.file).map((f) => [f.id, f])).values()] : [], missing = own.filter((f) => !(state.library.fonts.find((x) => x.id === f.id)?.license || f.license).trim());
   const has: Record<TemplatePart, string> = { structure: `${p.chapters.length} 個章節${p.shots.length ? `、${p.shots.length} 個分鏡的畫面設計` : ''}`, style: n.style?.name ?? '', fonts: n.fonts ? [...new Set(Object.values(n.fonts).map((f) => f.name))].join('、') : '', characters: p.noCharacters ? '不使用角色' : n.characters.map((c) => c.name).join('、'), bounds: `${p.bounds.never.length + p.bounds.free.length + p.bounds.rules.length} 條`, animations: anims ? `${anims} 個；旁白用詞會換成編號，但畫面上的文字會留在程式裡` : '', audio: sounds.length ? sounds.map((a) => a.name).join('、') : '' };
   const [name, setName] = useState(`${p.name}範本`.slice(0, 80)), [note, setNote] = useState(''), [parts, setParts] = useState(ORDER.filter((k) => has[k])), [fontFiles, setFF] = useState(false), [audioFiles, setAF] = useState(false);

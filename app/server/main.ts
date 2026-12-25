@@ -46,7 +46,7 @@ export interface Options { dataDir: string; apiBase?: string; speechBase?: strin
 export async function start(o: Options) {
   const lib = new LibraryStore(o.dataDir);
   await lib.load();
-  const store = new ProjectStore(lib), keys = new Credentials(o.credentialPrefix), ai = new Ai(keys, () => lib.settings.ollamaUrl, o.apiBase, () => !!lib.settings.agreed?.paid), jobs = new Jobs(store, ai, () => lib.settings, look), designs = new Designs(o.dataDir), models = new Models(o.dataDir, () => lib.settings.modelsRoot, o.catalog, designs.speakers), azure = new Azure(keys, () => lib.settings.azureRegion, o.speechBase), media = new Media(store, ai, models, azure, designs, () => lib.settings), renders = new Renderer(store), templates = new Templates(o.dataDir, lib, store);
+  const store = new ProjectStore(lib), keys = new Credentials(o.credentialPrefix), ai = new Ai(keys, () => lib.settings.ollamaUrl, o.apiBase, () => !!lib.settings.agreed?.paid), jobs = new Jobs(store, ai, () => lib.settings, look), designs = new Designs(o.dataDir), models = new Models(o.dataDir, () => lib.settings.modelsRoot, o.catalog, designs.speakers), azure = new Azure(keys, () => lib.settings.azureRegion, o.speechBase), media = new Media(store, ai, models, azure, designs, () => lib.settings, (folder, ids, signal, onStep) => jobs.finish(folder, { kind: 'sfx', ids, note: '' }, signal, onStep)), renders = new Renderer(store), templates = new Templates(o.dataDir, lib, store);
   await models.load(); await designs.load();
   const found = models.discover(o.hubs ?? []).catch((e) => { console.error(e); return false; });
   /** 修改單要給 AI 看的畫面。畫面抓不到時只送文字，不擋下修改 */

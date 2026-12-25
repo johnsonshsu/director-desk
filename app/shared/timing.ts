@@ -104,6 +104,11 @@ function speechOf(p: Project, s: Shot, times: number[], voice: Pick<VoiceTake, '
   return { name: who.name, from: LEAD, to: LEAD + ms, talk: voice?.talk ?? guessTalk(s.narration, times, ms), beats: [...s.narration.matchAll(/[^，。！？；：,!?;:]+/g)].filter((m) => LETTER.test(m[0])).map((m) => LEAD + times[m.index]) };
 }
 
+/** 旁白每個字開始的時間（毫秒，從旁白開頭算起）；還沒有人聲時用推算的 */
+export function saidOf(s: Shot, dur: number, voice: Pick<VoiceTake, 'marks' | 'auto' | 'ms'> | null = s.media.voice?.stale ? null : s.media.voice) {
+  const said = voice?.ms ?? Math.max(500, dur - LEAD - TAIL);
+  return { said, times: charTimes(s.narration, voice?.marks ?? [], voice?.auto ?? [], said) };
+}
 /** 動畫程式需要的資料；試算與播放使用同一份 */
 export interface StageConfig {
   dur: number; lead: number; narration: string; times: number[]; palette: Palette;
@@ -117,7 +122,7 @@ export interface StageConfig {
   page?: PageView;
 }
 export function stageConfig(p: Project, s: Shot, dur: number, voice: Pick<VoiceTake, 'marks' | 'auto' | 'ms' | 'talk'> | null = s.media.voice?.stale ? null : s.media.voice): StageConfig {
-  const page = pageOf(s), said = voice?.ms ?? Math.max(500, dur - LEAD - TAIL), times = charTimes(s.narration, voice?.marks ?? [], voice?.auto ?? [], said), named = s.characters.flatMap((c) => { const name = p.snapshot.characters.find((x) => x.id === c.characterId)?.name; return name ? [{ name, expression: c.expression, gesture: c.gesture }] : []; }), cast = named.slice(0, 2).map(({ name, expression }) => ({ name, expression })), speech = speechOf(p, s, times, voice, said);
+  const page = pageOf(s), { said, times } = saidOf(s, dur, voice), named = s.characters.flatMap((c) => { const name = p.snapshot.characters.find((x) => x.id === c.characterId)?.name; return name ? [{ name, expression: c.expression, gesture: c.gesture }] : []; }), cast = named.slice(0, 2).map(({ name, expression }) => ({ name, expression })), speech = speechOf(p, s, times, voice, said);
   const f = p.snapshot.fonts, fam = (k: 'title' | 'body' | 'number') => f?.[k].family ?? 'Noto Sans TC';
   return {
     dur, lead: LEAD, narration: s.narration, times,

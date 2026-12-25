@@ -15,8 +15,8 @@ test('導出成片：畫面、時間、聲音與字幕', async () => {
   // 錄影從第 1 秒開始用：紅 1 秒、綠 2 秒、藍 1 秒，最後 0.5 秒停在藍色
   near(pixel(film, 2.45), [255, 0, 0], '起點的畫面要是當時顯示的那一格'); near(pixel(film, 3.3), [255, 0, 0]); near(pixel(film, 3.5), [0, 255, 0]); near(pixel(film, 5.3), [0, 255, 0]); near(pixel(film, 5.5), [0, 0, 255]); near(pixel(film, 6.8), [0, 0, 255], '停在最後一格');
   near(pixel(film, 5, 0.1, 0.1), [27, 37, 48], '遮蓋'); near(pixel(film, 5, 0.25, 0.25), [0, 255, 0], '沒有遮蓋的地方'); near(pixel(film, 7.5), [255, 204, 0], '圖片');
-  // 旁白時音樂壓低；最後一章只有音效
-  assert.ok(volume(film, 0.6, 1) > -20, `旁白 ${volume(film, 0.6, 1)}`); assert.ok(volume(film, 7.5, 0.8) < -60, `音效之後應該安靜 ${volume(film, 7.5, 0.8)}`); assert.ok(volume(film, 6.92, 0.25) > -35, '音效');
+  // 音樂墊在整部片：沒有旁白的地方聽得到、比旁白小聲；音效蓋過音樂
+  assert.ok(volume(film, 0.6, 1) > -20, `旁白 ${volume(film, 0.6, 1)}`); const bed = volume(film, 7.3, 0.3); assert.ok(bed > -45 && bed < volume(film, 0.6, 1) - 8, `音樂 ${bed}`); assert.ok(volume(film, 6.92, 0.25) > bed + 3, `音效 ${volume(film, 6.92, 0.25)}`); assert.ok(volume(film, 8.3, 0.08) < bed - 10, '片尾淡出');
   const srt = await readFile(film.replace(/mp4$/, 'srt'), 'utf8'); assert.match(srt, /^1\n00:00:00,400 --> 00:00:02,380\n第一段是動畫。?\n/);
   for (const f of [r.file, r.srt!]) assert.equal((await fetch(`${app.origin}/files/render/${encodeURIComponent(folder)}/${encodeURIComponent(f)}`, { headers: { range: 'bytes=0-9' } })).status, 206);
   assert.equal((await fetch(`${app.origin}/files/render/${encodeURIComponent(folder)}/${encodeURIComponent('../project.json')}`)).status, 404);

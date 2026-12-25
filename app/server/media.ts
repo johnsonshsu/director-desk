@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeFor, pickAi } from '../shared/choice.ts';
-import { approveBlockers, needsPicture, needsVoice } from '../shared/rules.ts';
+import { approveBlockers, needsPicture, needsSfx, needsVoice } from '../shared/rules.ts';
 import { readingsIn } from '../shared/readings.ts';
 import { alignState, checkMarks, cuesOf } from '../shared/timing.ts';
 import { DESIGNED, voiceFor, voiceProblem, voicesOf } from '../shared/voices.ts';
@@ -33,14 +33,16 @@ function explain(r: { code: number | null; err: string }) {
   if (r.code) { console.error(r.err); throw new AppError(/out of memory/i.test(r.err) ? '顯示卡記憶體不足，請關閉其他使用顯示卡的程式後再試' : `語音程式沒有完成：${r.err.trim().split('\n').at(-1)?.slice(0, 300) || '原因不明'}`); }
 }
 type Run = { task: MediaTask; stop: AbortController; done: Promise<void> };
-const STAGES = ['voice', 'align', 'picture', 'check'] as const;
+const STAGES = ['voice', 'align', 'picture', 'sfx', 'check'] as const;
 
 export class Media {
   store: ProjectStore; ai: Ai; models: Models; azure: Azure; designs: Designs; settings: () => Settings;
   #runs = new Map<string, Run>();
   /** 語音模型一次只跑一個工作，避免佔滿顯示卡記憶體 */
   #speech: Promise<unknown> = Promise.resolve();
-  constructor(store: ProjectStore, ai: Ai, models: Models, azure: Azure, designs: Designs, settings: () => Settings) { this.store = store; this.ai = ai; this.models = models; this.azure = azure; this.designs = designs; this.settings = settings; }
+  /** 請 AI 設計這些分鏡的音效，完成時已經寫入專案 */
+  addSfx: (folder: string, ids: string[], signal: AbortSignal, onStep: (s: string) => void) => Promise<void>;
+  constructor(store: ProjectStore, ai: Ai, models: Models, azure: Azure, designs: Designs, settings: () => Settings, addSfx: Media['addSfx']) { this.addSfx = addSfx; this.store = store; this.ai = ai; this.models = models; this.azure = azure; this.designs = designs; this.settings = settings; }
 
   list = (folder: string) => [...this.#runs.values()].filter((r) => r.task.folder === folder).map(({ task: t }) => ({ ...t, ms: t.state === 'running' ? Date.now() - t.startedAt : t.ms }));
   busy = (folder?: string) => [...this.#runs.values()].some((r) => (!folder || r.task.folder === folder) && r.task.state === 'running');
@@ -144,6 +146,10 @@ export class Media {
         n = can.length; for (const s of can) made.add(s.id); await step(t, kind, can, bad);
         // 新動畫可能用到先前沒對上的詞，再補一次對齊
         const loose = (await shots()).L.filter((s) => alignState(s) === 'estimate' && !heard.has(s.id)); if (loose.length && (await this.models.ready('asr'))) await step(t, 'align', loose, bad);
+      } else if (kind === 'sfx') {
+        // 素材庫沒有音效時不必設計；設計失敗不影響其他步驟
+        const todo = this.store.lib.library.audio.some((a) => a.kind === 'sfx') ? L.filter(needsSfx) : []; n = todo.length;
+        if (n) await this.addSfx(folder, todo.map((s) => s.id), signal, (x) => { t.step = `AI 正在設計${x && `　${x}`}`; }).catch((e) => { signal.throwIfAborted(); n = 0; bad.push(message(e)); });
       } else {
         await step(t, kind, L, bad); n = L.length;
         // 檢查出文字重疊或被遮住的舊動畫，重做一次再檢查

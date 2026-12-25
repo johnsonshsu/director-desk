@@ -85,7 +85,7 @@ export function usePlayer(L: Entry[], { only, layer }: { only?: string; layer?: 
     stop(); if (!total) return;
     if (from >= total - 50 || from < lo) from = lo;
     const token = { from, at: 0, nodes: [] as AudioScheduledSourceNode[] }; run.current = token; err.set('', '');
-    token.at = await playSound(p, soundPlan(p.shots, state.library.audio), from, total, token.nodes, () => run.current !== token, (m) => err.set('', m));
+    token.at = await playSound(p, soundPlan(p.shots, state.library.audio, p.music), from, total, token.nodes, () => run.current !== token, (m) => err.set('', m));
     if (run.current !== token) return;
     setOn(true);
     const tick = () => {
@@ -120,5 +120,5 @@ export function usePlayer(L: Entry[], { only, layer }: { only?: string; layer?: 
       {err.m[''] && <p className="err" role="alert">{err.m['']}</p>}</div>
     {!only && <div className="strip">{L.map(({ shot: x, start, end }) => <button type="button" key={x.id} className={needsVoice(x) || needsPicture(x) ? 'pending' : 'approved'} style={{ '--d': (end - start) / 1000 } as React.CSSProperties} aria-current={x.id === s?.id || undefined} aria-label={`跳到 ${x.id}`} onClick={() => jump(start)}><span className="row between"><span className="tc">{x.id}</span><span className="tc muted">{seconds(end - start)}</span></span><span className="small line2">{x.summary || x.narration}</span></button>)}</div>}
   </>;
-  return { t, cur, total, seek, stop, view };
+  return { t, on, cur, total, seek, stop, play, view };
 }

@@ -1,14 +1,14 @@
 // 專案版本：版本檔只記錄設定與檔案參照；這裡負責比較兩個版本，列出人看得懂的差異
 import { durationOf, PROJECT_TYPES, seconds, STATUS_NAMES } from '../shared/rules.ts';
-import type { Bounds, Chapter, DiffItem, Note, ProjectType, Reading, Shot, Snapshot, TrackKind, VersionDiff } from '../shared/types.ts';
+import type { Bounds, Chapter, DiffItem, Music, Note, ProjectType, Reading, Shot, Snapshot, TrackKind, VersionDiff } from '../shared/types.ts';
 import { CHARTS, layoutName } from '../shared/page.ts';
 import { poseText } from '../shared/voices.ts';
 import { hash } from './tracks.ts';
 
 /** 比較時需要的內容 */
-export interface Side { name: string; type: ProjectType; bounds: Bounds; readings: Reading[]; noCharacters: boolean; finalized: boolean; passed: boolean; notes: Note[]; chapters: Chapter[]; shots: Shot[]; snapshot: Snapshot }
+export interface Side { name: string; type: ProjectType; bounds: Bounds; readings: Reading[]; music: Music; noCharacters: boolean; finalized: boolean; passed: boolean; notes: Note[]; chapters: Chapter[]; shots: Shot[]; snapshot: Snapshot }
 
-const NONE = '（無）', list = (L: string[]) => L.join('、') || NONE, TRACKS: [TrackKind, string][] = [['voice', '人聲'], ['picture', '畫面'], ['sfx', '音效'], ['music', '音樂']];
+const NONE = '（無）', list = (L: string[]) => L.join('、') || NONE, TRACKS: [TrackKind, string][] = [['voice', '人聲'], ['picture', '畫面'], ['sfx', '音效']];
 const take = (s: Shot, k: TrackKind) => { const { active, list: L } = s.media.tracks[k], v = L.find((x) => x.version === active); return v ? `v${v.version}　${v.text}` : L.length ? '需要重做' : '尚未製作'; };
 
 export function diffOf(a: Side, b: Side): VersionDiff {
@@ -24,6 +24,7 @@ export function diffOf(a: Side, b: Side): VersionDiff {
   thing(P, '角色', who(a), who(b), [a.noCharacters, a.snapshot.characters], [b.noCharacters, b.snapshot.characters]);
   thing(P, '風格', a.snapshot.style?.name ?? NONE, b.snapshot.style?.name ?? NONE, a.snapshot.style, b.snapshot.style);
   thing(P, '字體', fonts(a.snapshot), fonts(b.snapshot), a.snapshot.fonts, b.snapshot.fonts);
+  const tune = ({ pick, db }: Music) => (pick ? `${pick.name}${db ? `（音量 ${db > 0 ? '+' : ''}${db} dB）` : ''}` : NONE); row(P, '背景音樂', tune(a.music), tune(b.music));
   row(P, '章節', a.chapters.map((c) => c.name).join(' → '), b.chapters.map((c) => c.name).join(' → '));
   row(P, '講稿', a.finalized ? '已定稿' : '尚未定稿', b.finalized ? '已定稿' : '尚未定稿');
   row(P, '樣片', a.passed ? '已通過' : '尚未通過', b.passed ? '已通過' : '尚未通過');

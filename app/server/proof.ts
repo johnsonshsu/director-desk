@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { clipProblem, holdMs, speedOf } from '../shared/clip.ts';
 import { durationOf, hasPicture, needsPicture, needsVoice, numberIssues, numbersIn } from '../shared/rules.ts';
 import { isPage, layoutName, pageProblem, screenText } from '../shared/page.ts';
-import { measure } from '../shared/sound.ts';
+import { cueTimes, measure, wordPos } from '../shared/sound.ts';
 import { alignState, captionsOf, stageConfig } from '../shared/timing.ts';
 import type { AiChoice, Project, ProofFinding, Shot, ShotCheck } from '../shared/types.ts';
 import { poseText } from '../shared/voices.ts';
@@ -52,12 +52,15 @@ export async function inspect({ p, s, browser, libDir, signal, deaf, look, onSte
     const near = p.shots.filter((x) => x !== s && x.media.voice && !x.media.voice.stale).map((x) => x.media.sound.voice).sort((a, b) => a - b), mid = near[Math.floor(near.length / 2)];
     if (near.length && Math.abs(snd.voice - mid) > 6) add('program', 'voice', '中', `人聲音量比其他分鏡${snd.voice > mid ? '大' : '小'} ${Math.abs(snd.voice - mid)} 分貝`, `把人聲音量調回 ${mid} dB 左右`);
     if (alignState(s) === 'estimate') add('program', 'voice', '中', '旁白時間還是推算的，字幕與動作可能對不上聲音', '按「對齊旁白」，標記每個語句開始的時間');
-    if (s.music && snd.music > 8) add('program', 'music', '中', '音樂可能蓋過人聲', '把音樂音量調小');
     if (deaf) skipped.push(`沒有比對漏字與錯字：${deaf}`);
     else if (v.check && (v.check.wrong || v.check.match < 0.95)) add('voice', 'voice', v.check.match < 0.8 ? '高' : '中', `可能漏字或唸錯：「${v.check.wrong.replace(/·+/g, '…') || '部分字詞'}」${v.check.heard && `；聽到的是「${v.check.heard}」`}`, '先試聽確認；若真的唸錯，再重新產生或重新錄音');
   }
-  if (!v && !s.sfx && !s.music && !c?.keepSound && !s.narration.trim()) add('program', 'music', '中', '整個分鏡都沒有聲音', '加上音樂或音效，避免觀眾以為影片壞了');
-  if (s.sfx && snd.sfxAt >= dur - 100) add('program', 'sfx', '高', '音效排在分鏡結束之後，不會播出來', '把音效的開始時間提前');
+  const cues = s.sfx ?? [], rings = cueTimes(s, dur);
+  if (!v && !cues.length && !p.music.pick && !c?.keepSound && !s.narration.trim()) add('program', 'sfx', '中', '整個分鏡都沒有聲音', '到「配樂與音效」加上背景音樂或音效，避免觀眾以為影片壞了');
+  cues.forEach((x, i) => {
+    if (rings[i] >= dur - 100) add('program', 'sfx', '高', `音效「${x.name}」排在分鏡結束之後，不會播出來`, '到「配樂與音效」把時間提前');
+    else if (x.word && wordPos(s.narration, x) < 0) add('program', 'sfx', '中', `音效「${x.name}」對應的「${x.word.text}」已經不在旁白裡，時間可能不對`, '到「配樂與音效」重新指定時間，或請 AI 重新設計', rings[i]);
+  });
 
   if (s.narration.trim() && p.snapshot.style) {
     const caps = captionsOf(s.narration, stageConfig(p, s, dur).times);

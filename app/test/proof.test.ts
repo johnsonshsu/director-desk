@@ -8,6 +8,7 @@ import type { Duplex } from 'node:stream';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { Credentials } from '../server/credentials.ts';
+import { cueTimes } from '../shared/sound.ts';
 import type { Applied, AppState, ChangeOrder, Job, MediaTask, Project, TemplateInfo, TrackKind } from '../shared/types.ts';
 
 const KEY = `sk-test-not-a-real-key-${process.pid}`, SPEECH = `NotARealKey${process.pid}`.padEnd(32, '0'), VOICE = 'zh-TW-HsiaoChenNeural';
@@ -55,13 +56,17 @@ const approve = async () => { let p = await get(); for (const s of p.shots) p = 
 
 test('軌道版本：每次修改留一版，可以單獨切換，分鏡不必重審', async () => {
   await ok('PUT', 'key', { key: KEY }); await ok('PATCH', 'settings', { ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, agreed: { paid: true } });
-  let p = await get(); assert.deepEqual([shot(p, 'S01').media.tracks.voice.active, shot(p, 'S01').media.tracks.picture.list.length, shot(p, 'S02').media.tracks.music.list[0].text], [1, 1, 'music']);
+  let p = await get(); assert.deepEqual([shot(p, 'S01').media.tracks.voice.active, shot(p, 'S01').media.tracks.picture.list.length, shot(p, 'S03').media.tracks.sfx.list.map((x) => x.text).join('→')], [1, 1, '沒有音效→sfx（第 0.0 秒）']);
   const other = await hashes('S01');
-  p = await op({ op: 'sound', id: 'S01', sound: { voice: 3, sfx: 0, sfxAt: 0, music: -6, clip: 0 } });
-  let t = shot(p, 'S01').media.tracks; assert.deepEqual([t.voice.active, t.voice.list.length, t.music.active, t.music.list.length, t.sfx.list.length], [2, 2, 2, 2, 1]);
-  p = await op({ op: 'take', id: 'S01', track: 'music', version: 1 }); assert.deepEqual([shot(p, 'S01').media.sound.music, shot(p, 'S01').media.sound.voice], [0, 3], '只切換這一個軌道');
+  const fx = (db: number, at = 600) => op({ op: 'sfx', items: [{ id: 'S01', cues: [{ id: 'sfx', name: 'sfx', db, at }] }] });
+  await op({ op: 'sound', id: 'S01', sound: { voice: 3, clip: 0 } }); p = await fx(-6);
+  let t = shot(p, 'S01').media.tracks; assert.deepEqual([t.voice.active, t.voice.list.length, t.sfx.active, t.sfx.list.length], [2, 2, 2, 2]);
+  p = await fx(-7); p = await fx(-6, 900); assert.equal(shot(p, 'S01').media.tracks.sfx.list.length, 2, '連續微調只算一版'); assert.equal(shot(p, 'S01').sfx![0].at, 900);
+  p = await op({ op: 'take', id: 'S01', track: 'sfx', version: 1 }); assert.deepEqual([shot(p, 'S01').sfx!.length, shot(p, 'S01').media.sound.voice], [0, 3], '只切換這一個軌道');
   p = await op({ op: 'take', id: 'S01', track: 'voice', version: 1 }); assert.equal(shot(p, 'S01').media.sound.voice, 0); assert.equal(shot(p, 'S01').storyboardStatus, 'approved');
-  p = await op({ op: 'sound', id: 'S01', sound: { voice: 3, sfx: 0, sfxAt: 0, music: 0, clip: 0 } }); assert.equal(shot(p, 'S01').media.tracks.voice.list.length, 2, '和舊版相同時沿用，不重複新增');
+  p = await op({ op: 'sound', id: 'S01', sound: { voice: 3, clip: 0 } }); assert.equal(shot(p, 'S01').media.tracks.voice.list.length, 2, '和舊版相同時沿用，不重複新增');
+  p = await op({ op: 'sfx', items: [{ id: 'S01', cues: [{ id: 'sfx', name: 'sfx', db: 0, at: 0, word: { pos: 3, text: '動畫', shift: 0 } }] }] }); const real = cueTimes(shot(p, 'S01'))[0]; assert.match(shot(p, 'S01').media.tracks.sfx.list.at(-1)!.text, new RegExp(`第 ${(real / 1000).toFixed(1)} 秒`), '清單的時間和實際播放相同');
+  await op({ op: 'take', id: 'S01', track: 'sfx', version: 1 });
   await op({ op: 'take', id: 'S01', track: 'voice', version: 1 });
   await deny(`${S.P}/op`, { op: 'take', id: 'S01', track: 'voice', version: 9 }, /找不到/);
   assert.deepEqual(await hashes('S01'), other);
@@ -73,36 +78,37 @@ test('校對狀態：獨立於分鏡審核，內容變動自動退回', async ()
   await deny(`${S.P}/op`, { op: 'proofStatus', id: 'S01', status: 'needs_changes' }, /原因/);
   let p = await op({ op: 'proofStatus', id: 'S01', status: 'needs_changes', reason: '太快' }); assert.equal(shot(p, 'S01').proofReason, '太快');
   p = await approve(); assert.ok(p.shots.every((s) => s.proofStatus === 'approved')); assert.equal(shot(p, 'S01').proofReason, undefined);
-  p = await op({ op: 'sound', id: 'S03', sound: { voice: 0, sfx: -2, sfxAt: 0, music: 0, clip: 0 } }); assert.deepEqual(p.shots.map((s) => s.proofStatus), ['approved', 'approved', 'pending']); assert.equal(shot(p, 'S03').storyboardStatus, 'approved');
+  p = await op({ op: 'music', music: { ...p.music, db: -1 } }); assert.ok(p.shots.every((s) => s.proofStatus === 'approved'), '調整背景音樂不必重新校對每個分鏡');
+  p = await op({ op: 'sfx', items: [{ id: 'S03', cues: [{ id: 'sfx', name: 'sfx', db: -2, at: 0 }] }] }); assert.deepEqual(p.shots.map((s) => s.proofStatus), ['approved', 'approved', 'pending']); assert.equal(shot(p, 'S03').storyboardStatus, 'approved');
   await deny(`${S.P}/render`, { target: 'final', spec: S.spec() }, /S03 還沒通過校對/);
 });
 
 test('修改單：超出勾選範圍整張退回；確認前不更動任何檔案', async () => {
-  const before = await hashes('無'), base = { shotId: 'S02', summary: '音樂調小', outside: '' };
+  const before = await hashes('無'), base = { shotId: 'S02', summary: '加上音效', outside: '' }, sfx = [{ name: 'sfx', at: 0.5, db: -8 }];
   await deny(`${S.P}/job`, { kind: 'revise', id: 'S02', tracks: [], note: '小聲', at: 0, region: null, screenshot: '' }, /勾選/);
-  await deny(`${S.P}/job`, { kind: 'revise', id: 'S02', tracks: ['music'], note: '小聲', at: 0, region: null, screenshot: '../x.png' }, /截圖/);
+  await deny(`${S.P}/job`, { kind: 'revise', id: 'S02', tracks: ['sfx'], note: '小聲', at: 0, region: null, screenshot: '../x.png' }, /截圖/);
   asks = [];
   // 第一次多改了畫面、第二次改到別的分鏡，都要退回重來
-  replies = [{ ...base, music: { name: 'music', db: -8 }, picture: {} }, { ...base, shotId: 'S01', music: { name: 'music', db: -8 } }, { ...base, music: { name: 'music', db: -8 }, sfx: {} }]; let j = await ask('S02', ['music'], '音樂小聲一點'); assert.equal(j.state, 'error'); assert.match(j.error, /超出範圍.*音效/); assert.equal(asks.length, 3); assert.match(asks[1].text, /畫面/); assert.match(asks[2].text, /不能修改 S01/);
+  replies = [{ ...base, sfx, picture: {} }, { ...base, shotId: 'S01', sfx }, { ...base, sfx, voice: {} }]; let j = await ask('S02', ['sfx'], '開頭加音效'); assert.equal(j.state, 'error'); assert.match(j.error, /超出範圍.*人聲/); assert.equal(asks.length, 3); assert.match(asks[1].text, /畫面/); assert.match(asks[2].text, /不能修改 S01/);
   assert.deepEqual((await get()).orders, [], '被退回的修改單不留下');
-  asks = []; replies = [{ ...base, music: { name: 'music', db: -8 } }]; const o = await draft('S02', ['music'], '音樂小聲一點', { region: { x: 0.1, y: 0.2, w: 0.3, h: 0.4 } });
-  assert.deepEqual(Object.keys(asks[0].schema.properties), ['shotId', 'summary', 'outside', 'music'], '只能回傳勾選的軌道'); assert.equal(asks[0].images.length, 1); assert.match(asks[0].text, /左 10%、上 20%/);
-  assert.deepEqual(o.items, [{ track: 'music', name: '音樂', before: 'music', after: 'music・-8 dB' }]); assert.equal(o.estimateMs, 0);
+  asks = []; replies = [{ ...base, sfx }]; const o = await draft('S02', ['sfx'], '開頭加音效', { region: { x: 0.1, y: 0.2, w: 0.3, h: 0.4 } });
+  assert.deepEqual(Object.keys(asks[0].schema.properties), ['shotId', 'summary', 'outside', 'sfx'], '只能回傳勾選的軌道'); assert.equal(asks[0].images.length, 1); assert.match(asks[0].text, /左 10%、上 20%/);
+  assert.deepEqual(o.items, [{ track: 'sfx', name: '音效', before: '沒有音效', after: 'sfx（第 0.5 秒、-8 dB）' }]); assert.equal(o.estimateMs, 0);
   const red = Buffer.from(asks[0].images[0], 'base64'); assert.equal(red.toString('hex', 0, 3), 'ffd8ff', '送出的是 JPEG 畫面');
   assert.deepEqual(await hashes('無'), before);
-  const p = await accept(o), s = shot(p, 'S02'); assert.deepEqual([order(p, o.id).state, s.media.sound.music, s.proofStatus, s.storyboardStatus], ['applied', -8, 'pending', 'approved']);
+  const p = await accept(o), s = shot(p, 'S02'); assert.deepEqual([order(p, o.id).state, s.sfx![0].db, s.proofStatus, s.storyboardStatus], ['applied', -8, 'pending', 'approved']);
   assert.equal(shot(p, 'S01').proofStatus, 'approved', '其他分鏡的校對狀態不變'); const now = await hashes('S02'); assert.deepEqual(now, Object.fromEntries(Object.entries(before).filter(([k]) => !k.startsWith('S02'))));
-  assert.deepEqual([s.media.tracks.music.active, s.media.tracks.music.list[1].by, s.media.tracks.music.list[1].note], [2, 'ai', '音樂調小']);
+  assert.deepEqual([s.media.tracks.sfx.active, s.media.tracks.sfx.list[1].by, s.media.tracks.sfx.list[1].note], [2, 'ai', '加上音效']);
   await deny(`${S.P}/order`, { id: o.id }, /已經處理過/);
-  replies = [{ ...base, music: { name: '沒有這首', db: 0 } }, { ...base, music: { name: 'music', db: 99 } }, { ...base, music: { name: '', db: 'x' } }]; j = await ask('S02', ['music'], '換一首'); assert.equal(j.state, 'error');
-  replies = [{ ...base, outside: '旁白要到講稿頁修改', music: { name: 'music', db: -8 } }]; const none = await draft('S02', ['music'], '把旁白改短'); assert.deepEqual([none.items.length, none.state, none.outside], [0, 'rejected', '旁白要到講稿頁修改']);
+  replies = [{ ...base, sfx: [{ ...sfx[0], name: '沒有這個' }] }, { ...base, sfx: [{ ...sfx[0], db: 99 }] }, { ...base, sfx: [{ ...sfx[0], at: 'x' }] }]; j = await ask('S02', ['sfx'], '換一個'); assert.equal(j.state, 'error');
+  replies = [{ ...base, outside: '旁白要到講稿頁修改', sfx }]; const none = await draft('S02', ['sfx'], '把旁白改短'); assert.deepEqual([none.items.length, none.state, none.outside], [0, 'rejected', '旁白要到講稿頁修改']);
 });
 
 test('素材不得上傳雲端：不送畫面與截圖', async () => {
   const pic = await readFile(join(S.dir, 'pic.png')), { file } = await ok<{ file: string }>('POST', `${S.P}/screenshot?name=a.png`, pic);
   assert.equal((await call('POST', `${S.P}/screenshot?name=a.svg`, pic)).status, 415);
   assert.equal((await fetch(`${S.app.origin}/files/proof/${encodeURIComponent(S.folder)}/${file}`)).status, 200);
-  const r = { shotId: 'S03', summary: '音效調小', outside: '', sfx: { name: 'sfx', db: -9, at: 0 } };
+  const r = { shotId: 'S03', summary: '音效調小', outside: '', sfx: [{ name: 'sfx', db: -9, at: 0 }] };
   asks = []; replies = [r]; await draft('S03', ['sfx'], '小聲', { screenshot: file }); assert.equal(asks[0].images.length, 2); assert.equal(asks[0].images[1], pic.toString('base64'));
   await op({ op: 'privacy', keepAssets: true }); asks = []; replies = [r]; await draft('S03', ['sfx'], '小聲', { screenshot: file }); assert.equal(asks[0].images.length, 0);
   const p = await op({ op: 'privacy', keepAssets: false }); assert.deepEqual(p.orders.filter((o) => o.shotId === 'S03').map((o) => o.state), ['rejected', 'draft'], '新的修改單取代還沒確認的舊單');
@@ -153,12 +159,12 @@ test('自動檢查：找出問題、保留已處理的標記、不修改內容',
   await writeFile(join(at, file), good);
   replies = [{ findings: [{ frame: 2, problem: '圓形太靠近邊緣', suggestion: '往中間移', sure: '中' }] }]; asks = []; p = await run({ kind: 'check', ids: ['S01'], look: true }); assert.equal(asks[0].images.length, 3); assert.match(words('S01'), /太靠近邊緣/); assert.equal(p.checks.S01.ai, true);
   await op({ op: 'privacy', keepAssets: true }); asks = []; p = await run({ kind: 'check', ids: ['S01'], look: true }); assert.equal(asks.length, 0); assert.match(p.checks.S01.skipped.join(), /不得上傳雲端/); await op({ op: 'privacy', keepAssets: false });
-  p = await op({ op: 'sound', id: 'S01', sound: { voice: -1, sfx: 0, sfxAt: 0, music: 0, clip: 0 } }); assert.deepEqual([p.checks.S01.stale, p.checks.S02.stale], [true, false]);
+  p = await op({ op: 'sound', id: 'S01', sound: { voice: -1, clip: 0 } }); assert.deepEqual([p.checks.S01.stale, p.checks.S02.stale], [true, false]);
 });
 
 test('定版：全部校對通過才能導出；改 1 個分鏡只重算那一個', async () => {
   let p = await approve(), t = await S.make({ target: 'final', spec: S.spec() }); p = await get(); const r = p.renders.find((x) => x.target === 'final')!; assert.match(r.file, /_定版/); assert.equal(r.stale, false); assert.equal(t.items.length, 3);
-  const before = await hashes('S03'); replies = [{ shotId: 'S03', summary: '音效再小一點', outside: '', sfx: { name: 'sfx', db: -12, at: 0.2 } }]; p = await accept(await draft('S03', ['sfx'], '再小聲')); assert.equal(p.renders.find((x) => x.target === 'final')!.stale, true); assert.deepEqual(await hashes('S03'), before);
+  const before = await hashes('S03'); replies = [{ shotId: 'S03', summary: '音效再小一點', outside: '', sfx: [{ name: 'sfx', db: -12, at: 0.2 }] }]; p = await accept(await draft('S03', ['sfx'], '再小聲')); assert.equal(p.renders.find((x) => x.target === 'final')!.stale, true); assert.deepEqual(await hashes('S03'), before);
   await deny(`${S.P}/render`, { target: 'final', spec: S.spec() }, /S03 還沒通過校對/); await op({ op: 'proofStatus', id: 'S03', status: 'approved' });
   t = await S.make({ target: 'final', spec: S.spec() }); assert.ok(t.items.every((i) => i.state === 'reused'), '只改音效，畫面全部沿用'); assert.deepEqual(await hashes('S03'), before);
   p = await get(); assert.equal(p.renders.filter((x) => x.target === 'final').length, 1, '只列出最新的定版'); assert.equal((await readdir(join(p.path, 'renders'))).filter((x) => x.includes('_定版') && x.endsWith('.mp4')).length, 2, '舊的定版檔案保留');

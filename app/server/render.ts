@@ -56,7 +56,7 @@ export class Renderer {
       const p = await this.store.get(folder), audio = this.store.lib.library.audio, parts = partsOf(p, target, chapterId), shots = parts.flatMap((x) => x.shots);
       if (target === 'chapter' && !parts.length) throw new AppError('找不到這個章節', 404);
       const why = exportChecks(p, shots, audio, spec, target === 'final').filter((c) => c.block); if (why.length) throw new AppError(`還不能輸出：${why.map((c) => c.text).join('；')}`, 409);
-      for (const s of shots) for (const k of [s.sfx, s.music]) { const a = k && audio.find((x) => x.id === k.id); if (a && !(await stat(inside(this.store.lib.filesDir, a.file)).catch(() => null))) throw new AppError(`找不到「${a.name}」的音檔，請重新匯入`, 409); }
+      for (const k of [p.music.pick, ...shots.flatMap((s) => s.sfx ?? [])]) { const a = k && audio.find((x) => x.id === k.id); if (a && !(await stat(inside(this.store.lib.filesDir, a.file)).catch(() => null))) throw new AppError(`找不到「${a.name}」的音檔，請重新匯入`, 409); }
       toolPath('ffmpeg'); toolPath('ffprobe');
       const { free } = await this.info(folder), need = renderNeed(parts.at(-1)!.end - parts[0].start, spec); if (free < need) throw new AppError(`磁碟空間不足，約需要 ${(need / 1e9).toFixed(1)} GB，目前剩 ${(free / 1e9).toFixed(1)} GB`, 507);
       t.workers = Math.max(1, Math.min(shots.length, 12, Math.trunc(Number(q.workers) || autoWorkers(spec.height)))); t.items = shots.map((s) => ({ id: s.id, state: 'waiting', done: 0, frames: 0 }));
@@ -113,7 +113,7 @@ export class Renderer {
       t.step = '混音';
       const A = frameAt(L[0].start) / spec.fps, B = frameAt(L.at(-1)!.end) / spec.fps, wav = join(work, 'mix.wav'), audio = this.store.lib.library.audio;
       // 一律混整部片再取需要的範圍，單獨輸出一章時，音樂與音量才會和成片相同
-      const db = await mixTo(wav, soundPlan(p.shots, audio), T.at(-1)!.end, (c) => (c.kind === 'voice' ? join(this.store.shotDir(p.folder, c.shotId), c.file) : c.kind === 'clip' ? inside(p.path, 'assets', c.file) : inside(this.store.lib.filesDir, c.file)), signal);
+      const db = await mixTo(wav, soundPlan(p.shots, audio, p.music), T.at(-1)!.end, (c) => (c.kind === 'voice' ? join(this.store.shotDir(p.folder, c.shotId), c.file) : c.kind === 'clip' ? inside(p.path, 'assets', c.file) : inside(this.store.lib.filesDir, c.file)), signal);
       await run.gate; signal.throwIfAborted();
       t.step = '合成影片';
       const list = join(work, 'list.txt'), tmp = join(work, 'out.mp4'), chapter = p.chapters.findIndex((c) => c.id === t.chapterId);

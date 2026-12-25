@@ -93,10 +93,11 @@ ${parts.map((c) => `- 章節「${c.name}」：${look(c.id)}`).join('\n')}
 
 - 校對：已審核 ${proof('approved')}、待修改 ${proof('needs_changes')}、待審核 ${proof('pending')}
 - 定版：${final ? `\`renders/${final.file}\`（${localTime(final.at)}）${final.stale ? '**，導出後內容又有變動**' : ''}` : '尚未導出'}
+- 背景音樂：${p.music.pick ? `${cell(p.music.pick.name)}，從頭到尾循環播放${p.music.db ? `，音量 ${p.music.db > 0 ? '+' : ''}${p.music.db} dB` : ''}` : '沒有'}
 
-| 序號 | 校對 | 人聲 | 畫面 | 音效 | 音樂 |
-|---|---|---|---|---|---|
-${p.shots.map((s) => { const t = (k: TrackKind) => { const { active, list } = s.media.tracks[k], v = list.find((x) => x.version === active); return v ? cell(`v${v.version}：${v.text}`) : '—'; }; return `| ${s.id} | ${STATUS_NAMES[s.proofStatus]} | ${t('voice')} | ${t('picture')} | ${t('sfx')} | ${t('music')} |`; }).join('\n')}
+| 序號 | 校對 | 人聲 | 畫面 | 音效 |
+|---|---|---|---|---|
+${p.shots.map((s) => { const t = (k: TrackKind) => { const { active, list } = s.media.tracks[k], v = list.find((x) => x.version === active); return v ? cell(`v${v.version}：${v.text}`) : '—'; }; return `| ${s.id} | ${STATUS_NAMES[s.proofStatus]} | ${t('voice')} | ${t('picture')} | ${t('sfx')} |`; }).join('\n')}
 
 ## 求證紀錄
 

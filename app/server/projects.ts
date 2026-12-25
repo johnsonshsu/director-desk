@@ -6,11 +6,12 @@ import { cleanClip } from '../shared/clip.ts';
 import { joined } from '../shared/lines.ts';
 import { approveBlockers, durationOf, isCode, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
 import { cleanReading } from '../shared/readings.ts';
-import { SOUND } from '../shared/sound.ts';
+import { cueTimes, NO_MUSIC, SOUND } from '../shared/sound.ts';
+import { upgradeSound } from './upgrade.ts';
 import { checkMarks, cuesOf } from '../shared/timing.ts';
 import { isLayout, oldOf, pageOf, screenText, upgradeShot, visualOf } from '../shared/page.ts';
 import { PROJECT_SCHEMA, SCHEMA } from '../shared/types.ts';
-import type { Anchor, AudioPick, Bounds, ChangeOrder, Chapter, ChapterReview, Character, Clip, Component, Finding, FontSet, Handoff, Job, Mix, Note, Op, PictureTake, PlanProposal, Project, ProjectSummary, ProjectType, ProofFinding, Reading, Render, RenderPart, RenderTarget, ReviewStatus, Shot, ShotCheck, ShotPatch, SkeletonShot, Sound, Snapshot, SourceRef, Style, VersionDiff, VersionInfo, VoiceTake } from '../shared/types.ts';
+import type { Anchor, Bounds, ChangeOrder, Chapter, ChapterReview, Character, Clip, Component, Finding, FontSet, Handoff, Job, Mix, Music, Note, Op, PictureTake, PlanProposal, Project, ProjectSummary, ProjectType, ProofFinding, Reading, Render, RenderPart, RenderTarget, ReviewStatus, SfxCue, Shot, ShotCheck, ShotPatch, SkeletonShot, Sound, Snapshot, SourceRef, Style, VersionDiff, VersionInfo, VoiceTake } from '../shared/types.ts';
 import type { Recycled } from './recycle.ts';
 import { AppError, inside, now, readJson, safeName, stamp, toTrash, writeAtomic, writeJson } from './files.ts';
 import { probe } from './ffmpeg.ts';
@@ -26,13 +27,13 @@ import { diffOf, type Side } from './versions.ts';
 export { pictureHash };
 
 /* 磁碟上的格式：講稿與求證紀錄在 script.json，分鏡欄位在 storyboard.json，旁白只存一份 */
-interface ProjectFile { schema: number; name: string; type: ProjectType; aspect: '16:9'; createdAt: string; updatedAt: string; bounds: Bounds; noCharacters: boolean; /** 舊專案沒有這個欄位 */ readings?: Reading[]; nextShot: number; sample?: { passed: { at: string; by: string; hash: string } | null; notes: Note[] }; renders?: SavedRender[]; reviews?: Record<string, SavedReview>; keepAssets?: boolean; /** 從範本帶入的動畫；程式在 components/<id>.js */ components?: Component[] }
+interface ProjectFile { schema: number; name: string; type: ProjectType; aspect: '16:9'; createdAt: string; updatedAt: string; bounds: Bounds; noCharacters: boolean; /** 舊專案沒有這個欄位 */ readings?: Reading[]; /** 整部片的背景音樂 */ music?: Music; nextShot: number; sample?: { passed: { at: string; by: string; hash: string } | null; notes: Note[] }; renders?: SavedRender[]; reviews?: Record<string, SavedReview>; keepAssets?: boolean; /** 從範本帶入的動畫；程式在 components/<id>.js */ components?: Component[] }
 type SavedRender = Omit<Render, 'parts' | 'stale'> & { parts: Omit<RenderPart, 'stale'>[] };
 type SavedReview = Omit<ChapterReview, 'stale'> & { hash: string };
 interface ScriptFile { schema: number; finalized: boolean; finalizedAt: string | null; chapters: Chapter[]; paragraphs: Pick<Shot, 'id' | 'chapterId' | 'narration' | 'sources'>[]; aiCheck: { at: string; textHash: string; findings: Finding[] } | null }
 type BoardShot = Omit<Shot, 'chapterId' | 'narration' | 'sources' | 'media'>;
 interface BoardFile { schema: number; shots: BoardShot[] }
-interface Loaded { file: ProjectFile; script: ScriptFile; shots: Shot[]; snapshot: Snapshot; handoff: Handoff | null; mixes: Map<string, Mix>; proof: ProofFile; /** 有變動、需要存檔的聲音與剪輯設定 */ dirty: Set<string>; /** 讀到第 1 版的分鏡；第一次存檔前先備份原檔 */ upgraded?: boolean }
+interface Loaded { file: ProjectFile; script: ScriptFile; shots: Shot[]; snapshot: Snapshot; handoff: Handoff | null; mixes: Map<string, Mix>; proof: ProofFile; /** 有變動、需要存檔的聲音與剪輯設定 */ dirty: Set<string>; /** 讀到舊格式的分鏡；第一次存檔前先備份原檔 */ upgraded?: boolean }
 /** 修改單與自動檢查結果，存在 proof.json；第一次使用校對台時才建立 */
 type SavedCheck = Omit<ShotCheck, 'stale'> & { hash: string };
 interface ProofFile { schema: number; orders: ChangeOrder[]; checks: Record<string, SavedCheck> }
@@ -42,36 +43,42 @@ interface VersionFile { schema: number; id: string; name: string; note: string; 
 /** 範本要套用的內容，已對應到這台電腦的素材庫 */
 const used = (code: string) => new AppError(`專案代號「${code}」已經使用過，或這個位置已有同名的資料夾，請換一個`, 409);
 const randomCode = () => Array.from({ length: 10 }, () => String.fromCharCode(97 + randomInt(26))).join('');
-export interface TemplateSet { style?: Style; fonts?: FontSet; characters?: Character[]; castOf?: Record<string, string>; noCharacters?: boolean; bounds?: Bounds; components?: (Component & { code: string })[]; chapters?: string[]; shots?: (Omit<SkeletonShot, 'sfx' | 'music' | 'idea'> & Pick<Shot, 'visualType' | 'advice'> & { sfx: AudioPick | null; music: AudioPick | null; component?: string })[] }
+export interface TemplateSet { style?: Style; fonts?: FontSet; characters?: Character[]; castOf?: Record<string, string>; noCharacters?: boolean; bounds?: Bounds; components?: (Component & { code: string })[]; chapters?: string[]; shots?: (Omit<SkeletonShot, 'sfx' | 'idea'> & Pick<Shot, 'visualType' | 'advice' | 'sfx'> & { component?: string })[]; music?: Music }
 
 /** 影響審核的內容；狀態與人工求證的勾選不算內容 */
-const contentOf = (s: Shot) => hash([s.narration, s.durationMs, s.layout, s.chart, s.summary, s.note, s.advice?.idea ?? '', s.overlayText, s.characters, s.sfx, s.music, s.sources.map((x) => [x.claim, x.url, x.quote, x.calc])]);
+const contentOf = (s: Shot) => hash([s.narration, s.durationMs, s.layout, s.chart, s.summary, s.note, s.advice?.idea ?? '', s.overlayText, s.characters, s.sources.map((x) => [x.claim, x.url, x.quote, x.calc])]);
 /** 修改單依據的內容；提出之後又改過，就要重新產生。出處不算，因為補上出處不影響修改內容 */
 export const orderBase = (s: Shot) => {
-  const old = oldOf(s), rest = [s.characters, s.sfx, s.music, s.media.voice?.version, s.media.voice?.stale, s.media.picture?.version, s.media.clip, s.media.sound];
+  const old = oldOf(s), rest = [s.characters, s.sfx ?? [], s.media.voice?.version, s.media.voice?.stale, s.media.picture?.version, s.media.clip, s.media.sound];
   return hash(old ? [s.narration, s.durationMs, s.visualType, s.summary, old.motion, old.overlayText ?? s.overlayText, ...rest] : [2, s.narration, s.durationMs, s.layout, s.chart, s.summary, s.note, s.advice?.idea ?? '', s.overlayText, ...rest]);
 };
 /** 修改單還沒做完的部分 */
 export const orderLeft = (o: ChangeOrder): ChangeOrder['done'] => (['set', ...(o.set.voice?.redo ? ['voice' as const] : []), ...(o.set.picture?.instruction ? ['picture' as const] : [])] as ChangeOrder['done']).filter((k) => !o.done.includes(k));
-/** 樣片通過時的內容；之後有變動就要重新確認 */
-const sampleHash = ({ shots, snapshot: n }: { shots: Shot[]; snapshot: Snapshot }) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), sampleShots(shots).map(({ shot: s }) => [s.id, s.narration, s.visualType, s.durationMs, s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), s.sfx?.id, s.music?.id, s.media.sound])]);
-/** 一章（或樣片）輸出時的內容；之後有變動，影片就是舊的 */
-export const renderHash = (shots: Shot[], n: Snapshot) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), shots.map((s) => [s.id, s.narration, s.visualType, durationOf(s), s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), s.sfx?.id, s.music?.id, s.media.sound])]);
+/** 分鏡的聲音設定。排列方式和第 2 版相同，沒有用音效的舊專案，樣片、輸出與校對才不會變成過期 */
+const soundKey = (s: Shot) => { const d: object = s.media.sound, L = s.sfx ?? []; return [null, null, 'sfx' in d ? d : { voice: s.media.sound.voice, sfx: 0, sfxAt: 0, music: 0, clip: s.media.sound.clip }, ...(L.length ? [L.map((c, i) => [c.id, c.db, cueTimes(s)[i]])] : [])]; };
+/** 樣片通過時的內容；之後有變動就要重新確認。背景音樂是整部片的設定，不影響樣片 */
+const sampleHash = ({ shots, snapshot: n }: { shots: Shot[]; snapshot: Snapshot }) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), sampleShots(shots).map(({ shot: s }) => [s.id, s.narration, s.visualType, s.durationMs, s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)])]);
+/** 一章（或樣片）輸出時的內容；之後有變動，影片就是舊的。只看分鏡本身是否改過時，不傳 music */
+export const renderHash = (shots: Shot[], n: Snapshot, music = NO_MUSIC) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), shots.map((s) => [s.id, s.narration, s.visualType, durationOf(s), s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)]), ...(music.pick ? [[music.pick.id, music.db]] : [])]);
 /** 輸出範圍內的每一章；樣片只有一段，chapterId 是空字串 */
-export function partsOf(p: { chapters: Chapter[]; shots: Shot[]; snapshot: Snapshot }, target: RenderTarget, chapterId = ''): (Omit<RenderPart, 'stale'> & { shots: Shot[] })[] {
-  const T = timeline(p.shots), part = (id: string, L: typeof T) => ({ chapterId: id, start: L[0].start, end: L.at(-1)!.end, hash: renderHash(L.map((x) => x.shot), p.snapshot), shots: L.map((x) => x.shot) });
+export function partsOf(p: { chapters: Chapter[]; shots: Shot[]; snapshot: Snapshot; music?: Music }, target: RenderTarget, chapterId = ''): (Omit<RenderPart, 'stale'> & { shots: Shot[] })[] {
+  const T = timeline(p.shots), part = (id: string, L: typeof T) => ({ chapterId: id, start: L[0].start, end: L.at(-1)!.end, hash: renderHash(L.map((x) => x.shot), p.snapshot, p.music), shots: L.map((x) => x.shot) });
   if (target === 'sample') { const L = sampleShots(p.shots); return L.length ? [part('', L)] : []; }
   return usedChapters(p).filter((c) => target === 'film' || target === 'final' || c.id === chapterId).map((c) => part(c.id, T.filter((x) => x.shot.chapterId === c.id)));
 }
 function mediaOf(s: Shot, m: Mix, readings: Reading[], cast: Character[]): Shot['media'] {
   const v = activeOf(m.voice), c = activeOf(m.picture);
-  return { tracks: trackList(s, m, readings, cast), voice: v && { ...v, stale: !!voiceStale(v, s, readings, cast) }, picture: c && { ...c, stale: c.inputHash !== pictureHash(s) }, clip: m.clip ?? null, sound: m.sound ?? SOUND };
+  const media: Shot['media'] = { ...s.media, voice: v && { ...v, stale: !!voiceStale(v, s, readings, cast) }, picture: c && { ...c, stale: c.inputHash !== pictureHash(s) }, clip: m.clip ?? null, sound: m.sound ?? SOUND };
+  // 音效的時間要用實際的人聲計算
+  return { ...media, tracks: trackList({ ...s, media }, m, readings, cast) };
 }
 export const textHashOf = (shots: Shot[]) => hash(shots.map((s) => [s.id, s.narration]));
 const text = (v: unknown, max = 5000) => { if (typeof v !== 'string') throw new AppError('資料格式不正確'); if (v.length > max) throw new AppError(`文字太長，上限 ${max} 字`); return v; };
+/** 音量調整（分貝） */
+const level = (v: unknown) => { if (typeof v !== 'number' || !Number.isFinite(v)) throw new AppError('音量設定不正確'); return Math.round(Math.max(-30, Math.min(12, v)) * 10) / 10; };
 const newShot = (n: number, chapterId: string): Shot => ({
   id: `S${String(n).padStart(2, '0')}`, chapterId, narration: '', sources: [], durationMs: null, visualType: 'animation', summary: '',
-  note: '', layout: 'auto', chart: 'bar', overlayText: [], advice: null, characters: [], sfx: null, music: null, storyboardStatus: 'pending', proofStatus: 'pending', reason: '', media: { tracks: { voice: { active: 0, list: [] }, picture: { active: 0, list: [] }, sfx: { active: 0, list: [] }, music: { active: 0, list: [] } }, voice: null, picture: null, clip: null, sound: SOUND },
+  note: '', layout: 'auto', chart: 'bar', overlayText: [], advice: null, characters: [], sfx: null, storyboardStatus: 'pending', proofStatus: 'pending', reason: '', media: { tracks: { voice: { active: 0, list: [] }, picture: { active: 0, list: [] }, sfx: { active: 0, list: [] } }, voice: null, picture: null, clip: null, sound: SOUND },
 });
 
 /** 從範本帶入、還沒寫旁白的分鏡；之後填入講稿時沿用畫面設計 */
@@ -205,12 +212,12 @@ export class ProjectStore {
   #status(x: Loaded) { return { snapshot: x.snapshot, noCharacters: x.file.noCharacters, finalized: x.script.finalized, shots: x.shots, chapters: x.script.chapters, sample: this.#sample(x), ...this.#outputs(x) }; }
   /** 每個輸出與章節檢查，和目前內容比對後標示是否已過期 */
   #outputs(x: Loaded): Pick<Project, 'renders' | 'reviews'> {
-    const p = { chapters: x.script.chapters, shots: x.shots, snapshot: x.snapshot }, film = partsOf(p, 'film'), sample = partsOf(p, 'sample')[0]?.hash, now = new Map(film.map((y) => [y.chapterId, y.hash]));
+    const p = { chapters: x.script.chapters, shots: x.shots, snapshot: x.snapshot, music: x.file.music }, film = partsOf(p, 'film'), sample = partsOf(p, 'sample')[0]?.hash, now = new Map(film.map((y) => [y.chapterId, y.hash])), own = new Map(partsOf({ ...p, music: undefined }, 'film').map((y) => [y.chapterId, y.hash]));
     const renders = (x.file.renders ?? []).map((r): Render => {
       const parts = r.parts.map((y) => ({ ...y, stale: (r.target === 'sample' ? sample : now.get(y.chapterId)) !== y.hash }));
       return { ...r, parts, stale: parts.some((y) => y.stale) || (['film', 'final'].includes(r.target) && film.map((y) => y.chapterId).join() !== parts.map((y) => y.chapterId).join()) };
     });
-    return { renders, reviews: Object.fromEntries(Object.entries(x.file.reviews ?? {}).map(([id, { hash: h, ...r }]) => [id, { ...r, stale: now.get(id) !== h }])) };
+    return { renders, reviews: Object.fromEntries(Object.entries(x.file.reviews ?? {}).map(([id, { hash: h, ...r }]) => [id, { ...r, stale: own.get(id) !== h }])) };
   }
   /** 登記一次輸出；同一個目標只留最新一筆，回傳被取代的紀錄 */
   addRender = (folder: string, r: SavedRender) => this.#lock(folder, async () => {
@@ -271,7 +278,7 @@ export class ProjectStore {
     const dir = join(this.dir(folder), 'versions'), names = (await readdir(dir).catch(() => [])).filter((n) => /^\d{8}-\d{4}-[a-f0-9]{4}\.json$/.test(n));
     return (await Promise.all(names.map(async (n) => {
       const id = n.slice(0, -5);
-      try { const v = await readJson<VersionFile>(join(dir, n)); if (!v?.data?.script || !v.data.board || !v.data.file) throw new AppError('版本檔內容不完整'); if (v.schema > PROJECT_SCHEMA) throw new AppError('這個版本由較新版的導演台建立，請更新程式'); return { ...v, id }; } catch (e) { return { id, error: (e as Error).message }; }
+      try { const v = await readJson<VersionFile>(join(dir, n)); if (!v?.data?.script || !v.data.board || !v.data.file) throw new AppError('版本檔內容不完整'); if (v.schema > PROJECT_SCHEMA) throw new AppError('這個版本由較新版的導演台建立，請更新程式'); upgradeSound(v.data.file, v.data.board.shots, (y) => v.data.mixes[y]); return { ...v, id }; } catch (e) { return { id, error: (e as Error).message }; }
     }))).sort((a, b) => ('at' in b ? b.at! : '').localeCompare('at' in a ? a.at! : '') || b.id.localeCompare(a.id));
   }
   async #version(folder: string, id: string) { const v = (await this.#versions(folder)).find((y) => y.id === id) ?? fail('找不到這個版本'); if (v.error) throw new AppError(`無法讀取這個版本：${v.error}`, 422); return v as VersionFile; }
@@ -295,7 +302,7 @@ export class ProjectStore {
   });
   /** from、to 是版本代號；now 表示目前內容 */
   compare = (folder: string, from: string, to: string): Promise<VersionDiff> => this.#lock(folder, async () => {
-    const cur = await this.#must(folder), side = async (id: string): Promise<Side> => { const x = id === 'now' ? cur : this.#open((await this.#version(folder, id)).data), s = this.#sample(x); return { name: x.file.name, type: x.file.type, bounds: x.file.bounds, readings: x.file.readings ?? [], noCharacters: x.file.noCharacters, finalized: x.script.finalized, passed: !!s.passed && !s.stale, notes: s.notes, chapters: x.script.chapters, shots: x.shots, snapshot: x.snapshot }; };
+    const cur = await this.#must(folder), side = async (id: string): Promise<Side> => { const x = id === 'now' ? cur : this.#open((await this.#version(folder, id)).data), s = this.#sample(x); return { name: x.file.name, type: x.file.type, bounds: x.file.bounds, readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, noCharacters: x.file.noCharacters, finalized: x.script.finalized, passed: !!s.passed && !s.stale, notes: s.notes, chapters: x.script.chapters, shots: x.shots, snapshot: x.snapshot }; };
     return diffOf(await side(from), await side(to));
   });
   /** 還原到某一版；目前內容先自動存一版。影片檔、素材與接手文件不受影響，之後才做的人聲與動畫仍留在軌道版本裡 */
@@ -327,6 +334,7 @@ export class ProjectStore {
     } else if (a.noCharacters && !snapshot.characters.length) file.noCharacters = true;
     if (a.bounds) for (const k of ['never', 'free', 'rules'] as const) file.bounds[k] = replace ? a.bounds[k] : [...new Set([...file.bounds[k], ...a.bounds[k]])];
     for (const { id, name, code } of a.components ?? []) { await writeAtomic(join(this.dir(folder), 'components', `${id}.js`), code); if (!file.components?.some((c) => c.id === id)) file.components = [...(file.components ?? []), { id, name }]; }
+    if (a.music) file.music = a.music;
     if (a.chapters) {
       script.chapters = a.chapters.map((name) => ({ id: `c-${randomUUID().slice(0, 8)}`, name }));
       for (const { chapter, animation: _a, component, ...s } of a.shots ?? []) shots.push({ ...newShot(file.nextShot++, script.chapters[chapter].id), ...s, ...(component && { component }) });
@@ -362,19 +370,18 @@ export class ProjectStore {
       if (o.base !== orderBase(s)) throw new AppError(`${s.id} 在提出修改單之後又改過，請重新產生修改單`, 409);
       if (!x.script.finalized || s.storyboardStatus !== 'approved') throw new AppError(`${s.id} 的分鏡還沒審核通過，請先到分鏡確認`, 409);
       if (o.done.includes('set')) return;
-      const mix = x.mixes.get(s.id) ?? emptyMix(), was = stateOf(s, mix), snd = { ...(mix.sound ?? SOUND) }, { voice, picture: c, sfx, music } = o.set;
+      const mix = x.mixes.get(s.id) ?? emptyMix(), was = stateOf(s, mix), snd = { ...(mix.sound ?? SOUND) }, { voice, picture: c, sfx } = o.set;
       if (voice) snd.voice = voice.db;
       if (c?.overlayText || c?.layout) patchShot(s, { ...(c.layout && { layout: c.layout }), ...(c.chart && { chart: c.chart }), ...(c.overlayText && { overlayText: c.overlayText }) }, x);
       if (c?.durationMs !== undefined) patchShot(s, { durationMs: c.durationMs }, x);
       if (c?.clip) mix.clip = structuredClone(c.clip);
       if (c?.db !== undefined) snd.clip = c.db;
-      if (sfx) { s.sfx = sfx.pick; snd.sfx = sfx.db; snd.sfxAt = sfx.at; }
-      if (music) { s.music = music.pick; snd.music = music.db; }
+      if (sfx) s.sfx = structuredClone(sfx.cues);
       // 人聲長度改變時錄影怎麼配合，由人在確認時選擇
       if (voice?.redo && fit && mix.clip?.kind === 'video') mix.clip = { ...mix.clip, fit };
       mix.sound = snd; this.#touch(x, s, mix);
       const is = stateOf(s, mix), T = (k: ChangeOrder['tracks'][number], a: unknown, b: unknown) => { if (!o.tracks.includes(k) && hash(a) !== hash(b)) throw new AppError('修改超出勾選的軌道，已停止套用', 409); };
-      T('voice', was.voice, is.voice); T('sfx', was.sfx, is.sfx); T('music', was.music, is.music); if (!(voice?.redo && fit)) T('picture', [was.clip, was.page, was.durationMs, was.overlayText], [is.clip, is.page, is.durationMs, is.overlayText]);
+      T('voice', was.voice, is.voice); T('sfx', was.sfx, is.sfx); if (!(voice?.redo && fit)) T('picture', [was.clip, was.page, was.durationMs, was.overlayText], [is.clip, is.page, is.durationMs, is.overlayText]);
       // 版本紀錄要在換算雜湊之前完成，之後才能判斷分鏡有沒有再被改過
       record(s, mix, was, { by: 'ai', orderId: o.id, note: o.summary }); this.#link(x); this.#step(x, id, 'set');
     }, { keep: true, only: y.shotId, from: { by: 'ai', orderId: id, note: y.summary } });
@@ -547,10 +554,17 @@ export class ProjectStore {
       }
       case 'sound': {
         const s = shot(op.id), mix = x.mixes.get(s.id) ?? emptyMix(), db = (k: keyof Sound, max: number) => { const v = op.sound?.[k]; if (typeof v !== 'number' || !Number.isFinite(v)) throw new AppError('音量設定不正確'); return Math.round(Math.max(-30, Math.min(max, v)) * 10) / 10; };
-        if (!Number.isFinite(op.sound?.sfxAt)) throw new AppError('音效時間不正確');
         // 錄影原音在預覽時無法放大，因此上限是原本的大小
-        mix.sound = { voice: db('voice', 12), sfx: db('sfx', 12), music: db('music', 12), clip: db('clip', 0), sfxAt: Math.round(Math.max(0, Math.min(120000, op.sound.sfxAt))) };
+        mix.sound = { voice: db('voice', 12), clip: db('clip', 0) };
         return this.#touch(x, s, mix);
+      }
+      case 'music': {
+        const a = op.music?.pick && (this.lib.library.audio.find((y) => y.id === op.music.pick!.id && y.kind === 'music') ?? fail('素材庫找不到這首音樂'));
+        file.music = { pick: a ? { id: a.id, name: a.name } : null, db: level(op.music?.db) }; return;
+      }
+      case 'sfx': {
+        if (!Array.isArray(op.items) || new Set(op.items.map((y) => y.id)).size !== op.items.length) throw new AppError('音效設定不正確');
+        for (const y of op.items) this.#setSfx(x, shot(y.id), y.cues); return;
       }
       case 'chapterStatus': {
         const part = partsOf({ chapters: script.chapters, shots, snapshot }, 'film').find((y) => y.chapterId === op.id) ?? fail('找不到這個章節');
@@ -563,7 +577,7 @@ export class ProjectStore {
       case 'privacy': file.keepAssets = op.keepAssets === true; return;
       case 'component': { const s = shot(op.id); if (op.component && !file.components?.some((c) => c.id === op.component)) throw new AppError('找不到這個範本動畫', 404); if (op.component) s.component = op.component; else delete s.component; return; }
       case 'take': {
-        const s = shot(op.id), mix = x.mixes.get(s.id); if (!mix || !['voice', 'picture', 'sfx', 'music'].includes(op.track)) throw new AppError('找不到這個版本', 404);
+        const s = shot(op.id), mix = x.mixes.get(s.id); if (!mix || !['voice', 'picture', 'sfx'].includes(op.track)) throw new AppError('找不到這個版本', 404);
         switchTake(s, mix, op.track, op.version, file.readings ?? [], snapshot.characters); return this.#touch(x, s, mix);
       }
       case 'proofStatus': {
@@ -595,6 +609,7 @@ export class ProjectStore {
     const r = job.result, { script, shots, file } = x;
     if (job.folder !== folder || job.state !== 'done' || !r) throw new AppError('這筆 AI 建議無法套用', 409);
     if (r.kind === 'revise') throw new AppError('修改單請到校對台確認');
+    if (r.kind === 'sfx') throw new AppError('音效設計好就會直接套用');
     if (job.applied && r.kind !== 'plan' && r.kind !== 'sources') throw new AppError('這筆建議已經套用過了', 409);
     const shot = (id: string) => shots.find((s) => s.id === id) ?? fail(`分鏡 ${id} 已不存在，請重新產生建議`);
     const source = (claim: string, url = '', quote = ''): SourceRef => ({ id: randomUUID(), claim, url, quote, calc: '', verifiedByHuman: false });
@@ -626,7 +641,7 @@ export class ProjectStore {
           for (const [k, { narration, note, ...plan }] of c.shots.entries()) {
             const s = newShot(file.nextShot++, id), from = old(c.name, k); shots.push(s);
             s.narration = text(narration, 2000); s.note = text(note, 4000);
-            if (from) Object.assign(s, { sfx: from.sfx, music: from.music, ...(from.component && { component: from.component }) });
+            if (from) Object.assign(s, { sfx: from.sfx, ...(from.component && { component: from.component }) });
             await adopt(s, plan);
           }
         }
@@ -637,7 +652,7 @@ export class ProjectStore {
         script.chapters = r.chapters.map((c) => ({ id: `c-${randomUUID().slice(0, 8)}`, name: c.name }));
         r.chapters.forEach((c, i) => c.paragraphs.forEach((p, k) => {
           const s = newShot(file.nextShot++, script.chapters[i].id), plan = old(c.name, k);
-          if (plan) { const { visualType, summary, note, layout, chart, advice, characters, sfx, music, component } = plan; Object.assign(s, { visualType, summary, note, layout, chart, advice, characters, sfx, music, ...(component && { component }) }); }
+          if (plan) { const { visualType, summary, note, layout, chart, advice, characters, sfx, component } = plan; Object.assign(s, { visualType, summary, note, layout, chart, advice, characters, sfx, ...(component && { component }) }); }
           s.narration = p.text; s.sources = p.claims.map((y) => source(y)); shots.push(s);
         }));
         script.aiCheck = null; return;
@@ -667,6 +682,22 @@ export class ProjectStore {
       case 'check': fail('檢查結果不需要套用');
     }
   }
+  /** 換掉一個分鏡的音效；音效本身沒變時只記下已經設計過，不影響校對 */
+  #setSfx(x: Loaded, s: Shot, L: unknown) {
+    if (!Array.isArray(L) || L.length > 20) throw new AppError('一個分鏡最多 20 個音效');
+    const was = hash(s.sfx ?? []), cues = L.map((c: SfxCue): SfxCue => {
+      const a = this.lib.library.audio.find((y) => y.id === c?.id && y.kind === 'sfx') ?? s.sfx?.find((y) => y.id === c?.id) ?? fail('素材庫找不到這個音效'), w = c.word, at = (v: unknown, lo: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(lo, Math.min(120000, v))) : (() => { throw new AppError('音效的時間不正確'); })());
+      return { id: a.id, name: a.name, db: level(c.db), at: at(c.at, 0), ...(w && { word: { pos: at(w.pos, 0), text: text(w.text, 40), shift: at(w.shift, -120000) } }), ...(c.why && { why: text(c.why, 200) }) };
+    });
+    s.sfx = cues; const t = cueTimes({ ...s, media: mediaOf(s, x.mixes.get(s.id) ?? emptyMix(), x.file.readings ?? [], x.snapshot.characters) }), order = cues.map((_, i) => i).sort((a, b) => t[a] - t[b]); s.sfx = order.map((i) => cues[i]);
+    if (hash(s.sfx) !== was) this.#touch(x, s, x.mixes.get(s.id) ?? emptyMix());
+  }
+  /** AI 設計的音效直接寫入；設計期間旁白改過的分鏡不寫入，回傳它們的編號 */
+  saveSfx = async (folder: string, items: { id: string; cues: SfxCue[]; narration: string }[]) => {
+    const late: string[] = [];
+    await this.#edit(folder, (x) => { for (const y of items) { const s = x.shots.find((z) => z.id === y.id); if (!s) continue; if (s.narration !== y.narration) late.push(s.id); else this.#setSfx(x, s, y.cues); } }, { keep: true, from: { by: 'ai', note: 'AI 設計音效' } });
+    return late;
+  };
   /** AI 檢查的結果直接記錄在專案，不改動講稿 */
   saveCheck = (folder: string, textHash: string, findings: Finding[]) => this.#lock(folder, async () => {
     const x = await this.#must(folder);
@@ -696,9 +727,9 @@ export class ProjectStore {
       readJson<Snapshot['style']>(join(dir, 'snapshot/style.json')), readJson<FontSet>(join(dir, 'snapshot/fonts.json')), readJson<Handoff>(join(dir, 'handoff.json')), readJson<ProofFile>(join(dir, 'proof.json')),
     ]);
     if (!script || !board) throw new AppError('專案缺少 script.json 或 storyboard.json', 422);
-    const shots = shotsOf(script, board);
-    const mixes = new Map((await Promise.all(shots.map(async (s): Promise<[string, Mix | null]> => [s.id, await readJson<Mix>(join(this.shotDir(folder, s.id), 'mix.json'))]))).filter((m): m is [string, Mix] => !!m[1]));
-    const x: Loaded = { file, script, shots, snapshot: { characters: characters ?? [], style, fonts }, handoff, mixes, proof: proof ?? { schema: SCHEMA, orders: [], checks: {} }, dirty: new Set(), upgraded: board.shots.some((s) => !s.layout) };
+    const mixes = new Map((await Promise.all(script.paragraphs.map(async (s): Promise<[string, Mix | null]> => [s.id, await readJson<Mix>(join(this.shotDir(folder, s.id), 'mix.json'))]))).filter((m): m is [string, Mix] => !!m[1]));
+    const old = board.shots.some((s) => !s.layout), changed = upgradeSound(file, board.shots, (id) => mixes.get(id)), shots = shotsOf(script, board);
+    const x: Loaded = { file, script, shots, snapshot: { characters: characters ?? [], style, fonts }, handoff, mixes, proof: proof ?? { schema: SCHEMA, orders: [], checks: {} }, dirty: new Set(), upgraded: old || changed };
     this.#link(x);
     return x;
   }
@@ -751,7 +782,7 @@ export class ProjectStore {
       if (chars.length) missingGlyphs.push({ font: f.name, chars: chars.slice(0, 40).join('') });
     }
     const at = new Map(x.shots.map((s) => [s.id, s]));
-    return { ...meta, keepAssets: x.file.keepAssets ?? false, orders: x.proof.orders.filter((o) => at.has(o.shotId)).map((o) => ({ ...o, stale: (o.state === 'draft' || o.state === 'accepted') && o.base !== orderBase(at.get(o.shotId)!) })), checks: Object.fromEntries(Object.entries(x.proof.checks).filter(([id]) => at.has(id)).map(([id, { hash: h, ...c }]) => [id, { ...c, stale: h !== renderHash([at.get(id)!], x.snapshot) }])), readings: x.file.readings ?? [], components: x.file.components ?? [], folder, path: dir, snapshot: x.snapshot, outdated, missingGlyphs, chapters: x.script.chapters, shots: x.shots, finalized: x.script.finalized, finalizedAt: x.script.finalizedAt, aiCheck: x.script.aiCheck, textHash: textHashOf(x.shots), handoff: x.handoff, sample: this.#sample(x), assets, ...this.#outputs(x) };
+    return { ...meta, keepAssets: x.file.keepAssets ?? false, orders: x.proof.orders.filter((o) => at.has(o.shotId)).map((o) => ({ ...o, stale: (o.state === 'draft' || o.state === 'accepted') && o.base !== orderBase(at.get(o.shotId)!) })), checks: Object.fromEntries(Object.entries(x.proof.checks).filter(([id]) => at.has(id)).map(([id, { hash: h, ...c }]) => [id, { ...c, stale: h !== renderHash([at.get(id)!], x.snapshot) }])), readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, components: x.file.components ?? [], folder, path: dir, snapshot: x.snapshot, outdated, missingGlyphs, chapters: x.script.chapters, shots: x.shots, finalized: x.script.finalized, finalizedAt: x.script.finalizedAt, aiCheck: x.script.aiCheck, textHash: textHashOf(x.shots), handoff: x.handoff, sample: this.#sample(x), assets, ...this.#outputs(x) };
   }
 }
 
@@ -781,7 +812,6 @@ function patchShot(s: Shot, p: ShotPatch, x: Loaded) {
     if (p.durationMs !== null && !(p.durationMs >= 1000 && p.durationMs <= 120000)) throw new AppError('長度要在 1～120 秒之間');
     s.durationMs = p.durationMs;
   }
-  for (const k of ['sfx', 'music'] as const) { const v = p[k]; if (v !== undefined) s[k] = v && { id: text(v.id, 60), name: text(v.name, 100) }; }
   if (durationOf(s) > 120000) throw new AppError('單一分鏡不可超過 120 秒，請拆成兩段');
 }
 

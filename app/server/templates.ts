@@ -84,9 +84,12 @@ export function cleanTemplate(input: unknown, files: Files): { t: Template; file
       // 第 1 版範本沒有版面，由畫面類型換算
       const old = x.layout === undefined ? upgradeShot<Partial<Shot> & { motion: Motion }>({ visualType: ['animation', 'screen_recording', 'image'].includes(x.visualType) ? x.visualType : wrong('分鏡的畫面類型'), summary: str(x.summary ?? '', '分鏡'), motion: { subject: g('subject'), from: g('from'), to: g('to'), how: g('how') } }) : null, layout = old ? old.layout! : x.layout;
       if (layout !== 'auto' && !isLayout(layout)) wrong('分鏡的版面');
-      return { chapter: x.chapter, layout, chart: ['line', 'pie'].includes(x.chart) ? x.chart : 'bar', summary: str(x.summary ?? '', '分鏡'), idea: str(x.idea ?? '', '分鏡', 600), note: old?.note ?? '', durationMs: x.durationMs >= 1000 && x.durationMs <= 120000 ? Math.round(x.durationMs) : null, characters: arr(x.characters ?? [], '分鏡的角色', 10).map((c) => { const y = obj(c, '分鏡的角色'); return { characterId: str(y.characterId, '分鏡的角色', 60), expression: str(y.expression, '分鏡的角色', 40), ...(gestureOf(y.gesture) && { gesture: gestureOf(y.gesture) as Gesture }) }; }), sfx: str(x.sfx ?? '', '分鏡的音效', 60), music: str(x.music ?? '', '分鏡的音樂', 60), animation: Number.isInteger(n) && n >= 0 && n < (t.animations?.length ?? 0) ? n : -1 };
+      return { chapter: x.chapter, layout, chart: ['line', 'pie'].includes(x.chart) ? x.chart : 'bar', summary: str(x.summary ?? '', '分鏡'), idea: str(x.idea ?? '', '分鏡', 600), note: old?.note ?? '', durationMs: x.durationMs >= 1000 && x.durationMs <= 120000 ? Math.round(x.durationMs) : null, characters: arr(x.characters ?? [], '分鏡的角色', 10).map((c) => { const y = obj(c, '分鏡的角色'); return { characterId: str(y.characterId, '分鏡的角色', 60), expression: str(y.expression, '分鏡的角色', 40), ...(gestureOf(y.gesture) && { gesture: gestureOf(y.gesture) as Gesture }) }; }), ...(x.sfx && { sfx: str(x.sfx, '分鏡的音效', 60) }), animation: Number.isInteger(n) && n >= 0 && n < (t.animations?.length ?? 0) ? n : -1 };
     }) };
   }
+  // 以前的範本把音樂放在各分鏡，改用最多分鏡使用的那一首當整部片的背景音樂
+  const old = (Array.isArray(r.structure?.shots) ? r.structure.shots : []).map((x: any) => x?.music).filter((x: unknown) => typeof x === 'string' && x) as string[], most = [...new Set(old)].sort((a, b) => old.filter((x) => x === b).length - old.filter((x) => x === a).length)[0], m = r.music ? obj(r.music, '背景音樂') : most ? { id: most, db: 0 } : null;
+  if (m && t.audio?.some((a) => a.id === m.id && a.kind === 'music')) t.music = { id: m.id, db: Number.isFinite(m.db) ? Math.max(-30, Math.min(12, m.db)) : 0 };
   return { t, files: used };
 }
 const pack = (t: Template, files: Files) => zip(new Map([['template.json', Buffer.from(JSON.stringify(t, null, 1))], ...files]));
@@ -164,11 +167,11 @@ export class Templates {
       }
     }
     if (on('audio')) {
-      const ids = new Set(p.shots.flatMap((s) => [s.sfx?.id, s.music?.id])); t.audio = [];
+      const ids = new Set(p.shots.flatMap((s) => (s.sfx ?? []).map((c) => c.id))); if (p.music.pick) { ids.add(p.music.pick.id); t.music = { id: p.music.pick.id, db: p.music.db }; } t.audio = [];
       for (const a of this.lib.library.audio) if (ids.has(a.id)) t.audio.push({ ...a, file: q.audioFiles ? await add(inside(this.lib.filesDir, a.file), `音檔「${a.name}」`) : '' });
     }
     // 講稿、出處與螢幕文字不放進範本；有旁白的分鏡，長度由新的旁白決定
-    if (on('structure')) t.structure = { chapters: p.chapters.map((c) => c.name), shots: p.shots.map((s) => ({ chapter: p.chapters.findIndex((c) => c.id === s.chapterId), layout: s.layout, chart: s.chart, summary: s.summary, idea: s.advice?.idea || (oldOf(s) ? motionLines(oldOf(s)!.motion).join('；').slice(0, 600) : ''), note: '', durationMs: s.narration.trim() ? null : s.durationMs, characters: s.characters, sfx: s.sfx?.id ?? '', music: s.music?.id ?? '', animation: anim.get(s.id) ?? -1 })) };
+    if (on('structure')) t.structure = { chapters: p.chapters.map((c) => c.name), shots: p.shots.map((s) => ({ chapter: p.chapters.findIndex((c) => c.id === s.chapterId), layout: s.layout, chart: s.chart, summary: s.summary, idea: s.advice?.idea || (oldOf(s) ? motionLines(oldOf(s)!.motion).join('；').slice(0, 600) : ''), note: '', durationMs: s.narration.trim() ? null : s.durationMs, characters: s.characters, animation: anim.get(s.id) ?? -1 })) };
     // 和匯入走同一套檢查：只寫出認得的欄位，也確認之後匯得回來
     const c = cleanTemplate(JSON.parse(JSON.stringify(t)), files);
     if ([...c.files.values()].reduce((a, b) => a + b.length, 0) > MAX_BYTES * 0.98) throw new AppError('範本超過 300 MB，請取消附上音檔或字體檔', 413);
@@ -230,13 +233,14 @@ export class Templates {
         if (hit) sounds.set(a.id, hit); else miss.push(a.name);
       }
       if (miss.length) notes.push(`範本只附上音檔清單，這台電腦的素材庫沒有：${miss.join('、')}。需要時請自行匯入。`);
+      const tune = t.music && sounds.get(t.music.id); if (tune) set.music = { pick: { id: tune.id, name: tune.name }, db: t.music!.db };
     }
     if (on('bounds')) set.bounds = t.bounds;
     if (on('animations') && t.animations?.length) set.components = t.animations.map((a) => { const code = files.get(a.file)!.toString('utf8'); return { id: hash(code), name: a.name, code }; });
     if (on('structure') && t.structure) {
-      const pick = (k: string) => { const a = sounds.get(k); return a ? { id: a.id, name: a.name } : null; };
+      const pick = (k = '') => { const a = sounds.get(k); return a ? [{ id: a.id, name: a.name, db: 0, at: 0 }] : null; };
       set.chapters = t.structure.chapters;
-      set.shots = t.structure.shots.map(({ idea, ...s }) => ({ ...s, visualType: visualOf(s.layout), advice: idea ? { why: '', idea, lack: '', other: null } : null, characters: s.characters.flatMap((c) => { const to = set.castOf?.[c.characterId]; return to && set.characters!.find((x) => x.id === to)?.expressions.some((e) => e.name === c.expression) ? [{ ...c, characterId: to }] : []; }), sfx: pick(s.sfx), music: pick(s.music), component: set.components?.[s.animation]?.id }));
+      set.shots = t.structure.shots.map(({ idea, ...s }) => ({ ...s, visualType: visualOf(s.layout), advice: idea ? { why: '', idea, lack: '', other: null } : null, characters: s.characters.flatMap((c) => { const to = set.castOf?.[c.characterId]; return to && set.characters!.find((x) => x.id === to)?.expressions.some((e) => e.name === c.expression) ? [{ ...c, characterId: to }] : []; }), sfx: pick(s.sfx), component: set.components?.[s.animation]?.id }));
     }
     if (changed) await this.lib.saveLibrary();
     return { set, notes };

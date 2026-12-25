@@ -1,6 +1,6 @@
-// 前後端共用的資料型別。PROJECT_SCHEMA 是專案、版本與範本檔的格式，有變動時要在 shared/page.ts 加上升級步驟
+// 前後端共用的資料型別。PROJECT_SCHEMA 是專案、版本與範本檔的格式，有變動時要在 shared/page.ts（分鏡）與 server/upgrade.ts（聲音）加上升級步驟
 import type { Line } from './lines.ts';
-export const SCHEMA = 1, PROJECT_SCHEMA = 2;
+export const SCHEMA = 1, PROJECT_SCHEMA = 3;
 
 export type ReviewStatus = 'pending' | 'needs_changes' | 'approved';
 export type VisualType = 'animation' | 'screen_recording' | 'image';
@@ -31,6 +31,10 @@ export interface PageText { layout: Layout; chart: ChartKind; lines: string[] }
 /** AI 選這個版面的理由、呈現方式、還缺的資料與備選版面 */
 export interface Advice { why: string; idea: string; lack: string; other: PageText | null }
 export interface AudioPick { id: string; name: string }
+/** 整部片的背景音樂；從片頭播到片尾，播完自動從頭接續。db 是音量調整，0 是預設大小 */
+export interface Music { pick: AudioPick | null; db: number }
+/** 在某個時刻播放的音效。綁在旁白的某個字上，重做人聲或對齊後仍跟著同一個字；shift 是和那個字相差的毫秒數。沒有綁定，或字已經不在旁白裡時，用 at（從分鏡開頭算起的毫秒數） */
+export interface SfxCue { id: string; name: string; db: number; at: number; word?: { pos: number; text: string; shift: number }; /** AI 選它的理由 */ why?: string }
 
 /** 一段講稿就是一個分鏡；編號建立後不變，移動順序也不改 */
 export interface Shot {
@@ -55,8 +59,8 @@ export interface Shot {
   /** 第 1 版專案原本的內容；用來判斷以前做好的動畫是否仍相符 */
   old?: { motion: Motion; overlayText?: string[] };
   characters: CastPick[];
-  sfx: AudioPick | null;
-  music: AudioPick | null;
+  /** null 表示還沒設計；空陣列表示設計過，決定不用 */
+  sfx: SfxCue[] | null;
   storyboardStatus: ReviewStatus;
   proofStatus: ReviewStatus;
   reason: string;
@@ -78,8 +82,8 @@ export interface VoiceChoice { source: VoiceSource; speaker: string }
 export interface Reading { word: string; zhuyin: string }
 /** 旁白第 pos 個字在聲音的第 at 毫秒開始 */
 export interface Anchor { pos: number; at: number }
-/** 可以各自修改、各自切換版本的四個軌道 */
-export type TrackKind = 'voice' | 'picture' | 'sfx' | 'music';
+/** 可以各自修改、各自切換版本的三個軌道 */
+export type TrackKind = 'voice' | 'picture' | 'sfx';
 /** 這一版怎麼來的；舊專案沒有這些欄位 */
 export interface TakeFrom { by?: 'human' | 'ai'; orderId?: string; /** 製作花了多久（毫秒），用來估計下一次 */ took?: number }
 /** 內建角色的手勢；none 是不做手勢 */
@@ -123,22 +127,21 @@ export interface Clip {
   fit: 'hold' | 'speed';
   keepSound: boolean; zooms: ClipZoom[]; marks: ClipMark[];
 }
-/** 音量調整，單位分貝；0 是預設大小。sfxAt 是音效在分鏡內的開始時間（毫秒） */
-export interface Sound { voice: number; sfx: number; sfxAt: number; music: number; clip: number }
+/** 音量調整，單位分貝；0 是預設大小。clip 是錄影原音 */
+export interface Sound { voice: number; clip: number }
 export interface Track<T> { active: number; versions: T[] }
 interface SettingTake extends TakeFrom { version: number; /** 空字串表示修改前原本的設定 */ createdAt: string; note: string }
 export interface ClipTake extends SettingTake { clip: Clip; db: number; durationMs?: number | null }
-export interface SfxTake extends SettingTake { pick: AudioPick | null; db: number; at: number }
+export interface SfxTake extends SettingTake { cues: SfxCue[] }
 /** 由導演台排版的畫面 */
 export interface PageTake extends SettingTake { layout: Layout; chart: ChartKind; summary: string; overlayText: string[]; durationMs: number | null }
-export interface MusicTake extends SettingTake { pick: AudioPick | null; db: number }
-export interface Mix { schema: number; voice: Track<VoiceTake>; picture: Track<PictureTake>; clip?: Clip | null; sound?: Sound; /** 剪輯、音效與音樂的歷次設定；目前採用的仍記在 clip、sound 與分鏡表 */ clips?: Track<ClipTake>; pages?: Track<PageTake>; sfx?: Track<SfxTake>; music?: Track<MusicTake> }
+export interface Mix { schema: number; voice: Track<VoiceTake>; picture: Track<PictureTake>; clip?: Clip | null; sound?: Sound; /** 剪輯與音效的歷次設定；目前採用的仍記在 clip、sound 與分鏡表 */ clips?: Track<ClipTake>; pages?: Track<PageTake>; sfx?: Track<SfxTake> }
 /** 給畫面顯示的版本清單；bad 是不能切換的原因，空字串表示可以切換 */
 export interface TakeInfo { version: number; at: string; by: 'human' | 'ai'; text: string; note: string; bad: string }
 export type TrackList = Record<TrackKind, { active: number; list: TakeInfo[] }>;
 export interface ShotMedia { tracks: TrackList; voice: (VoiceTake & { stale: boolean }) | null; picture: (PictureTake & { stale: boolean }) | null; clip: Clip | null; sound: Sound }
 
-/** auto 是一鍵製作，依序執行其他四種；它的 items 是步驟，不是分鏡 */
+/** auto 是一鍵製作，依序執行其他四種，並請 AI 設計音效；它的 items 是步驟，不是分鏡 */
 export type TaskKind = 'voice' | 'align' | 'picture' | 'check' | 'auto';
 export interface TaskItem { id: string; state: 'waiting' | 'running' | 'done' | 'error' | 'cancelled'; step: string; error: string }
 export interface MediaTask { id: string; folder: string; kind: TaskKind; /** 由哪一張修改單開始 */ orderId?: string; items: TaskItem[]; state: 'running' | 'done' | 'cancelled'; startedAt: number; ms: number }
@@ -166,17 +169,16 @@ export interface ChangeSet {
   voice?: { db: number; redo: boolean };
   /** instruction 有內容時，由 AI 依它改寫動畫 */
   picture?: { instruction: string; overlayText?: string[]; layout?: Layout; chart?: ChartKind; durationMs?: number | null; clip?: Clip; db?: number };
-  sfx?: { pick: AudioPick | null; db: number; at: number };
-  music?: { pick: AudioPick | null; db: number };
+  sfx?: { cues: SfxCue[] };
 }
 export interface ChangeOrder {
-  id: string; at: string; shotId: string; tracks: TrackKind[];
+  id: string; at: string; shotId: string; /** 以前的修改單可能包含音樂；現在音樂是整部片的設定 */ tracks: (TrackKind | 'music')[];
   /** 使用者說明時停在分鏡的第幾毫秒 */
   atMs: number; region?: Region; screenshot?: string;
   instruction: string; model: string;
   /** AI 說明改了什麼，以及超出這次範圍、需要另外處理的事 */
   summary: string; outside: string;
-  items: { track: TrackKind; name: string; before: string; after: string }[];
+  items: { track: TrackKind | 'music'; name: string; before: string; after: string }[];
   effects: string[]; estimateMs: number;
   set: ChangeSet;
   /** 提出修改單時的分鏡內容；之後分鏡又改過，這張單就不能套用 */
@@ -262,6 +264,7 @@ export interface Project {
   missingGlyphs: { font: string; chars: string }[];
   chapters: Chapter[];
   shots: Shot[];
+  music: Music;
   finalized: boolean;
   finalizedAt: string | null;
   aiCheck: { at: string; textHash: string; findings: Finding[] } | null;
@@ -350,6 +353,8 @@ export type JobInput =
   | { kind: 'split'; text: string; note: string; /** true 取代目前的講稿與分鏡，false 加在最後 */ replace: boolean }
   | { kind: 'check' }
   | { kind: 'sources'; id: string }
+  /** 設計音效的時刻；ids 是要設計的分鏡，原有的音效會被取代 */
+  | { kind: 'sfx'; ids: string[]; note: string }
   | { kind: 'revise'; id: string; tracks: TrackKind[]; note: string; at: number; region: Region | null; screenshot: string };
 
 export interface PlanProposal {
@@ -368,6 +373,7 @@ export type JobResult =
   | { kind: 'split'; replace: boolean; chapters: { name: string; shots: SplitShot[] }[]; /** 判斷為標題等不唸出來的文字 */ skipped: string[]; /** 提醒，以及它說的是第幾個分鏡（從 0 算） */ notes: { text: string; shots: number[] }[] }
   | { kind: 'check'; findings: Finding[] }
   | { kind: 'sources'; id: string; sources: SourceProposal[]; note: string }
+  | { kind: 'sfx'; shots: { id: string; cues: SfxCue[] }[] }
   | { kind: 'revise'; order: ChangeOrder };
 export interface Job {
   id: string; folder: string; input: JobInput; choice: AiChoice;
@@ -376,7 +382,7 @@ export interface Job {
 }
 export interface LinkCheck { ok: boolean; status: string; quoteFound: boolean | null }
 
-export type ShotPatch = Partial<Pick<Shot, 'summary' | 'note' | 'layout' | 'chart' | 'overlayText' | 'advice' | 'characters' | 'durationMs' | 'sfx' | 'music'>>;
+export type ShotPatch = Partial<Pick<Shot, 'summary' | 'note' | 'layout' | 'chart' | 'overlayText' | 'advice' | 'characters' | 'durationMs'>>;
 
 /** 專案的所有修改都經由這些動作，由後端檢查規則後才寫入 */
 export type Op =
@@ -409,6 +415,9 @@ export type Op =
   | { op: 'passSample'; on: boolean }
   | { op: 'clip'; id: string; clip: Clip | null }
   | { op: 'sound'; id: string; sound: Sound }
+  | { op: 'music'; music: Music }
+  /** 換掉這些分鏡的音效；把音效移到別的分鏡時，兩個分鏡一起送出 */
+  | { op: 'sfx'; items: { id: string; cues: SfxCue[] }[] }
   | { op: 'chapterStatus'; id: string; status: ReviewStatus; reason?: string }
   | { op: 'privacy'; keepAssets: boolean }
   | { op: 'component'; id: string; component: string }
@@ -426,7 +435,7 @@ export interface SkeletonShot {
   /** 第幾個章節，從 0 開始 */
   chapter: number;
   layout: Layout | 'auto'; chart: ChartKind; summary: string; /** AI 建議的呈現方式 */ idea: string; /** 只有第 1 版範本的動態細節會放在這裡；匯出時不含說明 */ note: string; durationMs: number | null;
-  characters: CastPick[]; sfx: string; music: string;
+  characters: CastPick[]; /** 只有以前的範本有；音效跟著旁白，換了旁白就要重新設計 */ sfx?: string;
   /** 對應 animations 的第幾個；-1 表示沒有 */
   animation: number;
 }
@@ -437,6 +446,8 @@ export interface Template {
   structure?: { chapters: string[]; shots: SkeletonShot[] };
   animations?: { name: string; file: string }[];
   audio?: AudioItem[];
+  /** 整部片的背景音樂；id 對應 audio */
+  music?: { id: string; db: number };
 }
 export interface TemplateInfo {
   id: string; builtin: boolean; name: string; note: string; type: ProjectType; createdAt: string; size: number;

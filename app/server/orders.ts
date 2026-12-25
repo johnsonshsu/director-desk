@@ -3,16 +3,18 @@ import { randomUUID } from 'node:crypto';
 import { cleanClip } from '../shared/clip.ts';
 import { charCount, durationOf, hasPicture, MAX_OVERLAY, numberIssues, numbersIn, seconds, VISUAL_NAMES } from '../shared/rules.ts';
 import { CHARTS, isLayout, isPage, layoutName, LAYOUTS, pageOf, pageProblem, screenText } from '../shared/page.ts';
+import { captionsOf, saidOf } from '../shared/timing.ts';
+import { cuesNow, pinAt } from '../shared/sound.ts';
 import { voiceFor } from '../shared/voices.ts';
-import type { AudioItem, ChangeOrder, ChangeSet, Clip, JobInput, Project, Region, Settings, Shot, TrackKind } from '../shared/types.ts';
+import type { AudioItem, ChangeOrder, ChangeSet, Clip, JobInput, Project, Region, Settings, SfxCue, Shot, TrackKind } from '../shared/types.ts';
 import { AppError, now } from './files.ts';
 import { context, DATA_NOTE, Rejected, type Plan } from './jobs.ts';
 import { orderBase } from './projects.ts';
-import { musicText, sfxText, stateOf } from './tracks.ts';
+import { sfxText, stateOf } from './tracks.ts';
 
 const str = { type: 'string' }, num = { type: 'number' }, bool = { type: 'boolean' }, arr = (items: object) => ({ type: 'array', items });
 const obj = (properties: Record<string, object>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
-export const TRACK_NAMES: Record<TrackKind, string> = { voice: '人聲', picture: '畫面', sfx: '音效', music: '音樂' };
+export const TRACK_NAMES: Record<TrackKind, string> = { voice: '人聲', picture: '畫面', sfx: '音效' };
 const KINDS = Object.keys(TRACK_NAMES) as TrackKind[];
 
 /** 依這個專案過去的製作時間估計；還沒有紀錄時用實測的一般值 */
@@ -40,21 +42,20 @@ export function revisePlan(p: Project, input: Input, audio: AudioItem[], setting
     picture: clip ? { start: sec(clip.start), end: sec(clip.end), fit: clip.fit, keepSound: clip.keepSound, soundDb: s.media.sound.clip, seconds: (s.durationMs ?? 0) / 1000, zooms: clip.zooms.map(area), marks: clip.marks.map((m) => ({ kind: m.kind, text: m.text, ...area(m) })), ...(photo && { overlayText: s.overlayText }) }
       : page ? { layout: s.layout, chart: s.chart, overlayText: s.overlayText, seconds: (s.durationMs ?? 0) / 1000 }
       : { instruction: '', overlayText: s.overlayText, seconds: (s.durationMs ?? 0) / 1000 },
-    sfx: { name: s.sfx?.name ?? '', db: st.sfx.db, at: sec(st.sfx.at) }, music: { name: s.music?.name ?? '', db: st.music.db },
+    sfx: cuesNow(s).map((c) => ({ name: c.name, at: sec(c.at), db: c.db })),
   };
-  const list = (k: 'sfx' | 'music') => audio.filter((a) => a.kind === k), box = { from: num, to: num, x: num, y: num, w: num, h: num };
+  const sounds = audio.filter((a) => a.kind === 'sfx'), box = { from: num, to: num, x: num, y: num, w: num, h: num };
   const part: Record<TrackKind, object> = {
     voice: obj({ db: num, redo: bool }),
     picture: clip ? obj({ start: num, end: num, fit: { type: 'string', enum: ['hold', 'speed'] }, keepSound: bool, soundDb: num, seconds: num, zooms: arr(obj(box)), marks: arr(obj({ kind: { type: 'string', enum: ['box', 'text', 'cover'] }, text: str, ...box })), ...(photo && { overlayText: arr(str) }) }) : page ? obj({ layout: { type: 'string', enum: PAGES }, chart: { type: 'string', enum: Object.keys(CHARTS) }, overlayText: arr(str), seconds: num }) : obj({ instruction: str, overlayText: arr(str), seconds: num }),
-    sfx: obj({ name: str, db: num, at: num }), music: obj({ name: str, db: num }),
+    sfx: arr(obj({ name: str, at: num, db: num })),
   };
   const guide: Record<TrackKind, string> = {
     voice: `voice：db 是人聲音量（-30～12，0 是原本大小）；redo 為 true 表示用同一段旁白重新產生人聲，只在唸得不好或唸錯時使用。${from === 'record' ? '這個分鏡是自己錄音，redo 必須是 false；需要重錄時寫在 outside。' : ''}旁白文字不能改，要改文字時寫在 outside。`,
     picture: clip ? `picture：${clip.kind === 'video' ? `start、end 是錄影的使用範圍（秒，錄影全長 ${sec(clip.srcMs)}）；fit 是錄影比分鏡短時的做法，hold 停在最後一格、speed 微調速度；` : 'start、end 都是 0；'}zooms 是放大的範圍、marks 是標示（box 框線、text 文字、cover 遮蓋）。x、y、w、h 是佔畫面的比例（0～1，左上角是 0,0）；from、to 是秒，從剪輯的起點算起，to 用 -1 表示直到結尾；放大的時間不可重疊。seconds 是分鏡長度，0 表示依旁白。原始檔不會被改動。${photo ? 'overlayText 是圖片旁邊的說明文字，一行一項，沒有就給空陣列。' : ''}`
       : page ? `picture：這個分鏡由導演台排版，字級、位置與顏色會自動決定，不能指定；使用者要求調整這些時寫在 outside。layout 是版面：${PAGES.map((k) => `${k}＝${LAYOUTS[k as 'list'].name}`).join('、')}。chart 是圖表種類：${Object.entries(CHARTS).map(([k, t]) => `${k}＝${t}`).join('、')}。overlayText 是改完後完整的畫面文字，一行一項；list、steps 寫「重點」或「重點 | 補充」，table 第一行是欄名、用 | 分欄，chart 每行「名稱 | 數值」。需要動畫時不要硬改，寫在 outside，請使用者到分鏡換版面。seconds 是分鏡長度，0 表示依旁白。`
       : `picture：instruction 寫給動畫工程師，具體說明要改什麼、改成什麼、在哪個時間與位置，其他部分保持不變；要能單獨看懂，不要寫「圈選處」；不必改動畫程式時給空字串。overlayText 是改完後完整的畫面文字清單${s.layout === 'text_animation' ? '，由導演台排在左側，只改這些文字時 instruction 給空字串' : ''}。seconds 是分鏡長度，0 表示依旁白。`,
-    sfx: `sfx：name 只能用清單中的音效名稱，空字串表示不用音效；db 是音量（-30～12）；at 是開始時間（秒）。清單：${list('sfx').map((a) => a.name).join('、') || '（沒有）'}`,
-    music: `music：name 只能用清單中的音樂名稱，空字串表示不用音樂；db 是這個分鏡範圍的音量（-30～12）。清單：${list('music').map((a) => `${a.name}${a.mood && `（${a.mood}）`}`).join('、') || '（沒有）'}`,
+    sfx: `sfx：改完後這個分鏡全部的音效，每個時刻一筆；沒有音效就給空陣列。name 只能用清單中的音效名稱；at 是開始時間（秒，從分鏡開頭算起）；db 是音量（-30～12，一般用 -3）。清單：${sounds.map((a) => `${a.name}${a.mood && `（${a.mood}）`}`).join('、') || '（沒有）'}。旁白各句開始的時間：${captionsOf(s.narration, saidOf(s, dur).times).map((c) => `${sec(c.at)} 秒「${c.text}」`).join('、') || '（沒有旁白）'}`,
   };
   const past = p.orders.filter((o) => o.shotId === s.id).slice(-3).map((o) => ({ 說明: o.instruction, 結果: { draft: '還沒確認', accepted: '套用中', rejected: '沒有採用', applied: '已套用' }[o.state], 修改: o.summary }));
   return {
@@ -62,7 +63,7 @@ export function revisePlan(p: Project, input: Input, audio: AudioItem[], setting
     system: `你是影片剪輯師，把使用者的修改說明換成一張「修改單」。只能修改指定的分鏡與勾選的軌道，其他一律不動。
 - 每個勾選的軌道都要回傳「改完後的完整設定」；不需要改的欄位照抄目前的值。
 - 只做使用者要求的事，不要順便改其他地方。
-- 使用者的要求若需要更動沒有勾選的軌道、其他分鏡或旁白文字，不要硬改，寫在 outside，用一句話說明要到哪裡處理；沒有就給空字串。
+- 使用者的要求若需要更動沒有勾選的軌道、其他分鏡或旁白文字，不要硬改，寫在 outside，用一句話說明要到哪裡處理；沒有就給空字串。背景音樂是整部片的設定，要到「配樂與音效」頁面調整。
 - summary 用一句話說明這次改了什麼，讓不懂剪輯的人看得懂。
 - 不可加入旁白、說明、畫面文字與求證資料中沒有的數字，除非使用者明確寫出。
 使用繁體中文（台灣用語）。
@@ -85,7 +86,6 @@ ${JSON.stringify({ 分鏡: { id: s.id, 版面: layoutName(s.layout), 主題: s.s
       const set: ChangeSet = {}, items: ChangeOrder['items'] = [], effects: string[] = [], put = (track: TrackKind, name: string, before: string, after: string) => { if (before !== after) items.push({ track, name, before, after }); };
       const db = (x: unknown, max = 12) => { if (typeof x !== 'number' || !Number.isFinite(x) || x < -30 || x > max) throw new Rejected(`音量要在 -30～${max} 之間`); return Math.round(x * 10) / 10; }, dbs = (x: number) => `${x > 0 ? '+' : ''}${x} dB`;
       const time = (x: unknown) => { if (typeof x !== 'number' || !Number.isFinite(x) || x < 0) throw new Rejected('時間不可以是負數'); return Math.round(x * 1000); };
-      const picks = (k: 'sfx' | 'music', name: unknown) => { if (!name) return null; const cur = s[k]; if (cur?.name === name) return { id: cur.id, name: cur.name }; const a = list(k).find((y) => y.name === name); if (!a) throw new Rejected(`${TRACK_NAMES[k]}清單中沒有「${name}」`); return { id: a.id, name: a.name }; };
       const after = structuredClone(s); let estimateMs = 0;
       const length = (x: unknown) => { const ms = time(x) || null; if (ms !== null && (ms < 1000 || ms > 120000)) throw new Rejected('分鏡長度要在 1～120 秒之間，或用 0 表示依旁白'); after.durationMs = ms; const n = durationOf(after); if (ms !== s.durationMs) put('picture', '分鏡長度', s.durationMs === null ? `依旁白（${seconds(dur)}）` : seconds(s.durationMs), ms === null ? `依旁白（${seconds(n)}）` : seconds(ms)); if (n !== dur && p.shots.at(-1) !== s) effects.push(`後面的分鏡會往${n > dur ? '後' : '前'}移 ${seconds(Math.abs(n - dur))}，內容不變`); return ms; };
       if (tracks.includes('voice')) {
@@ -132,10 +132,17 @@ ${JSON.stringify({ 分鏡: { id: s.id, 版面: layoutName(s.layout), 主題: s.s
         set.picture = { instruction, ...(changed && { overlayText: text }), ...(durationMs !== s.durationMs && { durationMs }) };
         if (instruction) { effects.push('AI 會改寫這個分鏡的動畫程式，通過檢查後存成新的一版'); estimateMs += usual(p, 'picture'); }
       }
-      for (const k of ['sfx', 'music'] as const) if (tracks.includes(k)) {
-        const x = d[k], pick = picks(k, x.name), level = db(x.db);
-        if (k === 'sfx') { const start = Math.min(time(x.at), 120000); set.sfx = { pick, db: level, at: start }; if (pick && start >= durationOf(after)) throw new Rejected('音效的開始時間超出分鏡長度'); put('sfx', '音效', sfxText(st.sfx), sfxText(set.sfx)); }
-        else { set.music = { pick, db: level }; put('music', '音樂', musicText(st.music), musicText(set.music)); if (pick?.id !== s.music?.id && p.shots.some((y) => y !== s && y.music?.id === (s.music?.id ?? pick?.id))) effects.push('相鄰分鏡的音樂會在這裡換曲或重新接續'); }
+      if (tracks.includes('sfx')) {
+        if (!Array.isArray(d.sfx) || d.sfx.length > 20) throw new Rejected('一個分鏡最多 20 個音效');
+        const cur = cuesNow(s), end = durationOf(after), used = new Set<SfxCue>(), cues = d.sfx.map((x: any): SfxCue => {
+          const at = time(x.at), level = db(x.db), same = cur.find((c) => !used.has(c) && c.name === x.name && Math.abs(c.at - at) < 60);
+          // 時間沒改的音效，仍跟著原本的那個字
+          if (same) { used.add(same); return { ...s.sfx![cur.indexOf(same)], db: level }; }
+          const a = sounds.find((y) => y.name === x.name) ?? cur.find((c) => c.name === x.name); if (!a) throw new Rejected(`音效清單中沒有「${x.name}」`);
+          if (at >= end) throw new Rejected(`音效的開始時間超出分鏡長度（${sec(end)} 秒）`);
+          return { id: a.id, name: a.name, db: level, ...pinAt(after, at, end) };
+        });
+        set.sfx = { cues }; put('sfx', '音效', sfxText({ cues: cur }), sfxText({ cues: cuesNow(after, cues) }));
       }
       // 沒有改變的軌道不列入，套用時也不會去動
       for (const k of tracks) if (!items.some((i) => i.track === k)) delete set[k];

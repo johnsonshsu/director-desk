@@ -10,7 +10,7 @@ import { sentencesOf } from '../server/plans.ts';
 import { headingsOf } from '../shared/lines.ts';
 
 const src = (o: Partial<SourceRef>): SourceRef => ({ id: 'a', claim: '', url: '', quote: '', calc: '', verifiedByHuman: false, ...o });
-const shot = (o: Partial<Shot>): Shot => ({ id: 'S01', chapterId: 'c', narration: '', sources: [], durationMs: null, visualType: 'animation', summary: '一', note: '', layout: 'animation', chart: 'bar', advice: null, overlayText: [], characters: [], sfx: null, music: null, storyboardStatus: 'pending', proofStatus: 'pending', reason: '', media: { tracks: { voice: { active: 0, list: [] }, picture: { active: 0, list: [] }, sfx: { active: 0, list: [] }, music: { active: 0, list: [] } }, voice: null, picture: null, clip: null, sound: SOUND }, ...o });
+const shot = (o: Partial<Shot>): Shot => ({ id: 'S01', chapterId: 'c', narration: '', sources: [], durationMs: null, visualType: 'animation', summary: '一', note: '', layout: 'animation', chart: 'bar', advice: null, overlayText: [], characters: [], sfx: null, storyboardStatus: 'pending', proofStatus: 'pending', reason: '', media: { tracks: { voice: { active: 0, list: [] }, picture: { active: 0, list: [] }, sfx: { active: 0, list: [] } }, voice: null, picture: null, clip: null, sound: SOUND }, ...o });
 
 test('抓出數字：千分位、全形、小數、順序編號', () => {
   assert.deepEqual(numbersIn('共 1,234 人，約３８倍，5.90 倍，第 3 步，第12集'), ['1234', '38', '5.9']);

@@ -17,13 +17,14 @@ import type { AppState, MediaTask, Op, Project, Provider, Settings } from '../sh
 const PREFIX = `DirectorDeskTest-A${process.pid}`, small = Buffer.from('{"a":1}\n'), big = randomBytes(200_000);
 const frame = (body: string) => `export function draw(ms, { palette: p, kit }) {\n  return '<rect width="1920" height="1080" fill="' + p.paper + '"/>' + ${body};\n}\n// ${'x'.repeat(20)}`;
 const fine = frame("kit.text('藍光', 200 + ms / 100, 300, { size: 80 })"), ugly = frame("kit.text('第一段文字', 300, 300, { size: 80 }) + kit.text('第二段文字', 400, 310, { size: 80 }) + (ms < 0 ? '' : '')");
-let dir = '', app: Awaited<ReturnType<typeof start>>, P = '', cloud = 0, local = 0;
+let dir = '', app: Awaited<ReturnType<typeof start>>, P = '', cloud = 0, local = 0, sounds = 0;
 const fake = createServer(async (req, res) => {
-  for await (const _ of req);
+  let b = ''; for await (const c of req) b += c;
   const send = (v: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(v));
   if (req.url === '/api/tags') return send({ models: [{ name: 'tiny', capabilities: ['completion'] }] });
   if (req.url?.startsWith('/v1/models')) return send({ data: [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', capabilities: { structured_outputs: { supported: true }, effort: { medium: { supported: true } } } }] });
   if (req.url === '/api/chat') { local++; return send({ message: { content: `\`\`\`js\n${ugly}\n\`\`\`` }, done_reason: 'stop', eval_count: 1 }); }
+  if (b.includes('音效設計師')) { sounds++; return send({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ shots: ['S01', 'S02'].filter((id) => b.includes(`為下面`) && new RegExp(`分鏡設計音效：[^。]*${id}`).test(b)).map((id) => ({ id, cues: id === 'S01' ? [{ sound: '彈出', word: '散射', loud: '輕', why: '重點' }] : [] })) }) }], usage: { output_tokens: 1 } }); }
   cloud++; send({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ code: fine }) }], usage: { output_tokens: 1 } });
 });
 const call = async (method: string, path: string, body?: unknown) => { const r = await fetch(`${app.origin}/api/${path}`, { method, headers: { 'x-director': '1', ...(body && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}) }, body: body instanceof Uint8Array ? body as BodyInit : body ? JSON.stringify(body) : undefined }); return { status: r.status, data: await r.json() as any }; };
@@ -78,13 +79,14 @@ test('本機做不好自動改交 Claude；沒有同意付費就不送出', asyn
 test('一鍵製作：依序做完、單一分鏡失敗不中斷、有問題的舊動畫自動重做、可以取消', async () => {
   assert.equal((await call('POST', `${P}/voice?shot=S01&source=record`, wav(3000))).status, 200); await finish((await ok<MediaTask[]>('GET', `${P}/media`)).find((t) => t.kind === 'align') ?? { state: 'done' } as MediaTask);
   let t = await auto(['S01', 'S02']); assert.match(t.items[2].error, /S02 還沒審核通過，先略過/); assert.equal((await ok('GET', P)).shots[1].media.picture, null);
-  await op({ op: 'statuses', ids: ['S02'], status: 'approved' }); local = cloud = 0; t = await auto(['S01', 'S02']); const [voice, , picture, check] = t.items;
-  assert.match(voice.error, /S02.*自己錄音/, '只有做不了的分鏡會列出原因'); assert.equal(picture.state, 'done', picture.error); assert.equal(check.state, 'done', check.error);
+  await op({ op: 'statuses', ids: ['S02'], status: 'approved' }); local = cloud = 0; t = await auto(['S01', 'S02']); const [voice, , picture, sfx, check] = t.items;
+  assert.match(voice.error, /S02.*自己錄音/, '只有做不了的分鏡會列出原因'); assert.equal(picture.state, 'done', picture.error); assert.equal(check.state, 'done', check.error); assert.equal(sfx.state, 'done', sfx.error);
   assert.deepEqual([local, cloud], [0, 1], '只做缺少的 S02，而且交給 Claude'); let p = await ok('GET', P); assert.ok(p.shots.every((s) => s.media.picture && p.checks[s.id]));
+  assert.deepEqual(p.shots.map((s) => s.sfx?.map((c) => [c.name, c.word?.text])), [[['彈出', '散射']], []], 'AI 直接放好音效；不需要的分鏡記為不用'); assert.ok(p.shots.every((s) => s.storyboardStatus === 'approved')); sounds = 0;
   assert.deepEqual((await ok<MediaTask[]>('GET', `${P}/media`)).filter((x) => x.kind === 'check').length, 0, '子工作不另外列出');
   // 已經存檔、當時沒有發現重疊的舊動畫
   await writeFile(join(p.path, 'shots/S01', p.shots[0].media.picture!.file), ugly); const was = p.shots[0].media.picture!.version;
-  cloud = 0; t = await auto(['S01']); assert.equal(cloud, 1); p = await ok('GET', P); assert.equal(p.shots[0].media.picture!.version, was + 1); assert.equal(p.checks.S01.findings.filter((f) => /重疊/.test(f.problem)).length, 0);
+  cloud = 0; t = await auto(['S01']); assert.deepEqual([cloud, sounds], [1, 0], '設計過的音效不重做'); p = await ok('GET', P); assert.equal(p.shots[0].media.picture!.version, was + 1); assert.equal(p.checks.S01.findings.filter((f) => /重疊/.test(f.problem)).length, 0);
   // 取消會連同正在做的步驟一起停止
   const run = await ok<MediaTask>('POST', `${P}/auto`, { ids: ['S01', 'S02'], redo: false }); assert.equal((await call('POST', `${P}/auto`, { ids: ['S01'] })).status, 409); await ok('DELETE', `media/${run.id}`); assert.equal((await finish(run)).state, 'cancelled');
   for (const x of await ok<MediaTask[]>('GET', `${P}/media`)) assert.notEqual(x.state, 'running');

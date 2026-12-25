@@ -1,5 +1,6 @@
 // 動畫沙箱的外層：動畫程式只在隔離的 iframe 裡執行，這裡只負責傳資料與時間
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { isPage } from '../shared/page.ts';
 import type { StageConfig } from '../shared/timing.ts';
 import type { Project, Shot } from '../shared/types.ts';
 import { libFile, shotFile, snapFile } from './api.ts';
@@ -30,11 +31,12 @@ export class StageLink {
   }
   /** 載入分鏡動畫；程式與時間都沒變就沿用 */
   async load(p: Project, s: Shot, cfg: StageConfig) {
-    const pic = s.media.picture; if (!pic) return false;
-    const key = pic.file + JSON.stringify(cfg);
+    // 由導演台排版的分鏡沒有動畫檔，內容都在 cfg 裡
+    const pic = isPage(s) ? null : s.media.picture; if (!pic && !isPage(s)) return false;
+    const key = (pic?.file ?? 'page') + JSON.stringify(cfg);
     if (this.#keys.get(s.id) === key) return true;
     this.#keys.set(s.id, key); this.#loaded.delete(s.id);
-    try { const r = await fetch(shotFile(p.folder, s.id, pic.file)); if (!r.ok) throw new Error('找不到動畫檔'); await this.call('load', s.id, await r.text(), cfg); if (this.#keys.get(s.id) !== key) return false; this.#loaded.add(s.id); this.#trim(); return true; } catch (e) { if (this.#keys.get(s.id) === key) { this.#keys.delete(s.id); this.onError(s.id, (e as Error).message); } return false; }
+    try { let code = ''; if (pic) { const r = await fetch(shotFile(p.folder, s.id, pic.file)); if (!r.ok) throw new Error('找不到動畫檔'); code = await r.text(); } await this.call('load', s.id, code, cfg); if (this.#keys.get(s.id) !== key) return false; this.#loaded.add(s.id); this.#trim(); return true; } catch (e) { if (this.#keys.get(s.id) === key) { this.#keys.delete(s.id); this.onError(s.id, (e as Error).message); } return false; }
   }
   /** 每個動畫佔用一個背景程式，因此最多保留 12 個 */
   #trim() { while (this.#loaded.size > 12) { const id = this.#loaded.values().next().value!; this.#loaded.delete(id); this.#keys.delete(id); void this.call('unload', id).catch(() => {}); } }

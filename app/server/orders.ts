@@ -1,9 +1,10 @@
 // 修改單：把使用者的說明交給 AI，換成「只動勾選軌道」的具體設定，再由後端逐項比對
 import { randomUUID } from 'node:crypto';
 import { cleanClip } from '../shared/clip.ts';
-import { charCount, durationOf, MAX_OVERLAY, numberIssues, numbersIn, seconds, VISUAL_NAMES } from '../shared/rules.ts';
+import { charCount, durationOf, hasPicture, MAX_OVERLAY, numberIssues, numbersIn, seconds, VISUAL_NAMES } from '../shared/rules.ts';
+import { CHARTS, isLayout, isPage, layoutName, LAYOUTS, pageOf, pageProblem, screenText } from '../shared/page.ts';
 import { voiceFor } from '../shared/timing.ts';
-import type { AudioItem, ChangeOrder, ChangeSet, Clip, JobInput, Project, Region, Settings, TrackKind } from '../shared/types.ts';
+import type { AudioItem, ChangeOrder, ChangeSet, Clip, JobInput, Project, Region, Settings, Shot, TrackKind } from '../shared/types.ts';
 import { AppError, now } from './files.ts';
 import { context, DATA_NOTE, Rejected, type Plan } from './jobs.ts';
 import { orderBase } from './projects.ts';
@@ -30,26 +31,28 @@ export function revisePlan(p: Project, input: Input, audio: AudioItem[], setting
   if (r && !([r.x, r.y, r.w, r.h].every((v) => Number.isFinite(v) && v >= 0 && v <= 1) && r.w > 0 && r.h > 0)) throw new AppError('圈選範圍不正確');
   if (input.screenshot && !/^[\w-]+\.(png|jpe?g|webp)$/i.test(input.screenshot)) throw new AppError('截圖不正確');
   if (!p.finalized || s.storyboardStatus !== 'approved') throw new AppError(`${s.id} 的分鏡還沒審核通過，請先到分鏡確認`, 409);
-  const v = s.media.voice, clip = s.visualType === 'animation' ? null : s.media.clip, st = stateOf(s, { schema: 1, voice: { active: 0, versions: [] }, picture: { active: 0, versions: [] }, clip, sound: s.media.sound }), dur = durationOf(s), from = voiceFor(p, s, settings).source, at = Math.round(Math.max(0, Math.min(dur, Number(input.at) || 0)));
+  const page = isPage(s), photo = s.layout === 'image', PAGES = ['title', 'list', 'table', 'chart', 'steps'], v = s.media.voice, clip = s.visualType === 'animation' ? null : s.media.clip, st = stateOf(s, { schema: 1, voice: { active: 0, versions: [] }, picture: { active: 0, versions: [] }, clip, sound: s.media.sound }), dur = durationOf(s), from = voiceFor(p, s, settings).source, at = Math.round(Math.max(0, Math.min(dur, Number(input.at) || 0)));
   if (tracks.includes('voice') && !v) throw new AppError(`${s.id} 還沒有人聲`, 409);
-  if (tracks.includes('picture') && (s.visualType === 'animation' ? !s.media.picture : !clip)) throw new AppError(`${s.id} 還沒有${s.visualType === 'animation' ? '動畫' : VISUAL_NAMES[s.visualType]}`, 409);
+  if (tracks.includes('picture') && !hasPicture(s)) throw new AppError(`${s.id} 還沒有${page ? '完整的版面內容' : s.visualType === 'animation' ? '動畫' : VISUAL_NAMES[s.visualType]}`, 409);
   const sec = (ms: number | null) => (ms === null ? -1 : Math.round(ms / 10) / 100), area = (x: Clip['zooms'][number]) => ({ from: sec(x.at), to: sec(x.to), x: x.x, y: x.y, w: x.w, h: x.h });
   const now0 = {
     voice: { db: st.voice, redo: false },
-    picture: clip ? { start: sec(clip.start), end: sec(clip.end), fit: clip.fit, keepSound: clip.keepSound, soundDb: s.media.sound.clip, seconds: (s.durationMs ?? 0) / 1000, zooms: clip.zooms.map(area), marks: clip.marks.map((m) => ({ kind: m.kind, text: m.text, ...area(m) })) }
+    picture: clip ? { start: sec(clip.start), end: sec(clip.end), fit: clip.fit, keepSound: clip.keepSound, soundDb: s.media.sound.clip, seconds: (s.durationMs ?? 0) / 1000, zooms: clip.zooms.map(area), marks: clip.marks.map((m) => ({ kind: m.kind, text: m.text, ...area(m) })), ...(photo && { overlayText: s.overlayText }) }
+      : page ? { layout: s.layout, chart: s.chart, overlayText: s.overlayText, seconds: (s.durationMs ?? 0) / 1000 }
       : { instruction: '', overlayText: s.overlayText, seconds: (s.durationMs ?? 0) / 1000 },
     sfx: { name: s.sfx?.name ?? '', db: st.sfx.db, at: sec(st.sfx.at) }, music: { name: s.music?.name ?? '', db: st.music.db },
   };
   const list = (k: 'sfx' | 'music') => audio.filter((a) => a.kind === k), box = { from: num, to: num, x: num, y: num, w: num, h: num };
   const part: Record<TrackKind, object> = {
     voice: obj({ db: num, redo: bool }),
-    picture: clip ? obj({ start: num, end: num, fit: { type: 'string', enum: ['hold', 'speed'] }, keepSound: bool, soundDb: num, seconds: num, zooms: arr(obj(box)), marks: arr(obj({ kind: { type: 'string', enum: ['box', 'text', 'cover'] }, text: str, ...box })) }) : obj({ instruction: str, overlayText: arr(str), seconds: num }),
+    picture: clip ? obj({ start: num, end: num, fit: { type: 'string', enum: ['hold', 'speed'] }, keepSound: bool, soundDb: num, seconds: num, zooms: arr(obj(box)), marks: arr(obj({ kind: { type: 'string', enum: ['box', 'text', 'cover'] }, text: str, ...box })), ...(photo && { overlayText: arr(str) }) }) : page ? obj({ layout: { type: 'string', enum: PAGES }, chart: { type: 'string', enum: Object.keys(CHARTS) }, overlayText: arr(str), seconds: num }) : obj({ instruction: str, overlayText: arr(str), seconds: num }),
     sfx: obj({ name: str, db: num, at: num }), music: obj({ name: str, db: num }),
   };
   const guide: Record<TrackKind, string> = {
     voice: `voice：db 是人聲音量（-30～12，0 是原本大小）；redo 為 true 表示用同一段旁白重新產生人聲，只在唸得不好或唸錯時使用。${from === 'record' ? '這個分鏡是自己錄音，redo 必須是 false；需要重錄時寫在 outside。' : ''}旁白文字不能改，要改文字時寫在 outside。`,
-    picture: clip ? `picture：${clip.kind === 'video' ? `start、end 是錄影的使用範圍（秒，錄影全長 ${sec(clip.srcMs)}）；fit 是錄影比分鏡短時的做法，hold 停在最後一格、speed 微調速度；` : 'start、end 都是 0；'}zooms 是放大的範圍、marks 是標示（box 框線、text 文字、cover 遮蓋）。x、y、w、h 是佔畫面的比例（0～1，左上角是 0,0）；from、to 是秒，從剪輯的起點算起，to 用 -1 表示直到結尾；放大的時間不可重疊。seconds 是分鏡長度，0 表示依旁白。原始檔不會被改動。`
-      : 'picture：instruction 寫給動畫工程師，具體說明要改什麼、改成什麼、在哪個時間與位置，其他部分保持不變；要能單獨看懂，不要寫「圈選處」；不必改動畫程式時給空字串。overlayText 是改完後完整的螢幕文字清單。seconds 是分鏡長度，0 表示依旁白。',
+    picture: clip ? `picture：${clip.kind === 'video' ? `start、end 是錄影的使用範圍（秒，錄影全長 ${sec(clip.srcMs)}）；fit 是錄影比分鏡短時的做法，hold 停在最後一格、speed 微調速度；` : 'start、end 都是 0；'}zooms 是放大的範圍、marks 是標示（box 框線、text 文字、cover 遮蓋）。x、y、w、h 是佔畫面的比例（0～1，左上角是 0,0）；from、to 是秒，從剪輯的起點算起，to 用 -1 表示直到結尾；放大的時間不可重疊。seconds 是分鏡長度，0 表示依旁白。原始檔不會被改動。${photo ? 'overlayText 是圖片旁邊的說明文字，一行一項，沒有就給空陣列。' : ''}`
+      : page ? `picture：這個分鏡由導演台排版，字級、位置與顏色會自動決定，不能指定；使用者要求調整這些時寫在 outside。layout 是版面：${PAGES.map((k) => `${k}＝${LAYOUTS[k as 'list'].name}`).join('、')}。chart 是圖表種類：${Object.entries(CHARTS).map(([k, t]) => `${k}＝${t}`).join('、')}。overlayText 是改完後完整的畫面文字，一行一項；list、steps 寫「重點」或「重點 | 補充」，table 第一行是欄名、用 | 分欄，chart 每行「名稱 | 數值」。需要動畫時不要硬改，寫在 outside，請使用者到分鏡換版面。seconds 是分鏡長度，0 表示依旁白。`
+      : `picture：instruction 寫給動畫工程師，具體說明要改什麼、改成什麼、在哪個時間與位置，其他部分保持不變；要能單獨看懂，不要寫「圈選處」；不必改動畫程式時給空字串。overlayText 是改完後完整的畫面文字清單${s.layout === 'text_animation' ? '，由導演台排在左側，只改這些文字時 instruction 給空字串' : ''}。seconds 是分鏡長度，0 表示依旁白。`,
     sfx: `sfx：name 只能用清單中的音效名稱，空字串表示不用音效；db 是音量（-30～12）；at 是開始時間（秒）。清單：${list('sfx').map((a) => a.name).join('、') || '（沒有）'}`,
     music: `music：name 只能用清單中的音樂名稱，空字串表示不用音樂；db 是這個分鏡範圍的音量（-30～12）。清單：${list('music').map((a) => `${a.name}${a.mood && `（${a.mood}）`}`).join('、') || '（沒有）'}`,
   };
@@ -61,7 +64,7 @@ export function revisePlan(p: Project, input: Input, audio: AudioItem[], setting
 - 只做使用者要求的事，不要順便改其他地方。
 - 使用者的要求若需要更動沒有勾選的軌道、其他分鏡或旁白文字，不要硬改，寫在 outside，用一句話說明要到哪裡處理；沒有就給空字串。
 - summary 用一句話說明這次改了什麼，讓不懂剪輯的人看得懂。
-- 不可加入旁白、螢幕文字與求證資料中沒有的數字，除非使用者明確寫出。
+- 不可加入旁白、說明、畫面文字與求證資料中沒有的數字，除非使用者明確寫出。
 使用繁體中文（台灣用語）。
 ${DATA_NOTE}`,
     prompt: `${context(p)}
@@ -73,7 +76,7 @@ ${tracks.map((k) => guide[k]).join('\n')}
 說明時播放器停在第 ${(at / 1000).toFixed(1)} 秒（分鏡全長 ${(dur / 1000).toFixed(1)} 秒）。${r ? `圈選的範圍：${placeOf(r)}（畫面中的紅框，紅框本身不是影片內容）。` : ''}
 
 資料：
-${JSON.stringify({ 分鏡: { id: s.id, 類型: VISUAL_NAMES[s.visualType], summary: s.summary, ...s.motion, 旁白: s.narration, 螢幕文字: s.overlayText }, 目前設定: Object.fromEntries(tracks.map((k) => [k, now0[k]])), 沒有勾選的軌道: Object.fromEntries(KINDS.filter((k) => !tracks.includes(k)).map((k) => [k, k === 'picture' ? s.summary : now0[k]])), 之前的修改: past }, null, 1)}`,
+${JSON.stringify({ 分鏡: { id: s.id, 版面: layoutName(s.layout), 主題: s.summary, 說明與素材: s.note, 呈現方式: s.advice?.idea ?? '', 旁白: s.narration, 畫面文字: s.overlayText }, 目前設定: Object.fromEntries(tracks.map((k) => [k, now0[k]])), 沒有勾選的軌道: Object.fromEntries(KINDS.filter((k) => !tracks.includes(k)).map((k) => [k, k === 'picture' ? s.summary : now0[k]])), 之前的修改: past }, null, 1)}`,
     schema: obj({ shotId: str, summary: str, outside: str, ...Object.fromEntries(tracks.map((k) => [k, part[k]])) }),
     read(d) {
       const extra = KINDS.filter((k) => d[k] !== undefined && !tracks.includes(k));
@@ -91,28 +94,42 @@ ${JSON.stringify({ 分鏡: { id: s.id, 類型: VISUAL_NAMES[s.visualType], summa
         put('voice', '人聲音量', dbs(st.voice), dbs(set.voice.db));
         if (redo) { put('voice', '人聲', `第 ${v!.version} 版`, '用同一段旁白重新產生一版'); effects.push(clip?.kind === 'video' ? '人聲長度可能改變。錄影會配合新的長度，後面的分鏡只平移時間' : '人聲長度可能改變。畫面會依新的旁白時間重新配速，動畫內容不變；後面的分鏡只平移時間'); estimateMs += usual(p, 'voice', from === 'cloud'); }
       }
+      const lines0 = (L: string[]) => L.map((t) => `「${t}」`).join('、') || '（無）';
+      /** 檢查改完後的畫面文字；沒有根據的數字與放不下的內容都退回 */
+      const words = (raw: string[], shape: Partial<Shot> = {}) => {
+        const L = raw.map((t) => t.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean), to = { ...s, ...shape, overlayText: L }, known = numbersIn([s.narration, note, s.summary, s.note, ...s.overlayText, ...s.sources.flatMap((y) => [y.claim, y.quote, y.calc])].join('\n')), made = numbersIn(screenText(to).join('\n')).filter((n) => !known.includes(n)), why = L.length > 12 ? '畫面文字最多 12 行' : pageProblem(to, s.characters.length);
+        if (made.length) throw new Rejected(`畫面文字出現沒有根據的數字：${made.join('、')}`); if (why) throw new Rejected(why);
+        after.overlayText = L; Object.assign(after, shape); const bad = numberIssues(after).filter((n) => !numberIssues(s).some((y) => y.n === n.n)); if (bad.length) effects.push(`提醒：${bad.map((n) => n.message).join('；')}。若是事實數字，可以到分鏡補上出處`);
+        return L;
+      };
       if (tracks.includes('picture') && clip) {
         const x = d.picture, span = (y: any) => ({ at: time(y.from), to: y.to < 0 ? null : time(y.to), x: y.x, y: y.y, w: y.w, h: y.h }); let c: Clip;
         try { c = cleanClip({ ...clip, start: time(x.start), end: time(x.end), fit: x.fit, keepSound: x.keepSound, zooms: x.zooms.map(span), marks: x.marks.map((m: any) => ({ kind: m.kind, text: m.text, ...span(m) })) }, clip); } catch (e) { if (e instanceof TypeError) throw e; throw new Rejected((e as Error).message); }
         const soundDb = db(x.soundDb, 0), durationMs = length(x.seconds), marks = (y: Clip) => y.marks.map((m) => ({ box: '框線', text: `文字「${m.text}」`, cover: '遮蓋' })[m.kind]).join('、') || '沒有', zooms = (y: Clip) => y.zooms.map((z) => `${sec(z.at)}–${z.to === null ? '結尾' : sec(z.to)} 秒`).join('、') || '沒有', J = JSON.stringify;
         set.picture = { instruction: '', ...(J(c) !== J(clip) && { clip: c }), ...(soundDb !== s.media.sound.clip && { db: soundDb }), ...(durationMs !== s.durationMs && { durationMs }) };
+        if (photo) { const L = words(x.overlayText); if (J(L) !== J(s.overlayText)) { set.picture.overlayText = L; put('picture', '說明文字', lines0(s.overlayText), lines0(L)); } }
         put('picture', '使用範圍', `${sec(clip.start)}–${sec(clip.end)} 秒`, `${sec(c.start)}–${sec(c.end)} 秒`);
         if (J(c.zooms) !== J(clip.zooms)) items.push({ track: 'picture', name: '放大', before: zooms(clip), after: zooms(c) === zooms(clip) ? `${zooms(c)}（位置改變）` : zooms(c) });
         if (J(c.marks) !== J(clip.marks)) items.push({ track: 'picture', name: '標示', before: marks(clip), after: marks(c) === marks(clip) ? `${marks(c)}（位置或時間改變）` : marks(c) });
         put('picture', '長度不同時', { hold: '停在最後一格', speed: '微調速度' }[clip.fit], { hold: '停在最後一格', speed: '微調速度' }[c.fit]);
         put('picture', '錄影原音', clip.keepSound ? `保留 ${dbs(s.media.sound.clip)}` : '不使用', c.keepSound ? `保留 ${dbs(soundDb)}` : '不使用');
+      } else if (tracks.includes('picture') && page) {
+        const x = d.picture; if (!isLayout(x.layout) || !PAGES.includes(x.layout)) throw new Rejected('版面不正確');
+        const L = words(x.overlayText, { layout: x.layout, chart: x.chart }), durationMs = length(x.seconds), name = (y: Pick<Shot, 'layout' | 'chart'>) => (y.layout === 'chart' ? `圖表：${CHARTS[y.chart]}` : layoutName(y.layout));
+        put('picture', '版面', name(s), name({ layout: x.layout, chart: x.chart })); put('picture', '畫面文字', lines0(s.overlayText), lines0(L));
+        set.picture = { instruction: '', ...(x.layout !== s.layout && { layout: x.layout }), ...(x.chart !== s.chart && { chart: x.chart }), ...(JSON.stringify(L) !== JSON.stringify(s.overlayText) && { overlayText: L }), ...(durationMs !== s.durationMs && { durationMs }) };
       } else if (tracks.includes('picture')) {
-        const x = d.picture, text: string[] = x.overlayText.map((t: string) => t.trim()).filter(Boolean), long = text.find((t) => charCount(t) > MAX_OVERLAY); let instruction = String(x.instruction).trim().slice(0, 2000);
-        if (long || text.length > 6) throw new Rejected(long ? `螢幕文字「${long}」超過 ${MAX_OVERLAY} 字` : '螢幕文字最多 6 則');
-        const known = numbersIn([s.narration, note, ...s.overlayText, ...s.sources.flatMap((y) => [y.claim, y.quote, y.calc])].join('\n')), made = numbersIn(text.join('\n')).filter((n) => !known.includes(n)); if (made.length) throw new Rejected(`螢幕文字出現沒有根據的數字：${made.join('、')}`);
-        const changed = JSON.stringify(text) !== JSON.stringify(s.overlayText), durationMs = length(x.seconds), list0 = (L: string[]) => L.map((t) => `「${t}」`).join('、') || '（無）';
-        put('picture', '螢幕文字', list0(s.overlayText), list0(text));
+        const x = d.picture, text: string[] = x.overlayText.map((t: string) => t.trim()).filter(Boolean), long = text.find((t) => t.split(/[|｜：]/).some((y) => charCount(y) > MAX_OVERLAY)); let instruction = String(x.instruction).trim().slice(0, 2000);
+        if (long || text.length > 6) throw new Rejected(long ? `畫面文字「${long}」超過 ${MAX_OVERLAY} 字` : '畫面文字最多 6 行');
+        words(x.overlayText);
+        const changed = JSON.stringify(text) !== JSON.stringify(s.overlayText), durationMs = length(x.seconds);
+        put('picture', '畫面文字', lines0(s.overlayText), lines0(text));
         if (instruction) put('picture', '動畫', '目前的畫面', instruction);
-        if (changed) instruction = `${instruction}\n螢幕文字由 ${list0(s.overlayText)} 改成 ${list0(text)}。`.trim();
+        // 「文字加動畫」的文字由導演台排版，不必改寫動畫
+        if (changed && !pageOf(s)) instruction = `${instruction}\n畫面文字由 ${lines0(s.overlayText)} 改成 ${lines0(text)}。`.trim();
         // 工程師看不到圈選與播放位置，一併寫清楚
         if (instruction) instruction += `\n（使用者說明時停在第 ${(at / 1000).toFixed(1)} 秒${r ? `；圈選的範圍：${placeOf(r)}` : ''}）`;
         set.picture = { instruction, ...(changed && { overlayText: text }), ...(durationMs !== s.durationMs && { durationMs }) };
-        after.overlayText = text; const bad = numberIssues(after).filter((n) => !numberIssues(s).some((y) => y.n === n.n)); if (bad.length) effects.push(`套用前要先在分鏡加上出處：${bad.map((n) => n.message).join('；')}`);
         if (instruction) { effects.push('AI 會改寫這個分鏡的動畫程式，通過檢查後存成新的一版'); estimateMs += usual(p, 'picture'); }
       }
       for (const k of ['sfx', 'music'] as const) if (tracks.includes(k)) {

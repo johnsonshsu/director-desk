@@ -1,9 +1,10 @@
 // 播放器：動畫、錄影、圖片、人聲與配樂一起播放。聲音的時間與音量和成片使用同一份計畫
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { clipProblem, camCss, lookAt, sourceAt, speedOf } from '../shared/clip.ts';
-import { durationOf, needsPicture, needsVoice, seconds, type timeline, VISUAL_NAMES } from '../shared/rules.ts';
+import { isPage } from '../shared/page.ts';
+import { durationOf, hasPicture, needsPicture, needsVoice, seconds, type timeline, VISUAL_NAMES } from '../shared/rules.ts';
 import { baseGain, gainAt, measure, soundPlan, type SoundCue } from '../shared/sound.ts';
-import { captionsOf, stageConfig } from '../shared/timing.ts';
+import { captionsOf, photoPage, stageConfig } from '../shared/timing.ts';
 import type { Clip, Project, Shot } from '../shared/types.ts';
 import { assetFile, libFile, shotFile, snapFile, useApp, useProject } from './api.ts';
 import { fontStack, ShotFrame } from './figure.tsx';
@@ -12,17 +13,20 @@ import { audioContext, loadVoice, PlayIcon, type StageLink, StageView, useLatest
 export const tc = (ms: number) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${(Math.floor((ms % 60000) / 100) / 10).toFixed(1).padStart(4, '0')}`;
 
 /* ---------- 錄影與圖片 ---------- */
-export function ClipView({ p, c, dur, t, on, gain = 0, flat, hidden, onError }: { p: Project; c: Clip; dur: number; t: number; on: boolean; /** 錄影原音的音量，0 為靜音 */ gain?: number; /** 編輯標示時不套用放大 */ flat?: boolean; hidden?: boolean; onError?(m: string): void }) {
+export function ClipView({ p, c, dur, t, on, gain = 0, flat, hidden, page, onError }: { p: Project; /** 圖片加說明：圖片下層的版面與圖片的位置 */ page?: ReturnType<typeof photoPage>; c: Clip; dur: number; t: number; on: boolean; /** 錄影原音的音量，0 為靜音 */ gain?: number; /** 編輯標示時不套用放大 */ flat?: boolean; hidden?: boolean; onError?(m: string): void }) {
   const ref = useRef<HTMLVideoElement>(null), look = lookAt(c, dur, t, p.snapshot.style!.palette, p.snapshot.fonts?.body.family ?? ''), src = assetFile(p.folder, c.file), at = sourceAt(c, dur, t) / 1000, over = at * 1000 >= c.end - 1;
   useEffect(() => {
     const v = ref.current; if (!v) return;
     v.playbackRate = speedOf(c, dur); v.volume = Math.min(1, gain); v.muted = !gain;
     if (on && !over && !hidden) { if (Math.abs(v.currentTime - at) > 0.2) v.currentTime = at; if (v.paused) v.play().catch(() => {}); } else { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - at) > 0.015) v.currentTime = at; }
   }, [on, at, over, hidden, gain, c, dur]);
-  return <div className="clip" style={{ transform: flat ? undefined : camCss(look), visibility: hidden ? 'hidden' : undefined }}>
+  const view = <div className="clip" style={{ transform: flat ? undefined : camCss(look), visibility: hidden ? 'hidden' : undefined }}>
     {c.kind === 'video' ? <video ref={ref} src={src} preload="auto" playsInline onError={() => onError?.('瀏覽器無法播放這個錄影的格式，因此看不到預覽；輸出影片不受影響')} /> : <img src={src} alt="" onError={() => onError?.('讀不到這張圖片')} />}
     <svg viewBox="0 0 1920 1080" aria-hidden="true" dangerouslySetInnerHTML={{ __html: look.svg }} />
   </div>;
+  if (!page) return view;
+  const { x, y, w, h } = page.box;
+  return <div className="photo" style={{ visibility: hidden ? 'hidden' : undefined }}><svg viewBox="0 0 1920 1080" aria-hidden="true" dangerouslySetInnerHTML={{ __html: page.page }} /><div style={{ left: `${x / 19.2}%`, top: `${y / 10.8}%`, width: `${w / 19.2}%`, height: `${h / 10.8}%` }}>{view}</div></div>;
 }
 
 /* ---------- 聲音 ---------- */
@@ -51,7 +55,8 @@ export const heard = () => { const ac = audioContext(); return ac.currentTime - 
 
 /* ---------- 播放器 ---------- */
 export type Entry = ReturnType<typeof timeline>[number];
-const drawable = (s: Shot) => s.visualType === 'animation' && !!s.media.picture;
+const drawable = (s: Shot) => s.visualType === 'animation' && hasPicture(s);
+const missing = (s: Shot) => (s.layout === 'auto' ? '還沒決定版面' : hasPicture(s) ? '還沒選風格，先用灰色預覽' : isPage(s) ? '版面內容還不完整' : `還沒有${s.visualType === 'animation' ? '動畫，先用示意圖代替' : `${VISUAL_NAMES[s.visualType]}，先用示意圖代替`}`);
 
 /** L 必須從影片開頭起算。only 只播放一個分鏡；layer 疊在畫面最上層 */
 export function usePlayer(L: Entry[], { only, layer }: { only?: string; layer?: ReactNode } = {}) {
@@ -101,11 +106,11 @@ export function usePlayer(L: Entry[], { only, layer }: { only?: string; layer?: 
   const key = useLatest((e: KeyboardEvent) => { if (e.code === 'Space' && !document.querySelector('dialog[open]') && !(e.target as Element).closest('input,textarea,select,button,a,video,summary')) { e.preventDefault(); run.current ? stop() : void play(); } });
   useEffect(() => { const f = (e: KeyboardEvent) => key.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, []);
 
-  const clips = (one ? [one] : L.slice(now, now + 2)).filter(({ shot }) => shot.visualType !== 'animation' && !clipProblem(shot) && p.snapshot.style), drawn = !!s && !err.m[s.id] && (s.visualType === 'animation' ? !!s.media.picture : !clipProblem(s) && !!p.snapshot.style);
+  const clips = (one ? [one] : L.slice(now, now + 2)).filter(({ shot }) => shot.visualType !== 'animation' && !clipProblem(shot) && p.snapshot.style), drawn = !!s && !err.m[s.id] && hasPicture(s) && !!p.snapshot.style;
   const view = <>
     <div><StageView onLink={setStage}>
-      {clips.map((x) => <ClipView key={x.shot.id} p={p} c={x.shot.media.clip!} dur={durationOf(x.shot)} t={x === cur ? t - x.start : 0} on={on} hidden={x !== cur} gain={x.shot.media.clip!.keepSound ? 10 ** (x.shot.media.sound.clip / 20) : 0} onError={(m) => err.set(x.shot.id, m)} />)}
-      {s && !drawn && <div className="cover"><ShotFrame shot={s} palette={p.snapshot.style?.palette} fonts={p.snapshot.fonts} characters={p.snapshot.characters} src={(f) => snapFile(p.folder, f)} /><span className="tag">{err.m[s.id] || `還沒有${s.visualType === 'animation' ? '動畫' : VISUAL_NAMES[s.visualType]}，先用示意圖代替`}</span></div>}
+      {clips.map((x) => <ClipView key={x.shot.id} p={p} c={x.shot.media.clip!} dur={durationOf(x.shot)} t={x === cur ? t - x.start : 0} on={on} hidden={x !== cur} page={photoPage(times.get(x.shot.id)!, x === cur ? t - x.start : 0)} gain={x.shot.media.clip!.keepSound ? 10 ** (x.shot.media.sound.clip / 20) : 0} onError={(m) => err.set(x.shot.id, m)} />)}
+      {s && !drawn && <div className="cover"><ShotFrame shot={s} palette={p.snapshot.style?.palette} fonts={p.snapshot.fonts} characters={p.snapshot.characters} src={(f) => snapFile(p.folder, f)} /><span className="tag">{err.m[s.id] || missing(s)}</span></div>}
       {subs && cap && <div className="sub" style={{ fontFamily: fontStack(p.snapshot.fonts?.body) }}>{cap.text}</div>}
       {layer}
     </StageView>

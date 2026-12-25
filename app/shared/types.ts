@@ -1,5 +1,5 @@
-// 前後端共用的資料型別。專案檔的 schema 有變動時，要在 server/store.ts 加上升級步驟
-export const SCHEMA = 1;
+// 前後端共用的資料型別。PROJECT_SCHEMA 是專案、版本與範本檔的格式，有變動時要在 shared/page.ts 加上升級步驟
+export const SCHEMA = 1, PROJECT_SCHEMA = 2;
 
 export type ReviewStatus = 'pending' | 'needs_changes' | 'approved';
 export type VisualType = 'animation' | 'screen_recording' | 'image';
@@ -20,7 +20,15 @@ export interface SourceRef {
 }
 
 export interface Chapter { id: string; name: string }
+/** 第 1 版專案的動態細節；現在併入「說明與素材」 */
 export interface Motion { subject: string; from: string; to: string; how: string }
+/** 一個分鏡就是一頁簡報。animation 與 text_animation 的動畫由 AI 寫程式，其餘由導演台直接排版 */
+export type Layout = 'title' | 'list' | 'text_animation' | 'animation' | 'table' | 'chart' | 'steps' | 'image' | 'screen';
+export type ChartKind = 'bar' | 'line' | 'pie';
+/** 一個版面要顯示的文字：一行一項，表格與圖表用 | 分欄 */
+export interface PageText { layout: Layout; chart: ChartKind; lines: string[] }
+/** AI 選這個版面的理由、呈現方式、還缺的資料與備選版面 */
+export interface Advice { why: string; idea: string; lack: string; other: PageText | null }
 export interface AudioPick { id: string; name: string }
 
 /** 一段講稿就是一個分鏡；編號建立後不變，移動順序也不改 */
@@ -31,10 +39,20 @@ export interface Shot {
   sources: SourceRef[];
   /** null 表示依旁白字數估算 */
   durationMs: number | null;
+  /** 由版面決定，不能單獨修改 */
   visualType: VisualType;
+  /** 主題：這一頁要講的一件事 */
   summary: string;
-  motion: Motion;
+  /** 說明與素材：重點、數據、表格文字或想要的感覺。只由使用者填寫，AI 不會更動 */
+  note: string;
+  /** auto 表示還沒決定，由 AI 建議 */
+  layout: Layout | 'auto';
+  chart: ChartKind;
+  /** 畫面文字；格式和 PageText 的 lines 相同 */
   overlayText: string[];
+  advice: Advice | null;
+  /** 第 1 版專案原本的內容；用來判斷以前做好的動畫是否仍相符 */
+  old?: { motion: Motion; overlayText?: string[] };
   characters: { characterId: string; expression: string }[];
   sfx: AudioPick | null;
   music: AudioPick | null;
@@ -102,8 +120,10 @@ export interface Track<T> { active: number; versions: T[] }
 interface SettingTake extends TakeFrom { version: number; /** 空字串表示修改前原本的設定 */ createdAt: string; note: string }
 export interface ClipTake extends SettingTake { clip: Clip; db: number; durationMs?: number | null }
 export interface SfxTake extends SettingTake { pick: AudioPick | null; db: number; at: number }
+/** 由導演台排版的畫面 */
+export interface PageTake extends SettingTake { layout: Layout; chart: ChartKind; summary: string; overlayText: string[]; durationMs: number | null }
 export interface MusicTake extends SettingTake { pick: AudioPick | null; db: number }
-export interface Mix { schema: number; voice: Track<VoiceTake>; picture: Track<PictureTake>; clip?: Clip | null; sound?: Sound; /** 剪輯、音效與音樂的歷次設定；目前採用的仍記在 clip、sound 與分鏡表 */ clips?: Track<ClipTake>; sfx?: Track<SfxTake>; music?: Track<MusicTake> }
+export interface Mix { schema: number; voice: Track<VoiceTake>; picture: Track<PictureTake>; clip?: Clip | null; sound?: Sound; /** 剪輯、音效與音樂的歷次設定；目前採用的仍記在 clip、sound 與分鏡表 */ clips?: Track<ClipTake>; pages?: Track<PageTake>; sfx?: Track<SfxTake>; music?: Track<MusicTake> }
 /** 給畫面顯示的版本清單；bad 是不能切換的原因，空字串表示可以切換 */
 export interface TakeInfo { version: number; at: string; by: 'human' | 'ai'; text: string; note: string; bad: string }
 export type TrackList = Record<TrackKind, { active: number; list: TakeInfo[] }>;
@@ -135,7 +155,7 @@ export interface Region { x: number; y: number; w: number; h: number }
 export interface ChangeSet {
   voice?: { db: number; redo: boolean };
   /** instruction 有內容時，由 AI 依它改寫動畫 */
-  picture?: { instruction: string; overlayText?: string[]; durationMs?: number | null; clip?: Clip; db?: number };
+  picture?: { instruction: string; overlayText?: string[]; layout?: Layout; chart?: ChartKind; durationMs?: number | null; clip?: Clip; db?: number };
   sfx?: { pick: AudioPick | null; db: number; at: number };
   music?: { pick: AudioPick | null; db: number };
 }
@@ -299,30 +319,37 @@ export type JobInput =
   | { kind: 'draft'; topic: string; audience: string; goal: string; seconds: number; reference: string }
   | { kind: 'rewrite'; id: string; note: string }
   | { kind: 'plan'; ids: string[]; note: string }
+  /** 把貼上的文稿切成分鏡，同時決定每個分鏡的版面 */
+  | { kind: 'split'; text: string; note: string; /** true 取代目前的講稿與分鏡，false 加在最後 */ replace: boolean }
   | { kind: 'check' }
   | { kind: 'sources'; id: string }
   | { kind: 'revise'; id: string; tracks: TrackKind[]; note: string; at: number; region: Region | null; screenshot: string };
 
 export interface PlanProposal {
-  id: string; visualType: VisualType; summary: string; motion: Motion; overlayText: string[];
+  id: string; summary: string; layout: Layout; chart: ChartKind; overlayText: string[]; advice: Advice;
+  /** 說明中指定、專案素材裡有的檔名 */
+  file: string;
   characters: { characterId: string; expression: string }[];
 }
+/** 從文稿切出的一個分鏡；narration 是原文，note 是文稿中不唸出來的素材 */
+export type SplitShot = Omit<PlanProposal, 'id'> & { narration: string; note: string };
 export interface SourceProposal { claim: string; url: string; quote: string; link: LinkCheck }
 export type JobResult =
   | { kind: 'draft'; chapters: { name: string; paragraphs: { text: string; claims: string[] }[] }[]; notes: string }
   | { kind: 'rewrite'; id: string; before: string; after: string; why: string }
   | { kind: 'plan'; plans: PlanProposal[] }
+  | { kind: 'split'; replace: boolean; chapters: { name: string; shots: SplitShot[] }[]; /** 判斷為標題等不唸出來的文字 */ skipped: string[]; notes: string }
   | { kind: 'check'; findings: Finding[] }
   | { kind: 'sources'; id: string; sources: SourceProposal[]; note: string }
   | { kind: 'revise'; order: ChangeOrder };
 export interface Job {
   id: string; folder: string; input: JobInput; choice: AiChoice;
   state: 'running' | 'done' | 'error' | 'cancelled';
-  startedAt: number; ms: number; outputTokens: number; error: string; result: JobResult | null; applied: boolean;
+  startedAt: number; ms: number; /** 分段處理時，目前做到哪裡 */ step: string; outputTokens: number; error: string; result: JobResult | null; applied: boolean;
 }
 export interface LinkCheck { ok: boolean; status: string; quoteFound: boolean | null }
 
-export type ShotPatch = Partial<Pick<Shot, 'visualType' | 'summary' | 'motion' | 'overlayText' | 'characters' | 'durationMs' | 'sfx' | 'music'>>;
+export type ShotPatch = Partial<Pick<Shot, 'summary' | 'note' | 'layout' | 'chart' | 'overlayText' | 'advice' | 'characters' | 'durationMs' | 'sfx' | 'music'>>;
 
 /** 專案的所有修改都經由這些動作，由後端檢查規則後才寫入 */
 export type Op =
@@ -369,7 +396,7 @@ export interface Component { id: string; name: string }
 export interface SkeletonShot {
   /** 第幾個章節，從 0 開始 */
   chapter: number;
-  visualType: VisualType; summary: string; motion: Motion; durationMs: number | null;
+  layout: Layout | 'auto'; chart: ChartKind; summary: string; /** AI 建議的呈現方式 */ idea: string; /** 只有第 1 版範本的動態細節會放在這裡；匯出時不含說明 */ note: string; durationMs: number | null;
   characters: { characterId: string; expression: string }[]; sfx: string; music: string;
   /** 對應 animations 的第幾個；-1 表示沒有 */
   animation: number;

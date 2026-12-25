@@ -1,7 +1,8 @@
 // 講稿、數字、審核與關卡規則。前端用來顯示，後端用來強制執行，兩邊是同一份
 import { clipProblem, enlarge } from './clip.ts';
+import { convert, isDrawn, isPage, LAYOUTS, oldOf, pageProblem, screenText } from './page.ts';
 import { shotMs } from './timing.ts';
-import type { AudioItem, OutputSpec, Project, ProjectType, Shot, StepKey } from './types.ts';
+import type { AudioItem, Layout, OutputSpec, Project, ProjectType, Shot, StepKey } from './types.ts';
 
 export const CHARS_PER_SECOND = 4.5;
 export const MAX_OVERLAY = 20;
@@ -38,9 +39,9 @@ export function numbersIn(s: string): string[] {
 export const chineseNumbersIn = (s: string) => [...new Set(s.match(/百分之[零〇一二兩三四五六七八九十百點]+|[一二兩三四五六七八九][十百千萬億][零一二三四五六七八九十百千萬億]*(?:點[零一二三四五六七八九]+)?|[零一二三四五六七八九十]+點[零一二三四五六七八九]+/g) ?? [])];
 
 export interface NumberIssue { n: string; kind: 'none' | 'mismatch' | 'unverified'; sourceId?: string; message: string }
-export function numberIssues(s: Pick<Shot, 'narration' | 'overlayText' | 'sources'>): NumberIssue[] {
+export function numberIssues(s: Pick<Shot, 'narration' | 'overlayText' | 'sources' | 'layout' | 'summary'>): NumberIssue[] {
   const out: NumberIssue[] = [];
-  for (const n of numbersIn([s.narration, ...s.overlayText].join('\n'))) {
+  for (const n of numbersIn([s.narration, ...screenText(s)].join('\n'))) {
     const related = s.sources.filter((x) => numbersIn(x.claim).includes(n));
     if (!related.length) { out.push({ n, kind: 'none', message: `「${n}」沒有出處` }); continue; }
     const match = related.filter((x) => numbersIn(`${x.quote}\n${x.calc}`).includes(n));
@@ -54,16 +55,17 @@ export function numberIssues(s: Pick<Shot, 'narration' | 'overlayText' | 'source
 }
 
 /* ---------- 分鏡審核 ---------- */
-export const REQUIRED: [string, (s: Shot) => string][] = [
-  ['畫面主要內容', (s) => s.summary], ['主體', (s) => s.motion.subject], ['從哪裡', (s) => s.motion.from],
-  ['到哪裡', (s) => s.motion.to], ['如何動', (s) => s.motion.how],
-];
-export const missingFields = (s: Shot) => REQUIRED.filter(([, get]) => !get(s).trim()).map(([name]) => name);
+/** 只有「主題」必填；說明、出處、角色與聲音都是有需要才填 */
+export const isBlank = (s: Pick<Shot, 'summary'>) => !s.summary.trim();
+/** 還可以請 AI 設計的分鏡：沒有主題、還沒選版面、版面內容不完整，或從舊版帶過來、還沒製作的 */
+export const needsPlan = (s: Shot) => isBlank(s) || s.layout === 'auto' || !!pageProblem(s, s.characters.length) || (!!oldOf(s) && s.layout === 'animation' && s.storyboardStatus !== 'approved' && !s.media.picture);
 /** 不能按「已審核」的原因；空陣列表示可以審核 */
-export function approveBlockers(s: Shot): string[] {
-  const miss = missingFields(s);
-  return [...(miss.length ? [`還沒填：${miss.join('、')}`] : []), ...numberIssues(s).map((x) => x.message)];
-}
+export const approveBlockers = (s: Shot): string[] => {
+  const page = pageProblem(s, s.characters.length);
+  return [...(isBlank(s) ? ['還沒填：主題'] : []), ...(s.layout === 'auto' ? ['還沒決定版面，請按「AI 建議」或自己選一個'] : []), ...(page ? [`版面內容還不完整：${page}`] : [])];
+};
+/** 換版面時要寫入的內容 */
+export const switchLayout = (s: Shot, to: Layout) => { const n = convert(s, to); return { layout: n.layout, chart: n.chart, overlayText: n.lines }; };
 
 /* ---------- 講稿規則 ---------- */
 export interface RuleResult { rule: string; ok: boolean | null; text: string; ids: string[] }
@@ -90,7 +92,7 @@ export function scriptRules(p: Pick<Project, 'shots' | 'aiCheck' | 'textHash'>):
     [tight.length ? `${names(tight)} 旁白放不進設定的秒數` : '', long.length ? `${names(long)} 超過 15 秒，建議拆成兩段或把細節移到畫面` : ''].filter(Boolean).join('；') || '每段旁白長度適中', [...tight, ...long].map((s) => s.id));
   const bad = p.shots.filter((s) => numberIssues(s).length), cn = L.filter((s) => chineseNumbersIn(s.narration).length);
   out.push({ rule: '數字講真的', ok: !bad.length, ids: bad.map((s) => s.id),
-    text: [...bad.map((s) => `${s.id} ${numberIssues(s).map((x) => x.message).join('、')}`), ...cn.map((s) => `${s.id} 的「${chineseNumbersIn(s.narration).join('、')}」若是事實數字，請改用阿拉伯數字才會列入求證`)].join('\n') || (p.shots.some((s) => numbersIn([s.narration, ...s.overlayText].join('\n')).length) ? '所有數字都已求證' : '沒有發現阿拉伯數字') });
+    text: [...bad.map((s) => `${s.id} ${numberIssues(s).map((x) => x.message).join('、')}`), ...cn.map((s) => `${s.id} 的「${chineseNumbersIn(s.narration).join('、')}」若是事實數字，請改用阿拉伯數字才會列入求證`)].join('\n') || (p.shots.some((s) => numbersIn([s.narration, ...screenText(s)].join('\n')).length) ? '所有數字都已求證' : '沒有發現阿拉伯數字') });
   const nolink = p.shots.filter((s) => s.sources.some((x) => !/^https?:\/\//i.test(x.url)));
   out.push({ rule: '佐證放原始出處', ok: nolink.length ? false : p.shots.some((s) => s.sources.length) ? true : null, ids: nolink.map((s) => s.id), text: nolink.length ? `${names(nolink)} 的出處沒有連結` : p.shots.some((s) => s.sources.length) ? '已填的出處都有連結' : '還沒有填寫出處' });
   for (const [rule, ok] of [['原因推得結論', '因果沒有發現跳躍'], ['開場先點出成果', '開場已先點出成果']]) {
@@ -98,8 +100,8 @@ export function scriptRules(p: Pick<Project, 'shots' | 'aiCheck' | 'textHash'>):
     out.push(f.length ? { rule, ok: false, ids: f.flatMap((x) => x.ids), text: f.map((x) => `${x.ids.join('、')}：${x.problem}${x.suggestion ? `建議：${x.suggestion}` : ''}`).join('\n') }
       : { rule, ok: fresh ? true : null, ids: [], text: fresh ? ok : p.aiCheck ? '講稿改過了，請重新用 AI 檢查' : '需要由 AI 檢查' });
   }
-  const wordy = p.shots.filter((s) => s.overlayText.some((o) => charCount(o) > MAX_OVERLAY));
-  out.push({ rule: '使用動畫代替文字解說', ok: !wordy.length, ids: wordy.map((s) => s.id), text: wordy.length ? `${names(wordy)} 的螢幕文字超過 ${MAX_OVERLAY} 字，改用動態畫面` : '螢幕文字都夠短' });
+  const wordy = p.shots.filter((s) => s.layout !== 'table' && screenText(s).slice(s.overlayText.length ? 0 : 1).some((o) => charCount(o) > MAX_OVERLAY));
+  out.push({ rule: '使用動畫代替文字解說', ok: !wordy.length, ids: wordy.map((s) => s.id), text: wordy.length ? `${names(wordy)} 的畫面文字超過 ${MAX_OVERLAY} 字，建議縮短或改用動畫` : '畫面文字都夠短' });
   return L.length ? out : out.map((x) => ({ ...x, ok: null, text: '還沒有講稿' }));
 }
 
@@ -148,13 +150,15 @@ export function sampleGate(p: Project): { text: string; step: StepKey }[] {
 
 /** 還缺哪些人聲與畫面 */
 export const needsVoice = (s: Shot) => !!s.narration.trim() && (!s.media.voice || s.media.voice.stale);
-export const needsPicture = (s: Shot) => (s.visualType === 'animation' ? !s.media.picture || s.media.picture.stale : !!clipProblem(s));
+export const needsPicture = (s: Shot) => (s.visualType !== 'animation' ? !!clipProblem(s) : isDrawn(s) ? !s.media.picture || s.media.picture.stale : s.layout === 'auto' || !!pageProblem(s, s.characters.length));
+/** 可以播放與輸出的畫面，不論內容是否已改過 */
+export const hasPicture = (s: Shot) => (s.visualType !== 'animation' ? !clipProblem(s) : isPage(s) ? !pageProblem(s, s.characters.length) : isDrawn(s) && !!s.media.picture);
 export function sampleBlockers(p: Project): string[] {
   return [...sampleGate(p).map((x) => x.text), ...missingMedia(sampleShots(p.shots).map((x) => x.shot))];
 }
 function missingMedia(L: Shot[]): string[] {
-  const v = L.filter(needsVoice), a = L.filter((s) => s.visualType === 'animation' && needsPicture(s)), c = L.filter((s) => s.visualType !== 'animation' && needsPicture(s));
-  return [...(v.length ? [`${names(v)} 還沒有人聲`] : []), ...(a.length ? [`${names(a)} 還沒有動畫`] : []), ...c.map((s) => `${s.id} ${clipProblem(s)}`)];
+  const v = L.filter(needsVoice), a = L.filter((s) => isDrawn(s) && needsPicture(s)), b = L.filter((s) => s.visualType === 'animation' && !isDrawn(s) && needsPicture(s)), c = L.filter((s) => s.visualType !== 'animation' && needsPicture(s));
+  return [...(v.length ? [`${names(v)} 還沒有人聲`] : []), ...(a.length ? [`${names(a)} 還沒有動畫`] : []), ...(b.length ? [`${names(b)} 的版面還不完整`] : []), ...c.map((s) => `${s.id} ${clipProblem(s)}`)];
 }
 
 /* ---------- 導出前檢查 ---------- */
@@ -168,7 +172,7 @@ export function exportChecks(p: Project, shots: Shot[], audio: AudioItem[], spec
   if (!shots.length) add(true, 'storyboard', '還沒有分鏡');
   const wait = shots.filter((s) => s.storyboardStatus !== 'approved'), num = shots.filter((s) => numberIssues(s).length);
   if (wait.length) add(true, 'storyboard', `${names(wait)} 還沒審核通過`);
-  if (num.length) add(true, 'storyboard', `${names(num)} 有還沒求證的數字`);
+  if (num.length) add(false, 'storyboard', `${names(num)} 的數字沒有出處或還沒求證`);
   const proof = final ? shots.filter((s) => s.proofStatus !== 'approved') : [];
   if (proof.length) add(true, 'proof', `${names(proof)} 還沒通過校對`);
   for (const t of missingMedia(shots)) add(true, 'export', t);
@@ -194,11 +198,12 @@ export const renderNeed = (ms: number, s: OutputSpec) => Math.round((ms / 1000) 
 /* ---------- 影片類型 ---------- */
 export const PROJECT_TYPES: Record<ProjectType, { structure: string[]; never: string[]; free: string[]; styleHint: string; visual: string }> = {
   專業知識教學: { structure: ['先講結論', '拆解原因', '用動畫示範', '常見疑問', '下一步'], styleHint: 'flat', visual: '以程式動畫為主',
-    never: ['定稿講稿不得由 AI 更動', '沒有出處的數字不得進入成片', '不得出現真實人物的臉'], free: ['鏡頭運動與轉場', '比喻與示意動畫', '音效的時間點'] },
+    never: ['定稿講稿不得由 AI 更動', 'AI 不得自行編造數字', '不得出現真實人物的臉'], free: ['鏡頭運動與轉場', '比喻與示意動畫', '音效的時間點'] },
   工作宣導片: { structure: ['先講要做什麼', '不做會怎樣', '三個步驟', '找誰協助'], styleHint: 'notice', visual: '以程式動畫為主',
-    never: ['定稿講稿不得由 AI 更動', '沒有出處的數字不得進入成片', '不得使用恐嚇語氣'], free: ['鏡頭運動與轉場', '情境與比喻', '音效的時間點'] },
+    never: ['定稿講稿不得由 AI 更動', 'AI 不得自行編造數字', '不得使用恐嚇語氣'], free: ['鏡頭運動與轉場', '情境與比喻', '音效的時間點'] },
   系統操作教學片: { structure: ['完成後的樣子', '從哪裡進入', '逐步操作', '常見錯誤'], styleHint: 'screen', visual: '系統畫面一律用螢幕錄影，再疊上框線、放大等動畫',
     never: ['定稿講稿不得由 AI 更動', '系統畫面只能用螢幕錄影，不可用動畫假造', '錄影不得出現真實個資'], free: ['放大與標示的方式', '轉場', '音效的時間點'] },
 };
 export const VISUAL_NAMES = { animation: '程式動畫', screen_recording: '螢幕錄影', image: '圖片' } as const;
+export { LAYOUTS };
 export const STATUS_NAMES = { pending: '待審核', needs_changes: '待修改', approved: '已審核' } as const;

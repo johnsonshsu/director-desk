@@ -1,4 +1,7 @@
 // 旁白對時：把「詞在旁白中的位置」換算成「聲音裡的時間」。前後端共用
+import { drawPage, PHOTO, type Box, type PageView } from '../stage/page.js';
+import { beatTimes, isDrawn, pageOf } from './page.ts';
+import type { Palette } from './types.ts';
 import type { Anchor, Project, Settings, Shot, VoiceChoice, VoiceTake } from './types.ts';
 
 /** 分鏡開頭與結尾各留一點安靜 */
@@ -72,7 +75,7 @@ export function alignState(s: Shot): AlignState {
   if (checkMarks(s.narration, cuesOf(s), v.marks, v.auto, v.ms)) return 'estimate';
   return v.marks.length ? 'human' : 'auto';
 }
-export const cuesOf = (s: Shot) => (s.media.picture && !s.media.picture.stale ? s.media.picture.cues : []);
+export const cuesOf = (s: Shot) => (isDrawn(s) && s.media.picture && !s.media.picture.stale ? s.media.picture.cues : []);
 
 export interface Caption { text: string; at: number }
 /** 字幕：依標點分句，太短的併在一起；時間從分鏡開頭起算 */
@@ -93,15 +96,21 @@ export function voiceFor(p: Pick<Project, 'snapshot'>, s: Shot, settings: Pick<S
 
 /** 動畫程式需要的資料；試算與播放使用同一份 */
 export interface StageConfig {
-  dur: number; lead: number; narration: string; times: number[]; palette: Record<string, string>;
+  dur: number; lead: number; narration: string; times: number[]; palette: Palette;
   fonts: { title: string; body: string; number: string };
   characters: { name: string; look: object; expressions: { name: string; base: string; image?: string }[] }[];
+  /** 由導演台排版的內容；純動畫沒有 */
+  page?: PageView;
 }
 export function stageConfig(p: Project, s: Shot, dur: number, voice: Pick<VoiceTake, 'marks' | 'auto' | 'ms'> | null = s.media.voice?.stale ? null : s.media.voice): StageConfig {
+  const page = pageOf(s), times = charTimes(s.narration, voice?.marks ?? [], voice?.auto ?? [], voice?.ms ?? Math.max(500, dur - LEAD - TAIL)), cast = s.characters.flatMap((c) => { const name = p.snapshot.characters.find((x) => x.id === c.characterId)?.name; return name ? [{ name, expression: c.expression }] : []; }).slice(0, 2);
   const f = p.snapshot.fonts, fam = (k: 'title' | 'body' | 'number') => f?.[k].family ?? 'Noto Sans TC';
   return {
-    dur, lead: LEAD, narration: s.narration, times: charTimes(s.narration, voice?.marks ?? [], voice?.auto ?? [], voice?.ms ?? Math.max(500, dur - LEAD - TAIL)),
+    dur, lead: LEAD, narration: s.narration, times,
     palette: { ...p.snapshot.style!.palette }, fonts: { title: fam('title'), body: fam('body'), number: fam('number') },
     characters: p.snapshot.characters.map((c) => ({ name: c.name, look: c.look, expressions: c.expressions.map(({ name, base, image }) => ({ name, base, ...(image && { image }) })) })),
+    ...(page && { page: { ...page, at: beatTimes(page, s.narration, times, LEAD, dur), cast } }),
   };
 }
+/** 圖片加說明：圖片下層的版面，以及圖片的位置 */
+export const photoPage = (cfg: StageConfig, ms: number): { page: string; box: Box } | null => (cfg.page ? { page: drawPage(cfg.page, ms, cfg), box: PHOTO } : null);

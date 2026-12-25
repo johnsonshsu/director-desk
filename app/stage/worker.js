@@ -10,14 +10,7 @@
   set(crypto, 'getRandomValues', ban('crypto.getRandomValues')); set(crypto, 'randomUUID', ban('crypto.randomUUID'));
 
   /* ---------- 動畫元件：所有分鏡共用，角色只有這一份，因此不會變樣 ---------- */
-  const f = (n) => Number(n).toFixed(1);
-  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
-  const lerp = (a, b, t) => a + (b - a) * t;
-  const ease = (t) => { t = clamp(t); return 1 - (1 - t) ** 3; };
-  const easeInOut = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
-  const seg = (ms, start, end, fn = easeInOut) => fn(clamp((ms - start) / Math.max(1, end - start)));
-  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const textWidth = (s, size) => [...String(s)].reduce((w, c) => w + (c.charCodeAt(0) > 0x2e7f ? 1 : 0.58), 0) * size;
+  /*__PAGE__*/ // 由 server/stage.ts 放入 page.js：共用的計算與版面排版
   function face(expr) {
     const ink = '#2a2322';
     const brow = (l, r) => `<path d="M-22 ${l[0]}L-9 ${l[1]}M9 ${r[0]}L22 ${r[1]}" stroke="${ink}" stroke-width="3" stroke-linecap="round" fill="none"/>`;
@@ -38,7 +31,7 @@
   }
   const createKit = (cfg) => Object.freeze({
     clamp, lerp, ease, easeInOut, seg, esc, textWidth,
-    text: (s, x, y, { size = 48, weight = 700, fill = '#1b2530', anchor = 'start', font = 'title', opacity = 1 } = {}) => `<text x="${f(x)}" y="${f(y)}" font-family="'${esc(cfg.fonts[font] ?? cfg.fonts.title)}','Noto Sans TC','Microsoft JhengHei',sans-serif" font-size="${f(size)}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}" opacity="${f(clamp(opacity) * 100) / 100}">${esc(s)}</text>`,
+    text: textOf(cfg.fonts),
     person: (name, expression, x, y, scale = 1) => {
       const c = cfg.characters.find((y) => y.name === name); if (!c) throw new Error(`沒有名為「${name}」的角色`);
       const e = c.expressions.find((y) => y.name === expression); if (!e) throw new Error(`${name} 沒有「${expression}」這個表情`);
@@ -56,9 +49,14 @@
           const i = cfg.narration.indexOf(phrase); if (typeof phrase !== 'string' || !phrase || i < 0) throw new Error(`旁白中沒有「${phrase}」`);
           cues.add(phrase); return cfg.lead + cfg.times[i];
         };
-        ctx = Object.freeze({ dur: cfg.dur, palette: Object.freeze(cfg.palette), cue, kit: createKit(cfg) });
+        const kit = createKit(cfg), page = cfg.page, env = { palette: cfg.palette, fonts: cfg.fonts, person: kit.person };
+        ctx = Object.freeze({ dur: cfg.dur, palette: Object.freeze(cfg.palette), cue, kit });
+        // 沒有動畫程式時，整個畫面由版面排出
+        if (!m.code && page) { draw = (ms) => drawPage(page, ms, env); return post({ n: m.n }); }
         ({ draw } = await import(toUrl(new Blob([m.code], { type: 'text/javascript' }))));
         if (typeof draw !== 'function') throw new Error('動畫程式必須 export function draw(ms, ctx)');
+        // 文字加動畫：文字由版面排出，AI 的動畫只畫在右側的範圍內
+        if (page) { const movie = draw; draw = (ms, c) => { const svg = movie(ms, c); if (typeof svg !== 'string') throw new Error('draw 必須回傳 SVG 字串'); return `${drawPage(page, ms, env)}<svg x="${MOVIE.x}" y="${MOVIE.y}" width="${MOVIE.w}" height="${MOVIE.h}" viewBox="0 0 ${MOVIE.w} ${MOVIE.h}" overflow="hidden">${svg}</svg>`; }; }
         post({ n: m.n });
       } else {
         const t = clock(), svg = draw(m.ms, ctx);

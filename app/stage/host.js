@@ -56,13 +56,19 @@ window.director = {
    * 動畫給 id、ms；錄影與圖片給 look（鏡頭與標示），底圖有換才給 data
    */
   async frame({ id, ms, look, data, type, text = '', font = '' }) {
-    const svg = look ? `${look.css}|${look.svg}` : (await call(shots.get(id), { t: 'seek', ms }, 4000)).svg, key = `${id}|${text}|${svg}`;
+    const svg = look ? `${look.css}|${look.svg}|${look.page ?? ''}` : (await call(shots.get(id), { t: 'seek', ms }, 4000)).svg, key = `${id}|${text}|${svg}`;
     if (!data && key === last) return false;
     if (look) {
       if (data) { const img = new Image(); img.src = URL.createObjectURL(new Blob([bytes(data)], { type })); await img.decode(); if (base) URL.revokeObjectURL(base.src); base = img; base.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain'; }
       const box = document.createElement('div'), over = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       box.style.cssText = `position:absolute;inset:0;width:100vw;height:100vh;transform-origin:0 0;transform:${look.css}`;
-      over.setAttribute('viewBox', '0 0 1920 1080'); over.innerHTML = look.svg; box.append(base, over); stage.replaceChildren(box);
+      over.setAttribute('viewBox', '0 0 1920 1080'); over.innerHTML = look.svg; box.append(base, over);
+      if (look.page) {
+        const under = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), hole = document.createElement('div'), b = look.box;
+        under.setAttribute('viewBox', '0 0 1920 1080'); under.innerHTML = look.page;
+        hole.style.cssText = `position:absolute;overflow:hidden;left:${b.x / 19.2}%;top:${b.y / 10.8}%;width:${b.w / 19.2}%;height:${b.h / 10.8}%`;
+        box.style.width = box.style.height = over.style.width = over.style.height = '100%'; hole.append(box); stage.replaceChildren(under, hole);
+      } else stage.replaceChildren(box);
     } else await paint(svg, ++latest);
     if (!caption) { caption = document.createElement('div'); document.body.append(caption); }
     // 和導演台預覽的字幕樣式一致

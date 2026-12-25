@@ -1,6 +1,7 @@
 // 專案版本：版本檔只記錄設定與檔案參照；這裡負責比較兩個版本，列出人看得懂的差異
-import { durationOf, PROJECT_TYPES, seconds, STATUS_NAMES, VISUAL_NAMES } from '../shared/rules.ts';
+import { durationOf, PROJECT_TYPES, seconds, STATUS_NAMES } from '../shared/rules.ts';
 import type { Bounds, Chapter, DiffItem, Note, ProjectType, Reading, Shot, Snapshot, TrackKind, VersionDiff } from '../shared/types.ts';
+import { CHARTS, layoutName } from '../shared/page.ts';
 import { hash } from './tracks.ts';
 
 /** 比較時需要的內容 */
@@ -31,12 +32,13 @@ export function diffOf(a: Side, b: Side): VersionDiff {
 
   const shots: VersionDiff['shots'] = [], title = (s: Shot) => s.narration || s.summary || '（沒有內容）'; let same = 0;
   const chapter = (x: Side, s: Shot) => x.chapters.find((c) => c.id === s.chapterId)?.name ?? '', cast = (x: Side, s: Shot) => list(s.characters.map((c) => `${x.snapshot.characters.find((y) => y.id === c.characterId)?.name ?? '已移除的角色'}（${c.expression}）`));
+  const kind = (s: Shot) => (s.layout === 'chart' ? `圖表：${CHARTS[s.chart]}` : layoutName(s.layout));
   for (const s of b.shots) {
     const o = A.get(s.id), items: DiffItem[] = [];
     if (!o) { shots.push({ id: s.id, state: 'added', title: title(s), items }); continue; }
-    row(items, '旁白', o.narration, s.narration); row(items, '章節', chapter(a, o), chapter(b, s)); row(items, '畫面類型', VISUAL_NAMES[o.visualType], VISUAL_NAMES[s.visualType]);
-    row(items, '畫面主要內容', o.summary, s.summary); row(items, '主體', o.motion.subject, s.motion.subject); row(items, '從哪裡', o.motion.from, s.motion.from); row(items, '到哪裡', o.motion.to, s.motion.to); row(items, '如何動', o.motion.how, s.motion.how);
-    row(items, '螢幕文字', o.overlayText.join('／'), s.overlayText.join('／')); row(items, '角色', cast(a, o), cast(b, s)); row(items, '長度', seconds(durationOf(o)), seconds(durationOf(s)));
+    row(items, '旁白', o.narration, s.narration); row(items, '章節', chapter(a, o), chapter(b, s)); row(items, '版面', kind(o), kind(s));
+    row(items, '主題', o.summary, s.summary); row(items, '說明與素材', o.note, s.note); row(items, '呈現方式', o.advice?.idea ?? '', s.advice?.idea ?? '');
+    row(items, '畫面文字', o.overlayText.join('／'), s.overlayText.join('／')); row(items, '角色', cast(a, o), cast(b, s)); row(items, '長度', seconds(durationOf(o)), seconds(durationOf(s)));
     const src = (x: Shot) => x.sources.map((y) => `${y.claim || '（未填說法）'}：${y.verifiedByHuman ? '已求證' : '尚未求證'}`); thing(items, '出處', src(o).join('\n') || NONE, src(s).join('\n') || NONE, o.sources, s.sources);
     for (const [k, n] of TRACKS) row(items, n, take(o, k), take(s, k));
     const u = o.media.voice, v = s.media.voice; if (u && v && u.file === v.file && hash([u.marks, u.auto]) !== hash([v.marks, v.auto])) row(items, '對齊旁白', `${u.marks.length} 個人工標記`, `${v.marks.length} 個人工標記`, true);

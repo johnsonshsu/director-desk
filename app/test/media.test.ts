@@ -97,7 +97,7 @@ test('從已審核的分鏡做到樣片通過', async () => {
   let p = await ok('POST', 'projects', { name: '樣片', type: '專業知識教學' }); const f = p.folder, m = `${P(f)}/media`, v = (id: string, b: Uint8Array) => call('POST', `${P(f)}/voice?shot=${id}&source=record`, b);
   await op(f, { op: 'pickCharacters', ids: ['guang'], none: false }); await op(f, { op: 'pickStyle', id: 'flat' }); await op(f, { op: 'pickFonts', title: 'noto', body: 'noto', number: 'noto' });
   p = await op(f, { op: 'pasteScript', text: '天空是藍的，因為空氣散射藍光。\n\n第二段沒有動畫。' });
-  for (const s of p.shots) await op(f, { op: 'shot', id: s.id, patch: { summary: '藍光', motion: { subject: '藍光', from: '左', to: '右', how: '移動' }, visualType: s.id === 'S01' ? 'animation' : 'screen_recording' } });
+  for (const s of p.shots) await op(f, { op: 'shot', id: s.id, patch: { summary: '藍光', note: '藍光由左向右移動', layout: s.id === 'S01' ? 'animation' : 'screen' } });
   await deny(m, { kind: 'voice', ids: ['S01'] }, /還沒定稿/);
   await op(f, { op: 'finalize', on: true });
   await deny(m, { kind: 'picture', ids: ['S01'] }, /S01 還沒審核通過/);

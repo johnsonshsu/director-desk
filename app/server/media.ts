@@ -13,6 +13,7 @@ import { type Azure, isVoice } from './azure.ts';
 import { type Browser, launch } from './browser.ts';
 import { AppError } from './files.ts';
 import { type Models, runPython, SPEAKERS } from './models.ts';
+import { isDrawn, layoutName } from '../shared/page.ts';
 import { drawShot } from './pictures.ts';
 import { orderLeft, pictureHash, type ProjectStore, renderHash } from './projects.ts';
 
@@ -98,7 +99,7 @@ export class Media {
     if (!p.finalized) throw new AppError('講稿還沒定稿', 409);
     if (!p.snapshot.style || !p.snapshot.fonts) throw new AppError('請先選取風格與字體', 409);
     for (const s of shots) {
-      if (s.visualType !== 'animation') throw new AppError(`${s.id} 不是程式動畫`, 409);
+      if (!isDrawn(s)) throw new AppError(`${s.id} 的版面是「${layoutName(s.layout)}」，不需要製作動畫`, 409);
       if (s.storyboardStatus !== 'approved') throw new AppError(`${s.id} 還沒審核通過${approveBlockers(s).length ? `：${approveBlockers(s).join('；')}` : ''}`, 409);
     }
   }

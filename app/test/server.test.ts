@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import type { AppState, Job, JobInput, Op, Project } from '../shared/types.ts';
+import type { AppState, Job, JobInput, Op, OutputSpec, Project } from '../shared/types.ts';
 import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
+import { partsFor, sentencesOf } from '../server/plans.ts';
+import { exportChecks, numberIssues } from '../shared/rules.ts';
 
 // 測試只使用暫存資料夾、假的 AI 伺服器與專用的認證名稱，不碰使用者的資料
 const PREFIX = `DirectorDeskTest-${process.pid}`, KEY = `sk-test-not-a-real-key-${process.pid}`;
@@ -37,14 +40,15 @@ const job = async (f: string, input: JobInput, reply: unknown[]) => {
   while (j.state === 'running') { await new Promise((r) => setTimeout(r, 20)); j = await ok<Job>('GET', `jobs/${j.id}`); }
   return j;
 };
-const plan = (id: string, o = {}) => ({ id, visualType: 'animation', summary: '光穿過空氣', subject: '藍色光線', from: '左上角', to: '右側', how: '等速前進後散開', overlayText: [], characters: [], ...o });
+const plan = (id: string, o = {}) => ({ id, layout: 'animation', chart: 'bar', summary: '光穿過空氣', lines: [], why: '要看過程', idea: '藍色光線由左上角前進後散開', lack: '', other: { layout: 'none', chart: 'bar', lines: [] }, file: '', characters: [], ...o });
 
+const boot = () => start({ dataDir: join(dir, 'data'), credentialPrefix: PREFIX, apiBase: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` });
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'director-測試 空格-'));
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   await mkdir(join(dir, 'data'));
   await writeFile(join(dir, 'data', 'settings.json'), JSON.stringify({ schema: 1, projectsRoot: join(dir, '影片專案'), ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' } }));
-  app = await start({ dataDir: join(dir, 'data'), credentialPrefix: PREFIX, apiBase: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` });
+  app = await boot();
 });
 after(async () => { await app.close(); fake.close(); await new Credentials(PREFIX).delete('claude-api'); await rm(dir, { recursive: true, force: true }); });
 
@@ -82,7 +86,7 @@ test('從新增專案做到分鏡全部審核', async () => {
   const bad = structuredClone(good); bad.chapters[0].paragraphs[1].claims = [];
   let j = await job(f, { kind: 'draft', topic: '天空', audience: '', goal: '', seconds: 15, reference: '' }, [bad, good]);
   assert.equal(j.state, 'done', j.error); assert.equal(seen.length, 2); assert.match(seen[1].messages[0].content, /沒有列在 claims/);
-  assert.equal(seen[0].output_config.effort, 'medium'); assert.match(seen[0].messages[0].content, /沒有出處的數字不得進入成片/, '每次都附上專案邊界');
+  assert.equal(seen[0].output_config.effort, 'medium'); assert.match(seen[0].messages[0].content, /AI 不得自行編造數字/, '每次都附上專案邊界');
   assert.equal((await ok('GET', P(f))).shots.length, 0, '接受之前不會寫入');
   p = await op(f, { op: 'applyJob', jobId: j.id });
   assert.deepEqual(p.shots.map((s) => s.id), ['S01', 'S02']);
@@ -103,26 +107,30 @@ test('從新增專案做到分鏡全部審核', async () => {
 
   // AI 分鏡：範圍外的編號、清單外的表情、編造的數字都會被退回
   j = await job(f, { kind: 'plan', ids: ['S01', 'S02'], note: '' }, [
-    { shots: [plan('S01'), plan('S02', { overlayText: ['77 倍'] })] },
+    { shots: [plan('S01'), plan('S02', { layout: 'title', lines: ['77 倍'] })] },
     { shots: [plan('S01', { characters: [{ name: '阿光', expression: '大哭' }] }), plan('S02')] },
-    { shots: [plan('S01', { characters: [{ name: '阿光', expression: '微笑' }] }), plan('S02', { overlayText: ['約 40 倍'] })] },
+    { shots: [plan('S01', { characters: [{ name: '阿光', expression: '微笑' }] }), plan('S02', { layout: 'list', idea: '', lines: ['約 40 倍', '藍光', '紅光', '路徑'], lack: '各時段的路徑長度', other: { layout: 'chart', chart: 'bar', lines: ['中午 | 1 倍'] } })] },
   ]);
   assert.equal(j.state, 'done', j.error); assert.match(seen[1].messages[0].content, /77/); assert.match(seen[2].messages[0].content, /大哭/);
   p = await op(f, { op: 'applyJob', jobId: j.id });
   assert.ok(p.shots.every((s) => s.storyboardStatus === 'pending'), 'AI 不能把分鏡改成已審核');
+  assert.deepEqual([p.shots[1].layout, p.shots[1].overlayText.length, p.shots[1].advice], ['list', 4, { why: '要看過程', idea: '', lack: '各時段的路徑長度', other: null }], '資料不夠的備選不會留下來，缺少的資料會說明');
+  await deny(f, { op: 'status', id: (await op(f, { op: 'shot', id: 'S01', patch: { summary: '' } })).shots[0].id, status: 'approved' }, /還沒填：主題/);
+  await op(f, { op: 'shot', id: 'S01', patch: { summary: '天空' } });
   await op(f, { op: 'status', id: 'S01', status: 'approved' });
   await deny(f, { op: 'status', id: 'S02', status: 'needs_changes' }, /原因/);
 
-  // 數字求證
-  await deny(f, { op: 'status', id: 'S02', status: 'approved' }, /「40」還沒填原文摘句/);
-  let s = (await ok('GET', P(f))).shots[1].sources[0];
+  // 出處是選填：沒有求證也能審核通過；有填時仍會比對並由人求證
+  p = await op(f, { op: 'status', id: 'S02', status: 'approved' }); assert.equal(p.shots[1].storyboardStatus, 'approved');
+  const remind = exportChecks(p, p.shots, [], { height: 1080, fps: 30 } as OutputSpec).find((c) => /S02 的數字沒有出處或還沒求證/.test(c.text)); assert.equal(remind?.block, false, '導出前只提醒，不擋');
+  const s = (await ok('GET', P(f))).shots[1].sources[0];
   const put = (o: object) => op(f, { op: 'sources', id: 'S02', sources: [{ ...s, url: 'https://en.wikipedia.org/wiki/Air_mass_(astronomy)', ...o, verifiedByHuman: true }] });
   p = await put({ quote: 'approximately 38 at the horizon' });
   assert.equal(p.shots[1].sources[0].verifiedByHuman, false, '儲存出處時不能順便標成已求證');
-  await deny(f, { op: 'status', id: 'S02', status: 'approved' }, /出處寫的是 38/);
+  assert.match(numberIssues(p.shots[1])[0].message, /出處寫的是 38/);
   await deny(f, { op: 'sources', id: 'S02', sources: [{ ...s, url: 'javascript:alert(1)' }] }, /http/);
-  await put({ quote: 'approximately 40 at the horizon' });
-  await deny(f, { op: 'status', id: 'S02', status: 'approved' }, /尚未由人確認/);
+  p = await put({ quote: 'approximately 40 at the horizon' });
+  assert.match(numberIssues(p.shots[1])[0].message, /尚未由人確認/);
   p = await op(f, { op: 'verify', id: 'S02', sourceId: s.id, on: true });
   assert.ok(p.shots[1].sources[0].checkedAt);
   p = await op(f, { op: 'status', id: 'S02', status: 'approved' });
@@ -134,7 +142,7 @@ test('從新增專案做到分鏡全部審核', async () => {
   p = await op(f, { op: 'shot', id: 'S01', patch: { summary: '改過的畫面' } });
   assert.deepEqual(p.shots.map((x) => x.storyboardStatus), ['approved', 'pending']);
   p = await op(f, { op: 'verify', id: 'S02', sourceId: s.id, on: false });
-  assert.equal(p.shots[0].storyboardStatus, 'pending', '取消求證後不能維持已審核');
+  assert.equal(p.shots[0].storyboardStatus, 'approved', '取消求證不影響審核');
 
   // 全域設定更改不影響專案快照
   await ok('PUT', 'library/styles', { ...lib.styles[0], palette: { ...lib.styles[0].palette, main: '#000000' } });
@@ -144,9 +152,47 @@ test('從新增專案做到分鏡全部審核', async () => {
 
   p = await op(f, { op: 'handoff', next: '確認 S01 的畫面', unresolved: '片頭音樂未定' });
   const md = await readFile(join(p.path, '接手文件.md'), 'utf8');
-  for (const t of ['確認 S01 的畫面', '片頭音樂未定', '| S02 | 00:00–00:0', 'approximately 40 at the horizon', '**尚未求證**', '項說法尚未求證（', '沒有出處的數字不得進入成片']) assert.ok(md.includes(t), `接手文件缺少：${t}`);
+  for (const t of ['確認 S01 的畫面', '片頭音樂未定', '| S02 | 00:00–00:0', 'approximately 40 at the horizon', '**尚未求證**', '項說法尚未求證（', 'AI 不得自行編造數字']) assert.ok(md.includes(t), `接手文件缺少：${t}`);
   assert.equal(JSON.parse(await readFile(join(p.path, 'handoff.json'), 'utf8')).step, 'storyboard');
   assert.deepEqual((await readdir(p.path)).sort(), ['assets', 'handoff.json', 'project.json', 'renders', 'script.json', 'shots', 'snapshot', 'storyboard.json', 'trash', 'versions', '接手文件.md'].sort(), '沒有殘留暫存檔');
+});
+
+test('AI 切分鏡：旁白照原文、不漏句，切好就有版面，採用後都是待審核', async () => {
+  const p0 = await ok('POST', 'projects', { name: '切分鏡', type: '專業知識教學' }), f = p0.folder;
+  const text = '# 怎麼選處理器\n很多人以為核心越多越快。其實不一定！\n\n（畫面：放一張處理器照片）\n甲款 65 瓦，乙款 125 瓦，差了快一倍。\n項目 | 甲款 | 乙款\n瓦數 | 65 | 125';
+  const shot = (from: number, to: number, o = {}) => { const { id: _, ...x } = plan('', o); return { from, to, cues: [], ...x }; }, list = { layout: 'title', idea: '', lines: [] };
+  const table = shot(5, 5, { cues: [4, 6, 7], layout: 'table', summary: '兩款的耗電', idea: '', lines: ['項目 | 甲款 | 乙款', '瓦數 | 65 | 125'], other: { layout: 'chart', chart: 'bar', lines: ['甲款 | 65 瓦', '乙款 | 125 瓦'] } });
+  const good = { chapters: [{ name: '迷思', shots: [shot(2, 3, { ...list, summary: '核心多不一定快' })] }, { name: '耗電', shots: [table] }], skip: [1], notes: '請確認瓦數' }, bad = (fn: (x: any) => void) => { const x = structuredClone(good); fn(x); return x; };
+  let j = await job(f, { kind: 'split', text, note: '', replace: false }, [bad((x) => { x.skip = []; }), bad((x) => { x.chapters[1].shots[0].lines[1] = '瓦數 | 65 | 999'; }), good]);
+  assert.equal(j.state, 'done', j.error); assert.match(seen[1].messages[0].content, /第 1 句沒有安排/); assert.match(seen[2].messages[0].content, /999/);
+  assert.equal((await ok('GET', P(f))).shots.length, 0, '接受之前不會寫入');
+  let p = await op(f, { op: 'applyJob', jobId: j.id });
+  assert.deepEqual(p.chapters.map((c) => c.name), ['迷思', '耗電']); assert.deepEqual(p.shots.map((s) => [s.id, s.narration, s.layout, s.storyboardStatus]), [['S01', '很多人以為核心越多越快。其實不一定！', 'title', 'pending'], ['S02', '甲款 65 瓦，乙款 125 瓦，差了快一倍。', 'table', 'pending']]);
+  assert.equal(p.shots[1].note, '（畫面：放一張處理器照片）\n項目 | 甲款 | 乙款\n瓦數 | 65 | 125', '不唸的素材放進說明'); assert.equal(p.shots[1].advice!.other!.layout, 'chart');
+  // 順序顛倒、重複都退回；取代時原內容有備份
+  j = await job(f, { kind: 'split', text, note: '', replace: true }, [bad((x) => x.chapters.reverse()), bad((x) => { x.chapters[0].shots[0].to = 5; }), good]);
+  assert.equal(j.state, 'done', j.error); p = await op(f, { op: 'applyJob', jobId: j.id }); assert.equal(p.shots.length, 2); assert.equal((await readdir(join(p.path, 'trash'))).length, 1);
+  // 長文稿分段處理，加在最後
+  const long = Array.from({ length: 60 }, (_, i) => `這是第${'甲乙丙丁戊己庚辛壬癸'[i % 10]}段的說明文字，內容比較長一點，用來測試分段處理的結果。`).join('\n'), S = sentencesOf(long), parts = partsFor(S); assert.ok(parts.length > 1);
+  j = await job(f, { kind: 'split', text: long, note: '', replace: false }, parts.map(([a, b]) => ({ chapters: [{ name: '長文', shots: Array.from({ length: b - a }, (_, i) => shot(a + i + 1, a + i + 1, list)) }], skip: [], notes: '' })));
+  assert.equal(j.state, 'done', j.error); assert.equal(seen.length, parts.length); p = await op(f, { op: 'applyJob', jobId: j.id });
+  assert.deepEqual(p.chapters.map((c) => c.name), ['迷思', '耗電', '長文']); assert.equal(p.shots.slice(2).map((s) => s.narration).join('\n'), long);
+  await op(f, { op: 'finalize', on: true }); assert.equal((await call('POST', `${P(f)}/job`, { kind: 'split', text, note: '', replace: false })).status, 409, '定稿後不能切分鏡');
+});
+
+test('舊專案：分鏡換成新格式，做好的動畫與審核狀態都保留，原檔有備份', async () => {
+  let p = await ok('POST', 'projects', { name: '舊專案', type: '專業知識教學' }); const f = p.folder; p = await op(f, { op: 'pasteScript', text: '第一段。\n第二段。\n第三段。' });
+  const file = join(p.path, 'storyboard.json'), board = JSON.parse(await readFile(file, 'utf8')), motion = { subject: '藍光', from: '左', to: '右', how: '移動' }, none = { subject: '', from: '', to: '', how: '' };
+  const old = [{ visualType: 'animation', summary: '光', motion, overlayText: ['藍光'], storyboardStatus: 'approved' }, { visualType: 'image', summary: '照片', motion: none, overlayText: ['備註'] }, { visualType: 'animation', summary: '', motion: none, overlayText: [] }];
+  board.shots = board.shots.map((s: any, i: number) => { const { note: _a, layout: _b, chart: _c, advice: _d, ...rest } = s; return { ...rest, ...old[i] }; }); board.schema = 1; await writeFile(file, JSON.stringify(board));
+  const hash = createHash('sha256').update(JSON.stringify(['第一段。', 'animation', '光', motion, ['藍光'], []])).digest('hex').slice(0, 16);
+  await mkdir(join(p.path, 'shots/S01'), { recursive: true }); await writeFile(join(p.path, 'shots/S01/picture.v1.js'), 'export const draw = () => "";'); await writeFile(join(p.path, 'shots/S01/mix.json'), JSON.stringify({ schema: 1, voice: { active: 0, versions: [] }, picture: { active: 1, versions: [{ version: 1, file: 'picture.v1.js', inputHash: hash, createdAt: '2026-01-01T00:00:00Z', model: '', note: '', cues: [] }] } }));
+  await app.close(); app = await boot(); p = await ok('GET', P(f));
+  const [a, b, c] = p.shots; assert.deepEqual([a.layout, a.summary, a.note, a.overlayText, a.storyboardStatus], ['animation', '光', '主體：藍光\n從哪裡：左\n到哪裡：右\n如何動：移動', ['藍光'], 'approved']); assert.equal(a.media.picture!.stale, false, '做好的動畫仍然有效');
+  assert.deepEqual([b.layout, b.note, b.overlayText], ['image', '螢幕文字：備註', []], '以前只是備註的文字不會突然出現在成片'); assert.equal(c.layout, 'auto');
+  p = await op(f, { op: 'shot', id: 'S03', patch: { summary: '結論' } }); assert.equal(p.shots[0].media.picture!.stale, false); assert.equal(p.shots[0].storyboardStatus, 'approved');
+  const bak = (await readdir(join(p.path, 'trash'))).find((n) => n.endsWith('_舊版分鏡.json'))!; assert.deepEqual(JSON.parse(await readFile(join(p.path, 'trash', bak), 'utf8')).shots[0].motion, motion);
+  p = await op(f, { op: 'shot', id: 'S01', patch: { note: '改成由右向左' } }); assert.equal(p.shots[0].media.picture!.stale, true, '改了說明就要重做動畫');
 });
 
 test('講稿編輯：貼上、拆段、刪除會留備份、章節', async () => {
@@ -170,7 +216,7 @@ test('講稿編輯：貼上、拆段、刪除會留備份、章節', async () =>
 
 test('較新版或損壞的專案不會被寫壞', async () => {
   const p = await ok('POST', 'projects', { name: '新版', type: '工作宣導片' }), file = join(p.path, 'project.json');
-  const newer = (await readFile(file, 'utf8')).replace('"schema": 1', '"schema": 99');
+  const newer = (await readFile(file, 'utf8')).replace(/"schema": \d+/, '"schema": 99');
   await writeFile(file, newer);
   await deny(p.folder, { op: 'addShot' }, /較新版/);
   assert.equal(await readFile(file, 'utf8'), newer);

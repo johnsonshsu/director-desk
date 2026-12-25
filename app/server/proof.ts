@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { clipProblem, holdMs, speedOf } from '../shared/clip.ts';
-import { durationOf, needsPicture, needsVoice, numberIssues, numbersIn } from '../shared/rules.ts';
+import { durationOf, hasPicture, needsPicture, needsVoice, numberIssues, numbersIn } from '../shared/rules.ts';
+import { isPage, layoutName, pageProblem, screenText } from '../shared/page.ts';
 import { measure } from '../shared/sound.ts';
 import { alignState, captionsOf, stageConfig } from '../shared/timing.ts';
 import type { AiChoice, Project, ProofFinding, Shot, ShotCheck } from '../shared/types.ts';
@@ -32,7 +33,7 @@ const obj = (properties: Record<string, object>) => ({ type: 'object', propertie
 
 export interface Inspect { p: Project; s: Shot; browser: Browser; libDir: string; signal: AbortSignal; /** 沒有做語音比對的原因 */ deaf: string; /** 要不要請 AI 看畫面；字串是不能看的原因 */ look: { ai: Ai; choice: AiChoice } | string; onStep(s: string): void }
 export async function inspect({ p, s, browser, libDir, signal, deaf, look, onStep }: Inspect): Promise<Pick<ShotCheck, 'findings' | 'skipped' | 'ai'>> {
-  const findings: ProofFinding[] = [], skipped: string[] = [], dur = durationOf(s), v = s.media.voice?.stale ? null : s.media.voice, c = s.visualType === 'animation' ? null : s.media.clip, snd = s.media.sound, anim = s.visualType === 'animation'; let seen = false;
+  const findings: ProofFinding[] = [], skipped: string[] = [], dur = durationOf(s), v = s.media.voice?.stale ? null : s.media.voice, c = s.visualType === 'animation' ? null : s.media.clip, snd = s.media.sound, anim = s.visualType === 'animation', laid = isPage(s); let seen = false;
   const add = (kind: ProofFinding['kind'], track: ProofFinding['track'], sure: ProofFinding['sure'], problem: string, suggestion: string, at: number | null = null) => { findings.push({ id: randomUUID(), kind, track, at: at === null ? null : Math.round(at), problem, suggestion, sure, done: false }); };
 
   onStep('檢查聲音');
@@ -66,26 +67,26 @@ export async function inspect({ p, s, browser, libDir, signal, deaf, look, onSte
   }
 
   onStep('檢查畫面');
-  if (needsPicture(s)) add('program', 'picture', '高', anim ? (s.media.picture ? '分鏡內容改過，動畫還是舊的' : '還沒有動畫') : clipProblem(s), anim ? '重新製作這個分鏡的動畫' : '到「剪輯」選擇檔案');
+  if (needsPicture(s)) add('program', 'picture', '高', !anim ? clipProblem(s) : laid || s.layout === 'auto' ? pageProblem(s, s.characters.length) || '還沒決定版面' : s.media.picture ? '分鏡內容改過，動畫還是舊的' : '還沒有動畫', !anim ? '到「剪輯」選擇檔案' : laid || s.layout === 'auto' ? '到「分鏡」修改版面內容' : '重新製作這個分鏡的動畫');
   if (c?.kind === 'video') {
     const hold = holdMs(c, dur), used = dur * speedOf(c, dur);
     if (hold > 3000) add('program', 'picture', '中', `錄影播完後會停格 ${sec(hold)}`, '延長錄影的使用範圍，或縮短旁白', dur - hold);
     if (hold < -1000) add('program', 'picture', '低', `錄影最後 ${sec(-hold)} 不會播出來`, '如果後面有重要畫面，請把起點往後移，或加長這個分鏡');
     const late = [...c.zooms, ...c.marks].filter((x) => x.at >= used).length; if (late) add('program', 'picture', '高', `有 ${late} 個放大或標示排在分鏡結束之後，不會顯示`, '到「剪輯」調整開始時間');
   }
-  const ready = p.snapshot.style && p.snapshot.fonts && (anim ? s.media.picture : c && !clipProblem(s)), text = [s.narration, ...s.overlayText, ...s.sources.flatMap((x) => [x.claim, x.quote, x.calc])].join('\n'), known = numbersIn(text), strange = (L: string[], at: number | null) => {
+  const ready = p.snapshot.style && p.snapshot.fonts && hasPicture(s), text = [s.narration, s.note, s.summary, ...s.overlayText, ...s.sources.flatMap((x) => [x.claim, x.quote, x.calc])].join('\n'), known = numbersIn(text), strange = (L: string[], at: number | null) => {
     for (const n of new Set(L.flatMap(numbersIn))) if (!known.includes(n)) { known.push(n); add('fact', 'picture', Number(n) <= 10 ? '低' : '中', `畫面出現「${n}」，但旁白與求證紀錄都沒有這個數字`, '確認數字是否正確；若是事實，請到分鏡補上出處', at); }
   };
   if (ready) try {
     if (anim) {
-      const code = await readFile(join(p.path, 'shots', s.id, s.media.picture!.file), 'utf8'), cfg = stageConfig(p, s, dur), r = await trial(browser, code, cfg, await stageAssets(p, libDir)); signal.throwIfAborted();
-      for (const x of r.issues.length ? r.issues : r.error ? [{ text: r.error, at: null }] : []) add(r.issues.length ? 'picture' : 'program', 'picture', '高', x.text, r.issues.length ? '調整文字的位置或大小' : '請 AI 依這個錯誤修正動畫程式', x.at);
+      const code = laid ? '' : await readFile(join(p.path, 'shots', s.id, s.media.picture!.file), 'utf8'), cfg = stageConfig(p, s, dur), r = await trial(browser, code, cfg, await stageAssets(p, libDir)); signal.throwIfAborted();
+      for (const x of r.issues.length ? r.issues : r.error ? [{ text: r.error, at: null }] : []) add(r.issues.length ? 'picture' : 'program', 'picture', '高', x.text, laid ? '到「分鏡」把畫面文字縮短，或換一個版面' : r.issues.length ? '調整文字的位置或大小' : '請 AI 依這個錯誤修正動畫程式', x.at);
       const page = await browser.page(STAGE_HTML);
       try {
         await page.eval(`director.load('a', ${JSON.stringify(code)}, ${JSON.stringify(cfg)})`, 8000);
         for (const k of [0.1, 0.35, 0.6, 0.95]) { const svg = await page.eval<string>(`director.source('a', ${Math.round(dur * k)})`, 6000); strange([...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/&#?\w+;/g, ' ')), dur * k); }
       } catch { /* 程式錯誤已在上面列出 */ } finally { await page.close().catch(() => {}); }
-    } else strange(c!.marks.map((m) => m.text), null);
+    } else strange([...c!.marks.map((m) => m.text), ...screenText(s)], null);
     const at = [0, 0.15, 0.5, 0.85, 1].map((k) => Math.min(dur - 50, dur * k)), pics = await grab(browser, p, s, at, { libDir, signal });
     let tool = true; try { toolPath('ffmpeg'); } catch { tool = false; skipped.push('沒有檢查黑畫面：找不到 FFmpeg'); }
     if (tool) for (const [i, b] of (await brightness(pics, signal)).entries()) {
@@ -98,13 +99,13 @@ export async function inspect({ p, s, browser, libDir, signal, deaf, look, onSte
       const who = s.characters.map((x) => `${p.snapshot.characters.find((y) => y.id === x.characterId)?.name}（${x.expression}）`).join('、') || '（沒有角色）', L = [1, 2, 3];
       try {
         const a = await look.ai.ask(look.choice, { signal, images: L.map((i) => ({ type: 'image/jpeg', data: pics[i].toString('base64') })), schema: obj({ findings: { type: 'array', items: obj({ frame: { type: 'integer', enum: [1, 2, 3] }, problem: str, suggestion: str, sure: { type: 'string', enum: ['高', '中', '低'] } }) } }),
-          system: `你是影片校對員。比對三張依時間順序的畫面與分鏡描述，只列出觀眾會注意到的真正問題；沒有問題就回傳空陣列，最多 5 筆。\n檢查：主體是否正確、移動方向是否相符、角色與表情是否正確、文字是否重疊或被切掉或看不清楚、畫面的數字與旁白是否矛盾。\n畫面是抽樣的，動作做到一半是正常的；最下方留白是字幕的位置。problem 說明看到什麼、應該是什麼；suggestion 用一句話說明怎麼改。使用繁體中文（台灣用語）。\n${DATA_NOTE}`,
-          prompt: `三張畫面分別在第 ${L.map((i) => (at[i] / 1000).toFixed(1)).join('、')} 秒，分鏡全長 ${(dur / 1000).toFixed(1)} 秒。\n\n資料：\n${JSON.stringify({ 畫面主要內容: s.summary, 主體: s.motion.subject, 從哪裡: s.motion.from, 到哪裡: s.motion.to, 如何動: s.motion.how, 螢幕文字: s.overlayText, 角色: who, 旁白: s.narration }, null, 1)}` });
+          system: `你是影片校對員。比對三張依時間順序的畫面與分鏡描述，只列出觀眾會注意到的真正問題；沒有問題就回傳空陣列，最多 5 筆。\n每個分鏡是一頁簡報，「版面」說明它的形式；文字、表格、圖表或圖片本來就可以沒有動作，不要當成問題。「說明與素材」是給製作者的參考，不必全部出現在畫面上。\n檢查：畫面是否清楚表達主題、說明或呈現方式中指定的動作是否正確、角色與表情是否正確、文字是否重疊或被切掉或看不清楚、畫面的數字與旁白是否矛盾。\n畫面是抽樣的，動作做到一半是正常的；最下方留白是字幕的位置。problem 說明看到什麼、應該是什麼；suggestion 用一句話說明怎麼改。使用繁體中文（台灣用語）。\n${DATA_NOTE}`,
+          prompt: `三張畫面分別在第 ${L.map((i) => (at[i] / 1000).toFixed(1)).join('、')} 秒，分鏡全長 ${(dur / 1000).toFixed(1)} 秒。\n\n資料：\n${JSON.stringify({ 主題: s.summary, 版面: layoutName(s.layout), 說明與素材: s.note, 呈現方式: s.advice?.idea ?? '', 畫面文字: s.overlayText, 角色: who, 旁白: s.narration }, null, 1)}` });
         for (const x of ((a.data as any)?.findings ?? []).slice(0, 5)) if (typeof x.problem === 'string' && x.problem.trim()) add('picture', 'picture', ['高', '中', '低'].includes(x.sure) ? x.sure : '中', x.problem.trim().slice(0, 300), String(x.suggestion ?? '').trim().slice(0, 300), at[L[x.frame - 1] ?? 2]);
         seen = true;
       } catch (e) { signal.throwIfAborted(); if (!(e instanceof AiError)) throw e; skipped.push(`AI 沒有看畫面：${e.message}`); }
     }
   } catch (e) { signal.throwIfAborted(); skipped.push(`畫面沒有檢查完：${e instanceof AppError ? e.message : (e as Error).message.slice(0, 200)}`); }
-  for (const n of numberIssues(s)) add('fact', numbersIn(s.narration).includes(n.n) ? 'voice' : 'picture', '高', n.message, '到分鏡補上出處，並由人確認求證');
+  for (const n of numberIssues(s)) add('fact', numbersIn(s.narration).includes(n.n) ? 'voice' : 'picture', n.kind === 'mismatch' ? '高' : '低', n.message, n.kind === 'none' ? '若是事實數字，可以到分鏡補上出處；不是就略過' : '到分鏡確認出處的內容');
   return { findings, skipped, ai: seen };
 }

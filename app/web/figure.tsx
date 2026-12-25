@@ -1,5 +1,7 @@
-// 角色與分鏡示意圖。示意圖只表達主體、方向與文字，正式動畫在下一階段由 AI 撰寫
-import type { ReactNode } from 'react';
+// 角色與分鏡預覽
+import { type ReactNode, useMemo } from 'react';
+import { isPage, layoutName, pageOf } from '../shared/page.ts';
+import { type Box, castSpots, drawPage, MOVIE, PHOTO, wrap } from '../stage/page.js';
 import type { Character, Expression, FontSet, Palette, Shot } from '../shared/types.ts';
 
 const INK = '#2a2322';
@@ -30,33 +32,26 @@ export function Figure({ c, expr, src }: { c: Character; expr?: Expression; src:
 export const Portrait = ({ c, expr, src }: { c: Character; expr: Expression; src: (f: string) => string }) => <svg className="pic" viewBox="-90 -70 180 190" role="img" aria-label={`${c.name}：${expr.name}`}><Figure c={c} expr={expr} src={src} /></svg>;
 
 const GRAY: Palette = { main: '#7d8790', light: '#dfe3e6', deep: '#39424a', paper: '#eceeef', accent: '#b9c0c6', ink: '#1b2530', good: '#4b7a5c', bad: '#9a4c40' };
-/** 只看第一個子句的方位；後面的子句多半在描述別的東西。看不出方位時回傳 null */
-function place(text: string): [number, number] | null {
-  const t = text.split(/[，；。,;、]/)[0].replace(/左右|上下|從左到右|由左至右/g, ''), x = /左/.test(t) ? 130 : /右/.test(t) ? 510 : /中央|中間|正中|畫面中/.test(t) ? 320 : 0, y = /上方|上角|頂/.test(t) ? 135 : /下方|下角|底部/.test(t) ? 270 : 0;
-  return x || y ? [x || 320, y || 200] : null;
-}
 const cut = (s: string, n: number) => ([...s].length > n ? `${[...s].slice(0, n - 1).join('')}…` : s);
 export const fontStack = (f?: { family: string } | null) => `'${f?.family ?? 'Noto Sans TC'}','Noto Sans TC','Microsoft JhengHei',sans-serif`;
 
-export function ShotFrame({ shot, palette, fonts, characters, src }: { shot: Shot | null; palette?: Palette | null; fonts?: FontSet | null; characters: Character[]; src: (f: string) => string }) {
-  const P = palette ?? GRAY;
-  let body: ReactNode = <text x="320" y="188" textAnchor="middle" fontSize="24" fill={P.ink} opacity=".6">尚未設計畫面</text>, label = '尚未設計畫面';
-  if (shot && (shot.motion.subject || shot.summary || shot.overlayText.length)) {
-    const cast = shot.characters.flatMap((c) => { const who = characters.find((x) => x.id === c.characterId); return who ? [{ who, expr: who.expressions.find((e) => e.name === c.expression) }] : []; }).slice(0, 2);
-    const max = cast.length ? 400 : 510, fit = (v: [number, number]): [number, number] => [Math.min(v[0], max), v[1]], from = place(shot.motion.from), to = place(shot.motion.to), a = fit(from ?? [320, 200]), b = fit(to ?? from ?? [320, 200]);
-    const name = cut(shot.motion.subject || '主體', 8), w = [...name].length * 22 + 28, d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / d, uy = (b[1] - a[1]) / d, stop = Math.min(w / 2 / Math.max(Math.abs(ux), 0.01), 24 / Math.max(Math.abs(uy), 0.01)) + 8;
-    const end = [b[0] - ux * stop, b[1] - uy * stop];
-    label = `示意：${shot.motion.subject}，從${shot.motion.from}到${shot.motion.to}`;
-    body = <>
-      {shot.visualType === 'screen_recording' && <g fill="none" stroke={P.main} strokeWidth="3"><rect x="24" y="84" width="592" height="252" rx="8" fill="#fff" /><path d="M24 108H616" /></g>}
-      {shot.visualType === 'image' && <path d="M24 336V84H616V336ZM24 300L200 190L330 280L430 220L616 320" fill="none" stroke={P.main} strokeWidth="3" opacity=".6" />}
-      {from && to && d > stop + 30 && <><circle cx={a[0]} cy={a[1]} r="12" fill="none" stroke={P.deep} strokeWidth="3" strokeDasharray="5 5" /><path d={`M${a[0] + ux * 18} ${a[1] + uy * 18}L${end[0]} ${end[1]}`} stroke={P.deep} strokeWidth="4" /><path d="M0 0L-14 -8V8Z" fill={P.deep} transform={`translate(${end[0]} ${end[1]}) rotate(${(Math.atan2(uy, ux) * 180) / Math.PI})`} /></>}
-      <rect x={b[0] - w / 2} y={b[1] - 24} width={w} height="48" rx="8" fill={P.deep} /><text x={b[0]} y={b[1] + 8} textAnchor="middle" fontSize="22" fontWeight="700" fill="#fff" fontFamily={fontStack(fonts?.body)}>{name}</text>
-      {cast.map(({ who, expr }, i) => <g key={who.id} transform={`translate(${566 - i * 120} ${274}) scale(.72)`}><Figure c={who} expr={expr} src={src} /></g>)}
-      {shot.overlayText.slice(0, 2).map((t, i) => <text key={i} x="28" y={i ? 72 : 46} fontSize={i ? 18 : 30} fontWeight="700" fill={P.ink} fontFamily={fontStack(/^[\d.,% ]+/.test(t) ? fonts?.number : fonts?.title)}>{cut(t, i ? 26 : 18)}</text>)}
-    </>;
-  }
-  return <svg className="fr" viewBox="0 0 640 360" role="img" aria-label={label}><rect width="640" height="360" fill={P.paper} />{body}{shot && <text x="14" y="348" fontSize="17" fill={P.ink} opacity=".65">示意</text>}</svg>;
+export type FrameShot = Pick<Shot, 'layout' | 'chart' | 'summary' | 'overlayText' | 'characters' | 'advice'>;
+/** 分鏡的預覽。列表、表格、圖表等版面和成片使用同一份排版程式，看到的就是成片；動畫、圖片與錄影是示意 */
+export function ShotFrame({ shot, media, palette, fonts, characters, src }: { shot: FrameShot | null; /** 已選好的圖片或錄影 */ media?: { name: string; url: string }; palette?: Palette | null; fonts?: FontSet | null; characters: Character[]; src: (f: string) => string }) {
+  const P = palette ?? GRAY, page = shot && pageOf(shot), cast = shot?.characters.flatMap((c) => { const who = characters.find((x) => x.id === c.characterId); return who ? [{ who, expr: who.expressions.find((e) => e.name === c.expression) }] : []; }).slice(0, 2) ?? [], K = shot?.layout ?? 'auto', name = layoutName(K);
+  const html = useMemo(() => page && drawPage({ ...page, cast: cast.map(() => ({ name: '', expression: '' })) }, 1e9, { palette: P, fonts: { title: fonts?.title.family ?? '', body: fonts?.body.family ?? '', number: fonts?.number.family ?? '' } }), [JSON.stringify([page, cast.length, P, fonts])]);
+  const say = (text: string, x: number, y: number, w: number, size: number, rows: number, o: { weight?: number; opacity?: number; font?: string } = {}) => wrap(text, size, w).slice(0, rows).map((l, i, L) => <text key={`${y}-${i}`} x={x} y={y + size * 1.35 * i} textAnchor="middle" fontSize={size} fontWeight={o.weight ?? 700} fill={P.ink} opacity={o.opacity} fontFamily={fontStack(fonts?.body)}>{i === rows - 1 && wrap(text, size, w).length > L.length ? cut(l, [...l].length - 1) : l}</text>);
+  /** 還沒有實際畫面的範圍 */
+  const later = ({ x, y, w, h }: Box, what: string, text: string) => <g><rect x={x} y={y} width={w} height={h} rx="16" fill="#ffffff" fillOpacity=".45" stroke={P.main} strokeWidth="6" strokeDasharray="22 16" />{say(what, x + w / 2, y + h / 2 - (text ? 60 : -20), w - 80, 56, 1)}{text && say(text, x + w / 2, y + h / 2 + 30, w - 120, 40, 4, { weight: 400, opacity: 0.8 })}</g>;
+  const idea = shot?.advice?.idea ?? '', full = { x: 90, y: 300, w: 1740, h: 620 };
+  let body: ReactNode;
+  if (!shot || (K === 'auto' && !shot.summary && !shot.overlayText.length)) body = say('尚未設計畫面', 960, 560, 1600, 72, 1, { opacity: 0.6 });
+  else if (page) body = <><g dangerouslySetInnerHTML={{ __html: html! }} />{K === 'text_animation' && later(MOVIE, '動畫', idea)}{K === 'image' && (media ? <image href={media.url} x={PHOTO.x} y={PHOTO.y} width={PHOTO.w} height={PHOTO.h} /> : later(PHOTO, '圖片', idea))}
+    {K !== 'image' && K !== 'text_animation' && castSpots(cast.length).map((q, i) => <g key={i} transform={`translate(${q.x} ${q.y}) scale(${q.s})`}><Figure c={cast[i].who} expr={cast[i].expr} src={src} /></g>)}</>;
+  else if (K === 'image' && media) body = <image href={media.url} width="1920" height="1080" />;
+  else body = <>{say(shot.summary || '（還沒寫主題）', 960, 170, 1700, 76, 1)}{later(full, K === 'auto' ? '還沒決定版面' : K === 'screen' ? '螢幕錄影' : K === 'image' ? '圖片' : '動畫', media?.name || idea || (K === 'animation' ? shot.overlayText.join('／') : ''))}
+    {K === 'animation' && cast.map(({ who, expr }, i) => <g key={who.id} transform={`translate(${1700 - i * 330} ${1080 - 122 * 1.9}) scale(1.9)`}><Figure c={who} expr={expr} src={src} /></g>)}</>;
+  return <svg className="fr" viewBox="0 0 1920 1080" role="img" aria-label={shot ? `${name}：${[shot.summary, ...shot.overlayText].filter(Boolean).join('，')}` : '尚未設計畫面'}><rect width="1920" height="1080" fill={P.paper} />{body}{shot && !isPage(shot) && K !== 'auto' && !(K === 'image' && media) && <text x="42" y="1040" fontSize="44" fill={P.ink} opacity=".65">示意</text>}</svg>;
 }
 
 /** 選風格時的樣張 */

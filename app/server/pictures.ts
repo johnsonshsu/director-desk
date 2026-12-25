@@ -2,17 +2,20 @@
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { durationOf } from '../shared/rules.ts';
+import { layoutName } from '../shared/page.ts';
 import { shotMs, stageConfig, wordsOf, type StageConfig } from '../shared/timing.ts';
 import type { AiChoice, Project, Shot } from '../shared/types.ts';
+import { MOVIE } from '../stage/page.js';
 import { type Ai, AiError } from './ai.ts';
 import type { Browser, Page } from './browser.ts';
 import { AppError, inside } from './files.ts';
 import { context, DATA_NOTE } from './jobs.ts';
 import { STAGE_HTML } from './stage.ts';
 
-const SYSTEM = `你是動畫工程師，為教學影片撰寫單一分鏡的動畫程式。code 欄位放一個 JavaScript 模組的完整原始碼，不要 Markdown 圍欄。
+/** part 是「文字加動畫」：文字由導演台排在左側，AI 只畫右側的範圍 */
+const systemOf = (part: boolean) => `你是動畫工程師，為教學影片撰寫單一分鏡的動畫程式。code 欄位放一個 JavaScript 模組的完整原始碼，不要 Markdown 圍欄。
 
-介面：export function draw(ms, ctx)，回傳 SVG 內容字串（不含最外層 <svg>），畫布 1920x1080。
+介面：export function draw(ms, ctx)，回傳 SVG 內容字串（不含最外層 <svg>），畫布 ${part ? `${MOVIE.w}x${MOVIE.h}。這塊畫布會放在整個畫面的右側，左側的標題與文字由導演台排好，不可以重複畫` : '1920x1080'}。
 - 畫面只由 ms 決定：同一個 ms 必須得到相同結果。不可使用亂數、日期、計時器、會改變的全域變數、網路、DOM、import。
 - 只用靜態的 SVG 圖形元素；不可使用 animate、style、foreignObject、a、script。只有 kit.person 可以產生 image。
 - ctx.dur 分鏡長度（毫秒）；ctx.cue('旁白片段') 該片段開始說的毫秒數，片段必須逐字出現在旁白中，直接寫成字串。動作必須用 cue 對齊旁白，不可寫死毫秒數，因為人聲可能重錄。
@@ -22,12 +25,12 @@ const SYSTEM = `你是動畫工程師，為教學影片撰寫單一分鏡的動�
 - 文字一律用 kit.text，font 為 title、body 或 number；角色只能用 kit.person 畫，(x, y) 是臉部中心，scale 1 時臉寬約 74，身體下緣在 y + 122 * scale。
 
 畫面要求：
-- 用動作說明意思，不要把旁白整句打在畫面上。畫面上的文字只能是「螢幕文字」與主體本身的簡短標籤。
-- 主要文字至少 44px；最小 28px。文字對比清楚，不可重疊、不可超出畫面，四周留 80px。
-- 畫面最下方 110px 保留給字幕，不放文字與重要內容；角色身體可延伸到畫面底部。
-- 角色不可遮住主體；身體下緣必須貼齊畫布底部（y = 1080 - 122 * scale），不可懸空。
+- 依「主題」、「說明與素材」與「呈現方式」設計動畫；使用者在說明中指定的動作要照著做。
+- 不要把旁白整句打在畫面上。畫面上的文字只能是${part ? '' : '「畫面文字」與'}物件本身的簡短標籤。
+- 主要文字至少 ${part ? 36 : 44}px；最小 28px。文字對比清楚，不可重疊、不可超出畫面，四周留 ${part ? 30 : 80}px。
+${part ? '' : '- 畫面最下方 110px 保留給字幕，不放文字與重要內容；角色身體可延伸到畫面底部。\n'}- 角色不可遮住主體；身體下緣必須貼齊畫布底部（y = ${part ? MOVIE.h : 1080} - 122 * scale），不可懸空。
 - 元素要大，善用整個畫面，不要留下大片空白。
-- 動作有緩入緩出；每一刻都要有主角，配角變淡。從第 0 毫秒起就要有畫面，結尾 400 毫秒保持穩定。
+- 動作有緩入緩出；每一刻都要有清楚的重點，其餘變淡。從第 0 毫秒起就要有畫面，結尾 400 毫秒保持穩定。
 - 背景每一格都要鋪滿，底色一律用 paper，讓各分鏡一致。
 - 不可自行編造分鏡中沒有的數字；需要填充內容時用圖形代替。
 - 文字與底色的對比至少 4.5:1；accent 是亮色，不可當作淺色底上的文字顏色。
@@ -72,14 +75,14 @@ export interface Drawn { code: string; cues: string[]; tries: number }
 export async function drawShot(o: { ai: Ai; choice: AiChoice; browser: Browser; p: Project; shot: Shot; note: string; old: string; /** 範本的參考動畫 */ ref?: string; libDir: string; signal: AbortSignal; onStep(s: string): void }): Promise<Drawn> {
   const { p, shot: s } = o, i = p.shots.indexOf(s), voice = s.media.voice?.stale ? null : s.media.voice, dur = voice ? durationOf(s) : Math.max(durationOf(s), shotMs(1000)), cfg = stageConfig(p, s, dur), assets = await stageAssets(p, o.libDir);
   const who = (x: Shot) => x.characters.map((c) => ({ name: p.snapshot.characters.find((y) => y.id === c.characterId)?.name, expression: c.expression }));
-  const near = (x?: Shot) => (x ? `${x.id}：${x.summary}；主體 ${x.motion.subject}，從 ${x.motion.from} 到 ${x.motion.to}` : '（無）');
+  const near = (x?: Shot) => (x ? `${x.id}（${layoutName(x.layout)}）：${x.summary}${x.advice?.idea ? `；${x.advice.idea.slice(0, 120)}` : ''}` : '（無）'), part = s.layout === 'text_animation';
   const base = `${context(p)}
 
 請撰寫 ${s.id} 的動畫程式。分鏡長度 ${Math.round(dur)} 毫秒${voice ? '' : '（還沒有人聲，時間為估算）'}。
 ${o.note ? `修改要求：${o.note}\n${o.old ? '以目前的程式為基礎，只改要求的部分，其餘保持不變，回傳完整程式。' : ''}` : ''}
 
 資料：
-${JSON.stringify({ id: s.id, summary: s.summary, ...s.motion, 旁白: s.narration, 螢幕文字: s.overlayText, 角色: who(s) }, null, 1)}
+${JSON.stringify({ id: s.id, 主題: s.summary, 說明與素材: s.note, 呈現方式: s.advice?.idea ?? '', 旁白: s.narration, [part ? '左側已排好的文字' : '畫面文字']: s.overlayText, 角色: who(s) }, null, 1)}
 旁白各詞開始的毫秒數（已含開頭的 ${cfg.lead} 毫秒）：${wordsOf(s.narration).map((w) => `${cfg.lead + cfg.times[w.pos]}:${w.text}`).join(' ') || '（沒有旁白，不可使用 cue）'}
 前一個分鏡 ${near(p.shots[i - 1])}
 後一個分鏡 ${near(p.shots[i + 1])}
@@ -87,7 +90,7 @@ ${o.old && o.note ? `目前的程式：\n${o.old}` : o.ref ? `範本的參考動
   let prompt = base;
   for (let n = 1; ; n++) {
     o.onStep(n === 1 ? 'AI 撰寫中' : `AI 修正中（第 ${n} 次）`);
-    const a = await o.ai.ask(o.choice, { system: SYSTEM, prompt, schema: SCHEMA, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
+    const a = await o.ai.ask(o.choice, { system: systemOf(part), prompt, schema: SCHEMA, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
     const code = typeof raw === 'string' ? `${raw.trim().replace(/^```\w*\n/, '').replace(/\n```$/, '')}\n` : '';
     o.onStep('檢查畫面');
     const r = code.length < 40 ? { error: '沒有回傳程式', cues: [] } : code.length > 200000 ? { error: '程式太長，請簡化', cues: [] } : await trial(o.browser, code, cfg, assets);

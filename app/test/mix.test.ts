@@ -26,7 +26,7 @@ test('剪輯設定的檢查', () => {
   const s = (visualType: string, clip: Clip | null) => ({ visualType, media: { clip } }) as unknown as Shot; assert.equal(clipProblem(s('animation', null)), ''); assert.match(clipProblem(s('image', base)), /不是圖片/); assert.equal(clipProblem(s('screen_recording', base)), '');
 });
 
-const shot = (id: string, o: object = {}) => ({ id, narration: '', durationMs: 5000, visualType: 'animation', sfx: null, music: null, media: { voice: null, picture: null, clip: null, sound: SOUND }, ...o }) as unknown as Shot;
+const shot = (id: string, o: object = {}) => ({ id, narration: '', durationMs: 5000, visualType: 'animation', layout: 'animation', summary: '主', overlayText: [], characters: [], sfx: null, music: null, media: { voice: null, picture: null, clip: null, sound: SOUND }, ...o }) as unknown as Shot;
 const audio = [{ id: 'm', file: 'm.mp3', seconds: 3 }, { id: 's', file: 's.wav', seconds: 0.5 }] as AudioItem[], music = { id: 'm', name: 'm' };
 const talk = (ms: number, stale = false) => ({ voice: { file: 'v.wav', ms, stale }, picture: null, clip: null, sound: SOUND });
 test('混音：旁白時壓低音樂、相同音樂接續播放、淡入淡出', () => {

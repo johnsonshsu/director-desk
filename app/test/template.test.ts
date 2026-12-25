@@ -31,7 +31,7 @@ test('匯出的範本能在另一台電腦的新專案套用', async () => {
   await ok('PUT', 'library/fonts', { id: 'myfont', name: '自備字體', family: 'DD-myfont', license: '', file: font });
   await op({ op: 'pickCharacters', ids: ['mei'], none: false }); await op({ op: 'pickFonts', title: 'myfont', body: 'jhenghei', number: 'jhenghei' }); for (const [key, items] of [['never', ['不可提到薪資']], ['free', ['轉場']], ['rules', ['口吻親切']]] as const) await op({ op: 'bounds', key, items: [...items] });
   await op({ op: 'finalize', on: false }); let p = await op({ op: 'narration', id: 'S01', text: '機密旁白只在講稿裡。' }); await op({ op: 'sources', id: 'S01', sources: [{ id: 'a', claim: '機密出處', url: 'https://example.com/secret', quote: '', calc: '', verifiedByHuman: false }] });
-  await op({ op: 'shot', id: 'S01', patch: { characters: [{ characterId: 'mei', expression: '招手' }], overlayText: ['機密文字'] } });
+  await op({ op: 'shot', id: 'S01', patch: { characters: [{ characterId: 'mei', expression: '招手' }], note: '機密說明', overlayText: ['機密文字'] } });
   const at = join(p.path, 'shots/S01'), mix = JSON.parse(await readFile(join(at, 'mix.json'), 'utf8')); mix.picture.versions[0].cues = ['機密旁白']; await writeFile(join(at, 'mix.json'), JSON.stringify(mix));
   await writeFile(join(at, 'picture.v1.js'), `export function draw(ms, { cue }) { return '<rect width="' + cue('機密旁白') + '" height="9"/>'; }`);
 
@@ -52,7 +52,7 @@ test('匯出的範本能在另一台電腦的新專案套用', async () => {
   const got = await ok<TemplateInfo>('POST', 'templates/import', b), lib1 = await library(); assert.equal(got.name, '我的範本'); assert.ok(!lib1.characters.some((c) => c.name === '小美'), '匯入只加入清單，不會動到素材庫');
   const { project: q, notes } = await ok<Applied>('POST', `templates/${got.id}/new`, { name: '第二支影片', parts: ALL }), lib2 = await library(); assert.deepEqual(notes, []);
   assert.deepEqual([q.type, q.snapshot.style!.name, q.snapshot.characters[0].name, q.snapshot.fonts!.title.name], ['專業知識教學', p.snapshot.style!.name, '小美', '自備字體']); assert.deepEqual(q.bounds, { never: ['不可提到薪資'], free: ['轉場'], rules: ['口吻親切'] });
-  assert.deepEqual(q.chapters.map((c) => c.name), p.chapters.map((c) => c.name)); assert.deepEqual(q.shots.map((s) => [s.visualType, s.narration, s.sources.length, s.overlayText.length, s.storyboardStatus]), ['animation', 'screen_recording', 'image'].map((v) => [v, '', 0, 0, 'pending']));
+  assert.deepEqual(q.chapters.map((c) => c.name), p.chapters.map((c) => c.name)); assert.deepEqual(q.shots.map((s) => [s.visualType, s.layout, s.narration, s.note, s.sources.length, s.overlayText.length, s.storyboardStatus]), [['animation', 'animation'], ['screen_recording', 'screen'], ['image', 'image']].map((v) => [...v, '', '', 0, 0, 'pending']));
   assert.equal(q.shots[0].characters[0].characterId, q.snapshot.characters[0].id); assert.equal(q.shots[0].music!.id, lib2.audio.find((a) => a.name === 'music')!.id, '音樂對應到新的素材庫'); assert.equal(q.components.length, 1); assert.equal(q.shots[0].component, q.components[0].id);
   assert.deepEqual(await readFile(join(dir, 'data/files', lib2.fonts.find((x) => x.name === '自備字體')!.file!)), face); assert.ok((await readdir(join(q.path, 'snapshot'))).some((n) => n.endsWith('.png')), '角色圖片已放進專案');
   const again = await ok<Applied>('POST', `templates/${got.id}/new`, { name: '第三支影片', parts: ALL }); const lib3 = await library(); assert.deepEqual([lib3.characters.length, lib3.fonts.length, lib3.audio.length, lib3.styles.length], [lib2.characters.length, lib2.fonts.length, lib2.audio.length, lib2.styles.length], '重複套用不會重複新增');
@@ -92,6 +92,10 @@ test('拒絕有問題的範本檔', async () => {
   await reject(good({ fonts: Object.fromEntries(['title', 'body', 'number'].map((k) => [k, { id: 'x', name: 'x', family: "x';}body{", license: '' }])) }), /字體名稱/);
   await reject(good({ animations: [{ name: 'x', file: 'animations/001.js' }] }, [['animations/001.js', Buffer.from('alert(1)')]]), /不是動畫程式/);
   await reject(good({ structure: { chapters: ['一'], shots: [{ chapter: 5, visualType: 'animation', motion: {} }] } }), /章節/);
+  await reject(good({ structure: { chapters: ['一'], shots: [{ chapter: 0, layout: 'x' }] } }), /版面/);
+  // 第 1 版範本：畫面類型換成版面，動態細節併入說明
+  const v1 = cleanTemplate({ ...base, structure: { chapters: ['一'], shots: [{ chapter: 0, visualType: 'animation', summary: '光', motion: { subject: '藍光', from: '左', to: '右', how: '移動' } }, { chapter: 0, visualType: 'image', summary: '圖', motion: {} }] } }, new Map()).t.structure!.shots;
+  assert.deepEqual(v1.map((s) => [s.layout, s.summary, s.note]), [['animation', '光', '主體：藍光\n從哪裡：左\n到哪裡：右\n如何動：移動'], ['image', '圖', '']]);
   // 多餘的欄位與檔案不會留下
   const extra = Buffer.from('ID3'), { t, files } = cleanTemplate({ ...base, apiKey: 'sk-1', script: '講稿', audio: [{ id: 'a', kind: 'music', name: 'a', sourceUrl: 'javascript:alert(1)' }] }, new Map([[`files/${sha(extra)}.mp3`, extra]]));
   assert.ok(!/sk-1|講稿|javascript/.test(JSON.stringify(t))); assert.equal(files.size, 0);

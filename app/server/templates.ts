@@ -4,8 +4,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { PROJECT_TYPES } from '../shared/rules.ts';
-import { SCHEMA } from '../shared/types.ts';
-import type { Applied, AudioItem, Character, ExportRequest, Font, FontSet, ProjectType, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
+import { isLayout, motionLines, oldOf, upgradeShot, visualOf } from '../shared/page.ts';
+import { PROJECT_SCHEMA } from '../shared/types.ts';
+import type { Applied, AudioItem, Character, ExportRequest, Font, FontSet, Motion, ProjectType, Shot, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
 import { isVoice } from './azure.ts';
 import { AppError, inside, now, toTrash, writeAtomic } from './files.ts';
 import type { LibraryStore } from './library.ts';
@@ -38,7 +39,7 @@ const texts = (v: unknown, what: string) => [...new Set(arr(v, what, 100).map((x
 export function cleanTemplate(input: unknown, files: Files): { t: Template; files: Files } {
   const r = obj(input, '格式'), used: Files = new Map();
   if (r.kind !== 'director-template' || !(r.schema >= 1)) wrong('不是導演台的範本');
-  if (r.schema > SCHEMA) throw new AppError('這個範本由較新版的導演台建立，請更新程式後再匯入', 409);
+  if (r.schema > PROJECT_SCHEMA) throw new AppError('這個範本由較新版的導演台建立，請更新程式後再匯入', 409);
   if (!(r.type in PROJECT_TYPES)) wrong('影片類型');
   const file = (v: unknown, kind: 'image' | 'font' | 'audio', what: string): string | undefined => {
     if (v === undefined || v === null || v === '') return undefined;
@@ -57,7 +58,7 @@ export function cleanTemplate(input: unknown, files: Files): { t: Template; file
   };
   const sound = (v: unknown): AudioItem => { const a = obj(v, '音檔'), at = file(a.file, 'audio', '音檔'), url = str(a.sourceUrl ?? '', '音檔來源', 2000); return { id: need(a.id, '音檔', 60), kind: a.kind === 'music' || a.kind === 'sfx' ? a.kind : wrong('音檔類型'), name: need(a.name, '音檔名稱', 100), mood: str(a.mood ?? '', '音檔'), seconds: a.seconds >= 0 && a.seconds < 36000 ? Number(a.seconds) : 0, bpm: a.bpm > 0 && a.bpm < 1000 ? Number(a.bpm) : null, file: at ?? '', sourceUrl: /^https?:\/\//i.test(url) ? url : '', license: str(a.license ?? '', '音檔授權') }; };
 
-  const t: Template = { kind: 'director-template', schema: SCHEMA, name: need(r.name, '名稱'), note: str(r.note ?? '', '說明'), type: r.type, createdAt: Number.isNaN(Date.parse(r.createdAt)) ? '' : new Date(r.createdAt).toISOString() };
+  const t: Template = { kind: 'director-template', schema: PROJECT_SCHEMA, name: need(r.name, '名稱'), note: str(r.note ?? '', '說明'), type: r.type, createdAt: Number.isNaN(Date.parse(r.createdAt)) ? '' : new Date(r.createdAt).toISOString() };
   if (r.style) t.style = style(r.style);
   if (r.fonts) { const f = obj(r.fonts, '字體'); t.fonts = { title: font(f.title), body: font(f.body), number: font(f.number) }; }
   if (r.characters) { t.characters = arr(r.characters, '角色', 40).map(character); if (new Set(t.characters.map((c) => c.id)).size !== t.characters.length) wrong('角色重複'); }
@@ -73,9 +74,12 @@ export function cleanTemplate(input: unknown, files: Files): { t: Template; file
   if (r.structure) {
     const s = obj(r.structure, '分鏡結構'), chapters = arr(s.chapters, '章節', 60).map((c) => need(c, '章節名稱', 60)); if (!chapters.length) wrong('沒有章節');
     t.structure = { chapters, shots: arr(s.shots, '分鏡', 300).map((v): SkeletonShot => {
-      const x = obj(v, '分鏡'), m = obj(x.motion, '分鏡'), g = (k: string) => str(m[k] ?? '', '分鏡', 300), n = Number(x.animation);
+      const x = obj(v, '分鏡'), n = Number(x.animation), m = x.motion === undefined ? {} : obj(x.motion, '分鏡'), g = (k: string) => str(m[k] ?? '', '分鏡', 500);
       if (!Number.isInteger(x.chapter) || x.chapter < 0 || x.chapter >= chapters.length) wrong('分鏡的章節');
-      return { chapter: x.chapter, visualType: ['animation', 'screen_recording', 'image'].includes(x.visualType) ? x.visualType : wrong('分鏡的畫面類型'), summary: str(x.summary ?? '', '分鏡'), motion: { subject: g('subject'), from: g('from'), to: g('to'), how: str(m.how ?? '', '分鏡') }, durationMs: x.durationMs >= 1000 && x.durationMs <= 120000 ? Math.round(x.durationMs) : null, characters: arr(x.characters ?? [], '分鏡的角色', 10).map((c) => { const y = obj(c, '分鏡的角色'); return { characterId: str(y.characterId, '分鏡的角色', 60), expression: str(y.expression, '分鏡的角色', 40) }; }), sfx: str(x.sfx ?? '', '分鏡的音效', 60), music: str(x.music ?? '', '分鏡的音樂', 60), animation: Number.isInteger(n) && n >= 0 && n < (t.animations?.length ?? 0) ? n : -1 };
+      // 第 1 版範本沒有版面，由畫面類型換算
+      const old = x.layout === undefined ? upgradeShot<Partial<Shot> & { motion: Motion }>({ visualType: ['animation', 'screen_recording', 'image'].includes(x.visualType) ? x.visualType : wrong('分鏡的畫面類型'), summary: str(x.summary ?? '', '分鏡'), motion: { subject: g('subject'), from: g('from'), to: g('to'), how: g('how') } }) : null, layout = old ? old.layout! : x.layout;
+      if (layout !== 'auto' && !isLayout(layout)) wrong('分鏡的版面');
+      return { chapter: x.chapter, layout, chart: ['line', 'pie'].includes(x.chart) ? x.chart : 'bar', summary: str(x.summary ?? '', '分鏡'), idea: str(x.idea ?? '', '分鏡', 600), note: old?.note ?? '', durationMs: x.durationMs >= 1000 && x.durationMs <= 120000 ? Math.round(x.durationMs) : null, characters: arr(x.characters ?? [], '分鏡的角色', 10).map((c) => { const y = obj(c, '分鏡的角色'); return { characterId: str(y.characterId, '分鏡的角色', 60), expression: str(y.expression, '分鏡的角色', 40) }; }), sfx: str(x.sfx ?? '', '分鏡的音效', 60), music: str(x.music ?? '', '分鏡的音樂', 60), animation: Number.isInteger(n) && n >= 0 && n < (t.animations?.length ?? 0) ? n : -1 };
     }) };
   }
   return { t, files: used };
@@ -103,7 +107,7 @@ export class Templates {
   #builtin(n: string): Template {
     const type = NAMES[n] as ProjectType | undefined, d = type && BUILTIN.includes(type) && PROJECT_TYPES[type]; if (!type || !d) throw new AppError('找不到這個範本', 404);
     const style = this.lib.library.styles.find((s) => s.id === d.styleHint);
-    return { kind: 'director-template', schema: SCHEMA, name: type, note: `${d.visual}。`, type, createdAt: '', ...(style && { style }), bounds: { never: [...d.never], free: [...d.free], rules: [] }, structure: { chapters: [...d.structure], shots: [] } };
+    return { kind: 'director-template', schema: PROJECT_SCHEMA, name: type, note: `${d.visual}。`, type, createdAt: '', ...(style && { style }), bounds: { never: [...d.never], free: [...d.free], rules: [] }, structure: { chapters: [...d.structure], shots: [] } };
   }
   async #load(id: string): Promise<{ t: Template; files: Files; builtin: boolean }> {
     if (id.startsWith('std-')) return { t: this.#builtin(id.slice(4)), files: new Map(), builtin: true };
@@ -130,7 +134,7 @@ export class Templates {
     const name = String(q.name ?? '').trim(); if (!name || name.length > 80) throw new AppError('請輸入範本名稱，最多 80 字');
     if (!Array.isArray(q.parts) || !q.parts.some((k) => PARTS.includes(k))) throw new AppError('請至少選擇一項內容');
     const add = async (at: string, what: string) => { const b = await readFile(at).catch(() => { throw new AppError(`找不到${what}的檔案，請重新匯入，或取消勾選`, 409); }), f = `files/${sha(b)}${extname(at).toLowerCase()}`; files.set(f, b); return f; };
-    const t: Template = { kind: 'director-template', schema: SCHEMA, name, note: String(q.note ?? '').trim().slice(0, 500), type: p.type, createdAt: now() };
+    const t: Template = { kind: 'director-template', schema: PROJECT_SCHEMA, name, note: String(q.note ?? '').trim().slice(0, 500), type: p.type, createdAt: now() };
     if (on('style') && n.style) t.style = n.style;
     if (on('fonts') && n.fonts) {
       const F = {} as FontSet;
@@ -151,7 +155,7 @@ export class Templates {
       for (const s of p.shots) {
         const v = s.visualType === 'animation' ? s.media.picture : null, from = v ? join(p.path, 'shots', s.id, v.file) : s.component && p.components.some((c) => c.id === s.component) ? join(p.path, 'components', `${s.component}.js`) : ''; if (!from) continue;
         const code = Buffer.from(scrub(await readFile(from, 'utf8').catch(() => { throw new AppError(`找不到 ${s.id} 的動畫檔`, 409); }), v?.cues ?? [])); if (code.length > MAX_CODE) continue;
-        const f = `animations/${String(t.animations.length + 1).padStart(3, '0')}.js`; files.set(f, code); anim.set(s.id, t.animations.length); t.animations.push({ name: s.summary || s.motion.subject || s.id, file: f });
+        const f = `animations/${String(t.animations.length + 1).padStart(3, '0')}.js`; files.set(f, code); anim.set(s.id, t.animations.length); t.animations.push({ name: s.summary || s.id, file: f });
       }
     }
     if (on('audio')) {
@@ -159,7 +163,7 @@ export class Templates {
       for (const a of this.lib.library.audio) if (ids.has(a.id)) t.audio.push({ ...a, file: q.audioFiles ? await add(inside(this.lib.filesDir, a.file), `音檔「${a.name}」`) : '' });
     }
     // 講稿、出處與螢幕文字不放進範本；有旁白的分鏡，長度由新的旁白決定
-    if (on('structure')) t.structure = { chapters: p.chapters.map((c) => c.name), shots: p.shots.map((s) => ({ chapter: p.chapters.findIndex((c) => c.id === s.chapterId), visualType: s.visualType, summary: s.summary, motion: s.motion, durationMs: s.narration.trim() ? null : s.durationMs, characters: s.characters, sfx: s.sfx?.id ?? '', music: s.music?.id ?? '', animation: anim.get(s.id) ?? -1 })) };
+    if (on('structure')) t.structure = { chapters: p.chapters.map((c) => c.name), shots: p.shots.map((s) => ({ chapter: p.chapters.findIndex((c) => c.id === s.chapterId), layout: s.layout, chart: s.chart, summary: s.summary, idea: s.advice?.idea || (oldOf(s) ? motionLines(oldOf(s)!.motion).join('；').slice(0, 600) : ''), note: '', durationMs: s.narration.trim() ? null : s.durationMs, characters: s.characters, sfx: s.sfx?.id ?? '', music: s.music?.id ?? '', animation: anim.get(s.id) ?? -1 })) };
     // 和匯入走同一套檢查：只寫出認得的欄位，也確認之後匯得回來
     const c = cleanTemplate(JSON.parse(JSON.stringify(t)), files);
     if ([...c.files.values()].reduce((a, b) => a + b.length, 0) > MAX_BYTES * 0.98) throw new AppError('範本超過 300 MB，請取消附上音檔或字體檔', 413);
@@ -227,7 +231,7 @@ export class Templates {
     if (on('structure') && t.structure) {
       const pick = (k: string) => { const a = sounds.get(k); return a ? { id: a.id, name: a.name } : null; };
       set.chapters = t.structure.chapters;
-      set.shots = t.structure.shots.map((s) => ({ ...s, characters: s.characters.flatMap((c) => { const to = set.castOf?.[c.characterId]; return to && set.characters!.find((x) => x.id === to)?.expressions.some((e) => e.name === c.expression) ? [{ characterId: to, expression: c.expression }] : []; }), sfx: pick(s.sfx), music: pick(s.music), component: set.components?.[s.animation]?.id }));
+      set.shots = t.structure.shots.map(({ idea, ...s }) => ({ ...s, visualType: visualOf(s.layout), advice: idea ? { why: '', idea, lack: '', other: null } : null, characters: s.characters.flatMap((c) => { const to = set.castOf?.[c.characterId]; return to && set.characters!.find((x) => x.id === to)?.expressions.some((e) => e.name === c.expression) ? [{ characterId: to, expression: c.expression }] : []; }), sfx: pick(s.sfx), music: pick(s.music), component: set.components?.[s.animation]?.id }));
     }
     if (changed) await this.lib.saveLibrary();
     return { set, notes };

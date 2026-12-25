@@ -1,13 +1,15 @@
 // AI 工作：送出前說明會傳什麼、進行中可取消、完成後由人選擇要不要採用
 import { useState } from 'react';
-import { charCount, estimateMs, VISUAL_NAMES } from '../shared/rules.ts';
-import type { AiTask, Job, JobInput } from '../shared/types.ts';
-import { api, useApp, useProject } from './api.ts';
+import { layoutName } from '../shared/page.ts';
+import { charCount, estimateMs } from '../shared/rules.ts';
+import type { AiTask, Job, JobInput, PlanProposal } from '../shared/types.ts';
+import { api, go, link, snapFile, useApp, useProject } from './api.ts';
+import { ShotFrame } from './figure.tsx';
 import { Dialog, Field } from './ui.tsx';
 
-const NAMES: Record<JobInput['kind'], string> = { draft: '撰寫講稿', rewrite: '改寫段落', plan: '設計分鏡', check: '檢查講稿', sources: '尋找出處', revise: '產生修改單' };
-const SENDS: Record<JobInput['kind'], string> = { draft: '專案邊界、角色與風格的文字設定，以及下方填寫的內容', rewrite: '專案邊界、完整講稿、這一段的求證資料', plan: '專案邊界、角色與風格的文字設定、完整講稿、分鏡內容與求證說法', check: '專案邊界、角色與風格的文字設定、完整講稿', sources: '這個分鏡的旁白與要查證的說法（AI 會上網搜尋）', revise: '專案邊界、角色與風格的文字設定、這個分鏡的內容與軌道設定、音效與音樂的名稱、你的說明' };
-const TASK: Record<JobInput['kind'], AiTask> = { draft: 'script', rewrite: 'script', plan: 'storyboard', check: 'review', sources: 'review', revise: 'storyboard' };
+const NAMES: Record<JobInput['kind'], string> = { draft: '撰寫講稿', rewrite: '改寫段落', split: '切分鏡', plan: '設計分鏡', check: '檢查講稿', sources: '尋找出處', revise: '產生修改單' };
+const SENDS: Record<JobInput['kind'], string> = { draft: '專案邊界、角色與風格的文字設定，以及下方填寫的內容', rewrite: '專案邊界、完整講稿、這一段的求證資料', split: '專案邊界、角色與風格的文字設定、貼上的文稿、專案素材的檔名', plan: '專案邊界、角色與風格的文字設定、完整講稿、分鏡的主題與說明、求證說法、專案素材的檔名', check: '專案邊界、角色與風格的文字設定、完整講稿', sources: '這個分鏡的旁白與要查證的說法（AI 會上網搜尋）', revise: '專案邊界、角色與風格的文字設定、這個分鏡的內容與軌道設定、音效與音樂的名稱、你的說明' };
+const TASK: Record<JobInput['kind'], AiTask> = { draft: 'script', rewrite: 'script', split: 'storyboard', plan: 'storyboard', check: 'review', sources: 'review', revise: 'storyboard' };
 const target = (i: JobInput) => (i.kind === 'rewrite' || i.kind === 'sources' || i.kind === 'revise' ? `（${i.id}）` : '');
 
 type SendKind = JobInput['kind'] | 'animation' | 'look';
@@ -19,7 +21,7 @@ export function useAiFor(kind: SendKind) {
 /** pics 說明這次會不會送出畫面 */
 export function SendNote({ kind, pics }: { kind: SendKind; pics?: string }) {
   const { c, p, m } = useAiFor(kind);
-  return <div className="note small"><strong>交給 {p.name}・{m?.name ?? c.model}{m?.efforts.length ? `・思考 ${c.effort}` : ''}</strong><p>{p.method === '本機' ? '只在這台電腦處理' : '會送出'}：{kind === 'animation' ? '專案邊界、角色與風格的文字設定、這個分鏡的內容與旁白時間、前後分鏡的摘要，以及選用的範本動畫程式' : kind === 'look' ? '分鏡的畫面描述、螢幕文字與旁白' : SENDS[kind]}。{pics ?? '不會送出素材檔案'}。</p>{p.state !== 'ok' && p.state !== 'checking' && <p className="err">目前狀態：{p.detail}</p>}</div>;
+  return <div className="note small"><strong>交給 {p.name}・{m?.name ?? c.model}{m?.efforts.length ? `・思考 ${c.effort}` : ''}</strong><p>{p.method === '本機' ? '只在這台電腦處理' : '會送出'}：{kind === 'animation' ? '專案邊界、角色與風格的文字設定、這個分鏡的主題、說明與旁白時間、前後分鏡的摘要，以及選用的範本動畫程式' : kind === 'look' ? '分鏡的主題、說明、畫面文字與旁白' : SENDS[kind]}。{pics ?? '不會送出素材檔案'}。</p>{p.state !== 'ok' && p.state !== 'checking' && <p className="err">目前狀態：{p.detail}</p>}</div>;
 }
 
 export type AskKind = { kind: 'draft' } | { kind: 'rewrite'; id: string } | { kind: 'plan'; ids: string[]; title: string } | { kind: 'check' } | { kind: 'sources'; id: string };
@@ -36,7 +38,8 @@ export function AskDialog({ ask, onClose }: { ask: AskKind; onClose(): void }) {
         <Field label="參考內容" hint="貼上你手邊的資料，AI 會優先使用。"><textarea rows={5} value={d.reference} onChange={(e) => setD({ ...d, reference: e.target.value })} /></Field>
         {p.shots.length > 0 && <div className="note bad small">{p.shots.some((s) => s.narration.trim()) ? `採用新草稿時，會取代目前的 ${p.shots.length} 段講稿與分鏡；原內容會移到專案的 trash 資料夾。` : '採用草稿後，章節名稱相同的段落會沿用範本的畫面設計，其餘的範本分鏡會移除。'}</div>}
       </>}
-      {(ask.kind === 'rewrite' || ask.kind === 'plan') && <Field label="額外要求（可不填）"><textarea rows={3} data-focus placeholder={ask.kind === 'rewrite' ? '例：改短一點，先講結論' : '例：多用長條比較，少用角色'} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
+      {(ask.kind === 'rewrite' || ask.kind === 'plan') && <Field label="額外要求（可不填）"><textarea rows={3} data-focus placeholder={ask.kind === 'rewrite' ? '例：改短一點，先講結論' : '例：用表格比較，少用角色'} value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
+      {ask.kind === 'plan' && <p className="small muted">AI 會讀旁白、主題與說明，為每個分鏡選一個版面並整理畫面文字。只是建議，看過預覽、按下採用才會寫入；你寫的說明不會被改動。</p>}
       {ask.kind === 'check' && <p>檢查重複、旁白塞太多細節、因果跳躍、開場是否先點出成果。只列出問題，不會改動講稿。</p>}
       {ask.kind === 'sources' && <p>AI 會搜尋並開啟網頁，導演台再自動檢查連結與原文。結果仍要由你確認求證。使用 API KEY 時，網頁搜尋會另外計費。</p>}
       <SendNote kind={ask.kind} />
@@ -50,7 +53,7 @@ export function JobBar() {
     {jobs.map((j) => (
       <div className="jobbar" key={j.id} role="status">
         {j.state === 'running' && <span className="spin" />}
-        <span className="grow">{j.state === 'running' ? <>AI 正在{NAMES[j.input.kind]}{target(j.input)}　<span className="tc muted">{Math.round(j.ms / 1000)} 秒</span></> : j.state === 'error' ? <span className="err">{NAMES[j.input.kind]}{target(j.input)}沒有完成：{j.error}</span> : <>{NAMES[j.input.kind]}{target(j.input)}完成，等你確認　<span className="small muted">{Math.round(j.ms / 1000)} 秒</span></>}</span>
+        <span className="grow">{j.state === 'running' ? <>AI 正在{NAMES[j.input.kind]}{target(j.input)}{j.step && `（${j.step}）`}　<span className="tc muted">{Math.round(j.ms / 1000)} 秒</span></> : j.state === 'error' ? <span className="err">{NAMES[j.input.kind]}{target(j.input)}沒有完成：{j.error}</span> : <>{NAMES[j.input.kind]}{target(j.input)}完成，等你確認　<span className="small muted">{Math.round(j.ms / 1000)} 秒</span></>}</span>
         {j.state === 'running' ? <button className="btn sm" onClick={() => attempt(() => api('DELETE', `jobs/${j.id}`))}>取消</button> : <>{j.state === 'done' && <button className="btn sm pri" onClick={() => setView(j)}>查看建議</button>}<button className="btn sm ghost" onClick={() => dropJob(j.id)}>{j.state === 'done' ? '捨棄' : '關閉'}</button></>}
       </div>))}
     {tasks.map((t) => { const bad = t.items.filter((i) => i.state === 'error'), n = t.items.filter((i) => i.state === 'done').length, run = t.state === 'running', name = { voice: '產生人聲', align: '自動對齊', picture: '撰寫動畫', check: '自動檢查' }[t.kind], now = t.items.filter((i) => i.state === 'running'); return (run || bad.length > 0) && (
@@ -59,6 +62,14 @@ export function JobBar() {
         <button className={`btn sm ${run ? '' : 'ghost'}`} onClick={() => attempt(async () => { await api('DELETE', `media/${t.id}${run ? '' : '/dismiss'}`); await refreshTasks(); })}>{run ? '取消' : '關閉'}</button></div>); })}
     {view && <ResultDialog job={view} onClose={() => setView(null)} />}
   </>;
+}
+
+/** AI 建議的一個分鏡：預覽、版面與理由 */
+function Proposal({ x, head, narration, note, was }: { x: Omit<PlanProposal, 'id'>; head: React.ReactNode; narration: string; note?: string; was?: string }) {
+  const { p } = useProject(), { why, idea, lack, other } = x.advice;
+  return <div className="srcbox prop"><ShotFrame shot={x} palette={p.snapshot.style?.palette} fonts={p.snapshot.fonts} characters={p.snapshot.characters} src={(f) => snapFile(p.folder, f)} />
+    <div className="stack sm">{head}<p className="small"><span className="chip">{layoutName(x.layout)}</span>　{why}{other && <span className="muted">　也可以用{layoutName(other.layout)}</span>}</p><p className="small muted wrap">旁白：{narration || '（無）'}</p>
+      {note && <p className="small muted wrap line2">素材：{note}</p>}{idea && <p className="small wrap">{x.layout === 'image' || x.layout === 'screen' ? '需要的素材' : '動畫'}：{idea}</p>}{x.file && <p className="small">使用素材：{x.file}</p>}{lack && <p className="small wrap warn">建議補充：{lack}</p>}{was && <p className="small muted wrap">會取代目前的內容。{was}</p>}</div></div>;
 }
 
 function ResultDialog({ job, onClose }: { job: Job; onClose(): void }) {
@@ -75,12 +86,17 @@ function ResultDialog({ job, onClose }: { job: Job; onClose(): void }) {
       <Dialog wide title={`${r.id} 的改寫建議`} submit="接受" onClose={onClose} onSubmit={() => accept()}>
         <div className="diff"><div><span className="small muted">原文（{charCount(r.before)} 字）</span><p>{r.before}</p></div><div><span className="small muted">建議（{charCount(r.after)} 字）</span><p>{r.after}</p></div></div><p className="small muted">{r.why}</p>
       </Dialog>);
+    case 'split': { const L = r.chapters.flatMap((c) => c.shots), lack = L.filter((x) => x.advice.lack).length; let n = 0; return (
+      <Dialog wide title="AI 切好的分鏡" submit={r.replace && p.shots.length ? `採用並取代目前的 ${p.shots.length} 個分鏡` : `採用這 ${L.length} 個分鏡`} onClose={onClose} onSubmit={async () => { if ((await accept()) === false) return false; go(link(p.folder, 'storyboard')); }}>
+        <p className="muted">共 {r.chapters.length} 章、{L.length} 個分鏡，約 {Math.round(L.reduce((a, x) => a + estimateMs(x.narration), 0) / 1000)} 秒。旁白是你的原文，沒有改字。採用後會到「分鏡」逐一檢查，可以換版面、改內容、調整順序或刪除，全部都是「待審核」。</p>
+        {r.notes && <div className="note small wrap">AI 提醒：{r.notes}</div>}{lack > 0 && <div className="note small">有 {lack} 個分鏡建議補充資料，已標在下方。</div>}
+        {r.skipped.length > 0 && <details className="more"><summary>不會唸出來的文字（{r.skipped.length} 句）</summary><ul className="small">{r.skipped.map((x, i) => <li key={i} className="wrap">{x}</li>)}</ul></details>}
+        {r.chapters.map((c, i) => <section key={i} className="stack sm"><h3>{c.name}</h3>{c.shots.map((x, k) => <Proposal key={k} x={x} head={<strong>{++n}.　{x.summary}</strong>} narration={x.narration} note={x.note} />)}</section>)}
+      </Dialog>); }
     case 'plan': return (
       <Dialog wide title="分鏡建議" submit={`採用勾選的 ${on.length} 個`} disabled={!on.length} onClose={onClose} onSubmit={() => accept(on)}>
-        <p className="muted">採用後狀態是「待審核」，仍要由你逐一確認。沒有勾選的分鏡不會變動。</p>
-        {r.plans.map((x) => { const s = p.shots.find((y) => y.id === x.id); return <section key={x.id} className="srcbox"><div className="row between">{box(x.id, `${x.id}　${x.summary}`)}<span className="chip">{VISUAL_NAMES[x.visualType]}</span></div>{s && <p className="small muted">旁白：{s.narration || '（無）'}</p>}
-          <dl className="spec"><dt>主體</dt><dd>{x.motion.subject}</dd><dt>從哪裡</dt><dd>{x.motion.from}</dd><dt>到哪裡</dt><dd>{x.motion.to}</dd><dt>如何動</dt><dd>{x.motion.how}</dd>{x.overlayText.length > 0 && <><dt>螢幕文字</dt><dd>{x.overlayText.join('／')}</dd></>}{x.characters.length > 0 && <><dt>角色</dt><dd>{x.characters.map((c) => `${p.snapshot.characters.find((y) => y.id === c.characterId)?.name}（${c.expression}）`).join('、')}</dd></>}</dl>
-          {s?.summary && <p className="small muted">會取代目前的內容：{s.summary}</p>}</section>; })}
+        <p className="muted">採用後狀態是「待審核」，仍要由你逐一確認。沒有勾選的分鏡不會變動；採用後也可以直接換成其他版面。</p>
+        {r.plans.map((x) => { const s = p.shots.find((y) => y.id === x.id); return <Proposal key={x.id} x={x} head={box(x.id, `${x.id}　${x.summary}`)} narration={s?.narration ?? ''} was={s && s.layout !== 'auto' ? `${layoutName(s.layout)}：${s.summary || '（沒有主題）'}` : ''} />; })}
       </Dialog>);
     case 'sources': return (
       <Dialog wide title={`${r.id} 的出處建議`} submit={r.sources.length ? `加入勾選的 ${on.length} 筆` : undefined} disabled={!on.length} onClose={onClose} onSubmit={() => accept(on)}>

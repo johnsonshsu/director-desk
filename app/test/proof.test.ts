@@ -109,13 +109,13 @@ test('素材不得上傳雲端：不送畫面與截圖', async () => {
 });
 
 test('改 1 個分鏡的動畫：其他分鏡的檔案不變，可切回舊版；過期的修改單不能套用', async () => {
-  await approve(); const before = await hashes('S01'), pic = { instruction: '背景改成深藍色', overlayText: ['重點'], seconds: 0 }, base = { shotId: 'S01', summary: '換背景並加上文字', outside: '' };
-  replies = [{ ...base, picture: { ...pic, overlayText: ['提升 99%'] } }, { ...base, picture: pic }]; const o = await draft('S01', ['picture'], '背景換成深藍色，加上「重點」'); assert.deepEqual(o.items.map((i) => i.name), ['螢幕文字', '動畫']); assert.ok(o.estimateMs > 0);
-  asks = []; replies = [{ code: code('#001133', '<text x="960" y="200" font-size="80" text-anchor="middle" fill="#fff">重點</text>') }]; await accept(o); let p = await get(), s = shot(p, 'S01');
-  assert.match(asks[0].text, /背景改成深藍色/); assert.deepEqual([order(p, o.id).state, order(p, o.id).error, s.media.picture!.version, s.media.picture!.stale, s.overlayText, s.storyboardStatus, s.proofStatus], ['applied', '', 2, false, ['重點'], 'approved', 'pending']);
+  await approve(); const before = await hashes('S01'), pic = { instruction: '背景改成深藍色', overlayText: ['2020 重點'], seconds: 0 }, base = { shotId: 'S01', summary: '換背景並加上文字', outside: '' };
+  replies = [{ ...base, picture: { ...pic, overlayText: ['提升 99%'] } }, { ...base, picture: pic }]; const o = await draft('S01', ['picture'], '背景換成深藍色，加上「2020 重點」'); assert.deepEqual(o.items.map((i) => i.name), ['畫面文字', '動畫']); assert.ok(o.estimateMs > 0); assert.match(o.effects.join(), /提醒：「2020」沒有出處/, '沒有出處只提醒，仍可套用');
+  asks = []; replies = [{ code: code('#001133', '<text x="960" y="200" font-size="80" text-anchor="middle" fill="#fff">2020 重點</text>') }]; await accept(o); let p = await get(), s = shot(p, 'S01');
+  assert.match(asks[0].text, /背景改成深藍色/); assert.deepEqual([order(p, o.id).state, order(p, o.id).error, s.media.picture!.version, s.media.picture!.stale, s.overlayText, s.storyboardStatus, s.proofStatus], ['applied', '', 2, false, ['2020 重點'], 'approved', 'pending']);
   assert.deepEqual(await hashes('S01'), before); assert.deepEqual(p.shots.slice(1).map((x) => x.proofStatus), ['approved', 'approved']);
   p = await op({ op: 'take', id: 'S01', track: 'picture', version: 1 }); s = shot(p, 'S01'); assert.deepEqual([s.media.picture!.version, s.media.picture!.stale, s.overlayText], [1, false, []], '螢幕文字跟著畫面版本還原'); assert.equal(s.media.tracks.picture.list[1].note, '換背景並加上文字');
-  p = await op({ op: 'take', id: 'S01', track: 'picture', version: 2 }); assert.deepEqual([shot(p, 'S01').overlayText, shot(p, 'S01').media.picture!.stale], [['重點'], false]);
+  p = await op({ op: 'take', id: 'S01', track: 'picture', version: 2 }); assert.deepEqual([shot(p, 'S01').overlayText, shot(p, 'S01').media.picture!.stale], [['2020 重點'], false]);
   replies = [{ ...base, picture: { ...pic, instruction: '圓形變大' } }]; const late = await draft('S01', ['picture'], '圓形變大'); await op({ op: 'take', id: 'S01', track: 'picture', version: 1 });
   assert.equal(order(await get(), late.id).stale, true); await deny(`${S.P}/order`, { id: late.id }, /又改過/); await op({ op: 'dropOrder', id: late.id }); await op({ op: 'take', id: 'S01', track: 'picture', version: 2 });
 });

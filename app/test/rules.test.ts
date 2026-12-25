@@ -8,7 +8,7 @@ import { pageText, quoteIn } from '../server/links.ts';
 import { splitLong } from '../server/projects.ts';
 
 const src = (o: Partial<SourceRef>): SourceRef => ({ id: 'a', claim: '', url: '', quote: '', calc: '', verifiedByHuman: false, ...o });
-const shot = (o: Partial<Shot>): Shot => ({ id: 'S01', chapterId: 'c', narration: '', sources: [], durationMs: null, visualType: 'animation', summary: '一', motion: { subject: '一', from: '一', to: '一', how: '一' }, overlayText: [], characters: [], sfx: null, music: null, storyboardStatus: 'pending', proofStatus: 'pending', reason: '', media: { tracks: { voice: { active: 0, list: [] }, picture: { active: 0, list: [] }, sfx: { active: 0, list: [] }, music: { active: 0, list: [] } }, voice: null, picture: null, clip: null, sound: SOUND }, ...o });
+const shot = (o: Partial<Shot>): Shot => ({ id: 'S01', chapterId: 'c', narration: '', sources: [], durationMs: null, visualType: 'animation', summary: '一', note: '', layout: 'animation', chart: 'bar', advice: null, overlayText: [], characters: [], sfx: null, music: null, storyboardStatus: 'pending', proofStatus: 'pending', reason: '', media: { tracks: { voice: { active: 0, list: [] }, picture: { active: 0, list: [] }, sfx: { active: 0, list: [] }, music: { active: 0, list: [] } }, voice: null, picture: null, clip: null, sound: SOUND }, ...o });
 
 test('抓出數字：千分位、全形、小數、順序編號', () => {
   assert.deepEqual(numbersIn('共 1,234 人，約３８倍，5.90 倍，第 3 步，第12集'), ['1234', '38', '5.9']);
@@ -26,9 +26,11 @@ test('數字要有出處、相符，且由人求證', () => {
   assert.deepEqual(n({ ...s, sources: [src({ claim: '約 38 倍', quote: 'approximately 38 at the horizon', verifiedByHuman: true })] }), []);
   assert.deepEqual(n({ overlayText: ['5.9 倍'], sources: [src({ claim: '5.9 倍', quote: '四次方反比', calc: '(700/450)^4 = 5.86，取 5.9', verifiedByHuman: true })] }), []);
 });
-test('必填欄位空白不能審核', () => {
-  assert.deepEqual(approveBlockers(shot({})), []);
-  assert.deepEqual(approveBlockers(shot({ summary: ' ', motion: { subject: '一', from: '', to: '一', how: '一' } })), ['還沒填：畫面主要內容、從哪裡']);
+test('只有主題必填，另外要決定版面；說明與出處有需要才填', () => {
+  assert.deepEqual(approveBlockers(shot({ summary: ' ' })), ['還沒填：主題']);
+  assert.deepEqual(approveBlockers(shot({ visualType: 'image', layout: 'image', summary: 'CPU 外觀照片' })), [], '只放圖片');
+  assert.deepEqual(approveBlockers(shot({ layout: 'list', summary: '三個重點的列表', overlayText: ['核心數', '2020 年後', '功耗'] })), [], '文字列表，數字沒有出處也可以');
+  assert.match(approveBlockers(shot({ layout: 'auto' }))[0], /還沒決定版面/); assert.match(approveBlockers(shot({ layout: 'chart', overlayText: ['只有名稱'] }))[0], /版面內容還不完整/);
 });
 test('時間估算與長段落拆分', () => {
   assert.equal(estimateMs('一二三四五六七八九'), 2000);

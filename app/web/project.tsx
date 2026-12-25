@@ -74,7 +74,7 @@ function Outdated() {
 export const NextButton = ({ to }: { to: StepKey }) => { const { p } = useProject(); return <div className="row" style={{ justifyContent: 'flex-end', marginTop: 24 }}><a className="btn" href={link(p.folder, to)}>下一步：{stepName(to)}</a></div>; };
 
 /* ---------- 總覽 ---------- */
-const BOUNDS: [keyof Bounds, string, string][] = [['never', '不可跨過', '每次請 AI 工作時都會附上。未求證數字、定稿講稿這類規則由程式強制擋下。'], ['free', 'AI 可自由發揮', '在這些範圍內，AI 可以自己決定。'], ['rules', '已確認規則', '製作中確認過的事，會寫入接手文件。']];
+const BOUNDS: [keyof Bounds, string, string][] = [['never', '不可跨過', '每次請 AI 工作時都會附上。定稿講稿由程式鎖定，AI 不能更動；AI 自行加入的數字也會被退回。'], ['free', 'AI 可自由發揮', '在這些範圍內，AI 可以自己決定。'], ['rules', '已確認規則', '製作中確認過的事，會寫入接手文件。']];
 function Overview() {
   const { p, op } = useProject(), next = nextStep(p), [add, setAdd] = useState<keyof Bounds | null>(null), [text, setText] = useState(''), gate = sampleGate(p), src = (f: string) => snapFile(p.folder, f);
   return <>

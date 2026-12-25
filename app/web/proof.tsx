@@ -1,6 +1,7 @@
 // 校對台：選分鏡、勾軌道、說明要改什麼，由 AI 提出修改單；人確認後才套用，只重做勾選的部分
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { needsPicture, needsVoice, STATUS_NAMES, timeline, VISUAL_NAMES } from '../shared/rules.ts';
+import { needsPicture, needsVoice, STATUS_NAMES, timeline } from '../shared/rules.ts';
+import { layoutName } from '../shared/page.ts';
 import { ALIGN_NAMES, alignState, voiceFor } from '../shared/timing.ts';
 import type { ChangeOrder, Clip, ProofFinding, Project, Region, ReviewStatus, Shot, TrackKind } from '../shared/types.ts';
 import { api, link, projectPath, snapFile, useApp, useProject, when } from './api.ts';
@@ -62,7 +63,7 @@ function Desk({ cur, T, pick }: { cur: ReturnType<typeof timeline>[number]; T: R
   return <>
     <section className="stack">
       {pl.view}
-      <div className="row between"><div className="grow"><h2>{s.id}　<span className="tc muted">{tc(cur.start)} – {tc(cur.end)}</span></h2><p className="small muted wrap">{VISUAL_NAMES[s.visualType]}・{s.summary || s.narration}</p></div>
+      <div className="row between"><div className="grow"><h2>{s.id}　<span className="tc muted">{tc(cur.start)} – {tc(cur.end)}</span></h2><p className="small muted wrap">{layoutName(s.layout)}・{s.summary || s.narration}</p></div>
         <div className="seg" role="group" aria-label={`${s.id} 的校對狀態`}>{KEYS.map((k) => <button key={k} className={`st ${k}`} aria-pressed={s.proofStatus === k} disabled={k === 'approved' && why.length > 0} onClick={() => (k === 'needs_changes' ? setAsk(true) : void op({ op: 'proofStatus', id: s.id, status: k }))}><Icon name={k} />{STATUS_NAMES[k]}</button>)}</div></div>
       {why.length > 0 && <div className="note">還不能通過校對：{why.join('；')}。{s.storyboardStatus !== 'approved' ? <a href={`${link(p.folder, 'storyboard')}/${s.id}`}>前往分鏡</a> : <a href={link(p.folder, 'export')}>前往製作</a>}</div>}
       {s.proofStatus === 'needs_changes' && s.proofReason && <div className="note bad wrap">待修改原因：{s.proofReason}</div>}

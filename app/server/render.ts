@@ -7,7 +7,8 @@ import { extname, join } from 'node:path';
 import { camCss, camOf, IMAGE_EXT, lookAt, speedOf } from '../shared/clip.ts';
 import { durationOf, exportChecks, renderNeed, timeline } from '../shared/rules.ts';
 import { soundPlan } from '../shared/sound.ts';
-import { captionsOf, stageConfig } from '../shared/timing.ts';
+import { isDrawn, isPage } from '../shared/page.ts';
+import { captionsOf, photoPage, stageConfig } from '../shared/timing.ts';
 import type { OutputSpec, Project, RenderInfo, RenderItem, RenderTarget, RenderTask, Shot } from '../shared/types.ts';
 import { type Browser, browserPath, launch } from './browser.ts';
 import { ffmpeg, h264, probe, SAFE, toolPath } from './ffmpeg.ts';
@@ -129,8 +130,8 @@ export class Renderer {
   /** 分鏡影片的檔名包含內容雜湊：檔案存在就代表內容相同，可以直接沿用 */
   async #fileOf(p: Project, s: Shot, frames: number, spec: OutputSpec, same: unknown[]) {
     const dir = this.store.shotDir(p.folder, s.id), h = createHash('sha256').update(JSON.stringify([same, frames, spec.height, spec.fps, spec.subs === 'burn' ? [p.snapshot.fonts!.body.family, captionsOf(s.narration, stageConfig(p, s, durationOf(s)).times)] : '', s.visualType, stageConfig(p, s, durationOf(s))]));
-    if (s.visualType === 'animation') h.update(await readFile(join(dir, s.media.picture!.file)));
-    else { const c = s.media.clip!, f = await stat(inside(p.path, 'assets', c.file)); h.update(JSON.stringify([c, f.size, f.mtimeMs])); }
+    if (isDrawn(s)) h.update(await readFile(join(dir, s.media.picture!.file)));
+    else if (!isPage(s)) { const c = s.media.clip!, f = await stat(inside(p.path, 'assets', c.file)); h.update(JSON.stringify([c, f.size, f.mtimeMs])); }
     return join(dir, `render.${spec.height}p${spec.fps}${spec.subs === 'burn' ? 's' : ''}.${h.digest('hex').slice(0, 20)}.mp4`);
   }
   async #fonts(b: Browser, p: Project) {
@@ -147,7 +148,7 @@ export class Renderer {
     try {
       if (assets.fonts.length || assets.images.length) await page.eval(`director.assets(${J(assets)})`, 30000);
       const clip = s.visualType === 'animation' ? null : s.media.clip!;
-      if (!clip) await page.eval(`director.load('a', ${J(await readFile(join(dir, s.media.picture!.file), 'utf8'))}, ${J(cfg)})`, 15000);
+      if (!clip) await page.eval(`director.load('a', ${J(isPage(s) ? '' : await readFile(join(dir, s.media.picture!.file), 'utf8'))}, ${J(cfg)})`, 15000);
       const source = clip && (await sourceFrames(inside(p.path, 'assets', clip.file), clip, dur, spec, signal));
       let shot: Buffer | null = null, old: Buffer | null = null;
       for (let i = 0; i < frames; i++) {
@@ -156,7 +157,7 @@ export class Renderer {
         if (clip) {
           const got: Buffer | null = await source!(), fresh = got && !(old && got.equals(old)) ? got : null, { svg, ...cam } = lookAt(clip, dur, ms, p.snapshot.style!.palette, cfg.fonts.body);
           if (got) old = got;
-          arg = { look: { css: camCss(cam), svg }, ...(fresh && { data: fresh.toString('base64'), type: clip.kind === 'image' ? mime(clip.file) : 'image/jpeg' }) };
+          arg = { look: { css: camCss(cam), svg, ...photoPage(cfg, ms) }, ...(fresh && { data: fresh.toString('base64'), type: clip.kind === 'image' ? mime(clip.file) : 'image/jpeg' }) };
         }
         if ((await page.eval<boolean>(`director.frame(${J({ ...arg, text, font })})`, 20000)) || !shot) shot = Buffer.from((await page.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })).data, 'base64');
         if (!pipe.write(shot)) await Promise.race([new Promise((r) => pipe.once('drain', r)), ff.done]);

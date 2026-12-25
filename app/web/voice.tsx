@@ -1,6 +1,6 @@
 // 設定 → 人聲來源、手動對齊旁白
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { durationOf } from '../shared/rules.ts';
+import { durationOf, hasPicture } from '../shared/rules.ts';
 import { ALIGN_NAMES, alignState, anchorsOf, captionsOf, charTimes, checkMarks, cuesOf, LEAD, stageConfig, wordsOf } from '../shared/timing.ts';
 import type { Anchor, AppState, Project, ProjectSummary, VoiceChoice } from '../shared/types.ts';
 import { api, go, link, projectPath, shotFile, snapFile, useApp } from './api.ts';
@@ -80,12 +80,12 @@ function Align({ p, s, v, back, reload }: { p: Project; s: Project['shots'][numb
   const list = W.filter((w) => all || w.key || human.has(w.pos)), last = Math.max(-1, ...marks.map((m) => m.pos)), next = list.find((w) => w.pos > last && !human.has(w.pos)) ?? list.find((w) => !have.has(w.pos));
   const put = (m: Anchor[]) => { setPast((h) => [...h.slice(-50), marks]); setMarks(m.sort((a, b) => a.pos - b.pos)); setErr(null); };
   const set = (pos: number, at: number, keep = false) => { const m = [...marks.filter((x) => x.pos !== pos), { pos, at: Math.round(Math.max(0, Math.min(v.ms, at))) }].sort((a, b) => a.pos - b.pos); if (keep) { setMarks(m); setErr(null); } else put(m); };
-  const drawn = !!s.media.picture && s.visualType === 'animation' && !broken, dur = durationOf(s);
+  const ready = s.visualType === 'animation' && hasPicture(s), drawn = ready && !broken, dur = durationOf(s);
 
   useEffect(() => { void loadVoice(url).then((b) => { const d = b.getChannelData(0), n = 240, w = d.length / n, L = Array.from({ length: n }, (_, i) => { let m = 0; for (let k = Math.floor(i * w); k < (i + 1) * w; k++) m = Math.max(m, Math.abs(d[k])); return m; }), max = Math.max(...L, 0.01); setBars(L.map((x) => x / max)); }, (e) => toast(e.message)); }, [url]);
   const shown = useLatest(() => stage?.seek(s.id, LEAD + (audio.current?.currentTime ?? 0) * 1000));
   useEffect(() => { if (!stage) return; stage.onError = (_, m) => setBroken(m); void stage.assets(p).catch((e) => toast(e.message)); }, [stage]);
-  useEffect(() => { if (!stage || !s.media.picture) return; const h = setTimeout(() => { void stage.load(p, s, stageConfig(p, s, dur, { marks, auto: v.auto, ms: v.ms })).then((ok) => ok && shown.current()); }, 150); return () => clearTimeout(h); }, [stage, marks]);
+  useEffect(() => { if (!stage || !ready) return; const h = setTimeout(() => { void stage.load(p, s, stageConfig(p, s, dur, { marks, auto: v.auto, ms: v.ms })).then((ok) => ok && shown.current()); }, 150); return () => clearTimeout(h); }, [stage, marks]);
   useEffect(() => { if (!on) return; let r = 0; const f = () => { setT((audio.current?.currentTime ?? 0) * 1000); shown.current(); r = requestAnimationFrame(f); }; r = requestAnimationFrame(f); return () => cancelAnimationFrame(r); }, [on]);
   const jump = (ms: number) => { if (audio.current) audio.current.currentTime = Math.max(0, Math.min(v.ms, ms)) / 1000; setT(ms); shown.current(); };
   const toggle = () => { const a = audio.current!; if (a.paused) { if (a.ended || a.currentTime * 1000 >= v.ms - 20) a.currentTime = 0; void a.play(); } else a.pause(); };

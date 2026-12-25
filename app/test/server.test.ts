@@ -11,7 +11,7 @@ import type { AppState, Job, JobInput, Op, OutputSpec, Project } from '../shared
 import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
 import { partsFor, sentencesOf } from '../server/plans.ts';
-import { exportChecks, numberIssues, scriptRules } from '../shared/rules.ts';
+import { exportChecks, numberIssues, scriptRules, suggestCode } from '../shared/rules.ts';
 
 // 測試只使用暫存資料夾、假的 AI 伺服器與專用的認證名稱，不碰使用者的資料
 const PREFIX = `DirectorDeskTest-${process.pid}`, KEY = `sk-test-not-a-real-key-${process.pid}`;
@@ -301,4 +301,15 @@ test('專案與模型的資料夾分開', async () => {
   for (const d of [M, join(M, '專案')]) { const r = await set({ projectsRoot: d }); assert.equal(r.status, 400, d); assert.match(r.data.error, /不同的資料夾/); }
   assert.equal((await set({ projectsRoot: join(dir, '共用模型2') })).status, 200, '只是名稱開頭相同，不算在裡面'); const n = await ok<AppState>('PATCH', 'settings', { projectsRoot: root, modelsRoot: '' });
   assert.deepEqual([n.settings.projectsRoot, n.models.root], [root, join(dir, 'data/models')]);
+});
+
+test('專案代號：當成網址與資料夾，格式不符或重複時擋下', async () => {
+  const make = (code?: string) => call('POST', 'projects', { name: '啤酒遊戲', type: '專業知識教學', code });
+  const p = (await make(' Beer-Game ')).data as Project; assert.equal(p.folder, 'beer-game'); assert.equal(p.name, '啤酒遊戲'); assert.equal((await ok('GET', 'projects/beer-game')).name, '啤酒遊戲');
+  const again = await make('beer-game'); assert.equal(again.status, 409); assert.match(again.data.error, /已經有人使用/);
+  for (const bad of ['啤酒', 'a b', '../x', '-a', 'a--b', 'con', 'a'.repeat(41)]) assert.equal((await make(bad)).status, 400, bad);
+  assert.match((await make('')).data.folder, /^\d{4}-啤酒遊戲/, '沒有填時和以前相同');
+  await op('beer-game', { op: 'meta', name: '新名稱', type: '專業知識教學' }); assert.equal((await ok('GET', 'projects/beer-game')).name, '新名稱');
+  const t = (await ok<any[]>('GET', 'templates')).find((x) => x.builtin), r = await ok<any>('POST', `templates/${t.id}/new`, { name: '範本', code: 'from-template', parts: ['structure'] }); assert.equal(r.project.folder, 'from-template');
+  assert.deepEqual(['啤酒遊戲（Beer Game）', '天空為什麼是藍的', '第 1 集', 'MIT 教學'].map(suggestCode), ['beer-game', '', '', 'mit']);
 });

@@ -201,7 +201,7 @@ export async function start(o: Options) {
           return templates.import(Buffer.concat(parts));
         }
         if (a === 'export') return templates.export(await json<ExportRequest>(req));
-        if (b === 'new') { const { name, parts } = await json<{ name: string; parts: TemplatePart[] }>(req); return templates.create(a, name, parts); }
+        if (b === 'new') { const { name, parts, code } = await json<{ name: string; parts: TemplatePart[]; code?: string }>(req); return templates.create(a, name, parts, code); }
         if (b === 'apply') { const { folder, parts } = await json<{ folder: string; parts: TemplatePart[] }>(req); idle(String(folder)); return templates.apply(a, String(folder), parts); }
         break;
       }
@@ -217,7 +217,7 @@ export async function start(o: Options) {
         break;
       case 'DELETE projects': if (!a || b) break; idle(a); await store.remove(a, o.recycle ?? recycle); jobs.forget(a); media.forget(a); renders.forget(a); return store.list();
       case 'POST projects': {
-        if (!a) { const { name, type } = await json<{ name: string; type: never }>(req); return store.create(name, type); }
+        if (!a) { const { name, type, code } = await json<{ name: string; type: never; code?: string }>(req); return store.create(name, type, code); }
         if (b === 'op') {
           const op = await json<Op>(req), job: Job | undefined = op.op === 'applyJob' ? jobs.get(op.jobId) : undefined, p = await store.update(a, op, job);
           if (job) jobs.markApplied(job.id);

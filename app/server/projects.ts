@@ -4,7 +4,7 @@ import { cp, lstat, mkdir, readdir, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
 import { joined } from '../shared/lines.ts';
-import { approveBlockers, durationOf, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
+import { approveBlockers, durationOf, isCode, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
 import { cleanReading } from '../shared/readings.ts';
 import { SOUND } from '../shared/sound.ts';
 import { checkMarks, cuesOf } from '../shared/timing.ts';
@@ -104,16 +104,19 @@ export class ProjectStore {
     return all.filter((x) => x !== null).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  async create(name: string, type: ProjectType): Promise<Project> {
+  /** code：專案代號，直接當成資料夾名稱與網址；沒填時用「年份-專案名稱」 */
+  async create(name: string, type: ProjectType, code = ''): Promise<Project> {
     name = text(name, 80).trim();
     if (!name) throw new AppError('請輸入專案名稱');
     const preset = PROJECT_TYPES[type];
     if (!preset) throw new AppError('請選擇影片類型');
+    code = String(code).trim().toLowerCase();
+    if (code && (!isCode(code) || safeName(code) !== code)) throw new AppError('專案代號只能用英文字母、數字與連字號（-），最多 40 個字，例如 beer-game');
     await mkdir(this.root, { recursive: true }).catch(() => { throw new AppError(`無法建立專案存放位置：${this.root}。請到「設定 → 一般」更換`); });
-    const base = `${new Date().getFullYear()}-${safeName(name)}`;
+    const base = code || `${new Date().getFullYear()}-${safeName(name)}`;
     let folder = base;
     for (let n = 2; ; n++) {
-      try { await mkdir(join(this.root, folder)); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; folder = `${base} (${n})`; }
+      try { await mkdir(join(this.root, folder)); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; if (code) throw new AppError(`專案代號「${code}」已經有人使用，請換一個`, 409); folder = `${base} (${n})`; }
     }
     const at = now();
     const file: ProjectFile = { schema: PROJECT_SCHEMA, name, type, aspect: '16:9', createdAt: at, updatedAt: at, noCharacters: false, nextShot: 1, bounds: { never: [...preset.never], free: [...preset.free], rules: ['旁白語速以每秒 4.5 字估算'] } };

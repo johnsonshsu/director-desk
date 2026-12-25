@@ -214,3 +214,8 @@ export const PROJECT_TYPES: Record<ProjectType, { structure: string[]; never: st
 export const VISUAL_NAMES = { animation: '程式動畫', screen_recording: '螢幕錄影', image: '圖片' } as const;
 export { LAYOUTS };
 export const STATUS_NAMES = { pending: '待審核', needs_changes: '待修改', approved: '已審核' } as const;
+
+/** 專案代號會出現在網址與資料夾名稱，只用小寫英文、數字與連字號 */
+export const isCode = (s: string) => s.length <= 40 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s);
+/** 由專案名稱裡的英文建議代號，例如「啤酒遊戲（Beer Game）」建議 beer-game；沒有英文就不建議 */
+export const suggestCode = (name: string) => { const s = (name.toLowerCase().match(/[a-z0-9]+/g) ?? []).join('-').slice(0, 40).replace(/-+$/, ''); return /[a-z]/.test(s) ? s : ''; };

@@ -173,7 +173,7 @@ export class Templates {
 
   /* ---------- 套用 ---------- */
   /** 新增專案並套用範本 */
-  create = (id: string, name: string, parts: TemplatePart[]) => this.#once(async () => { const { t, files, builtin } = await this.#load(id), r = await this.#adopt(t, files, parts), p = await this.store.create(name, t.type); return { project: await this.store.applyTemplate(p.folder, r.set, !builtin && parts.includes('bounds')), notes: r.notes }; });
+  create = (id: string, name: string, parts: TemplatePart[], code?: string) => this.#once(async () => { const { t, files, builtin } = await this.#load(id), r = await this.#adopt(t, files, parts), p = await this.store.create(name, t.type, code); return { project: await this.store.applyTemplate(p.folder, r.set, !builtin && parts.includes('bounds')), notes: r.notes }; });
   /** 套用到現有專案；先自動存一版 */
   apply = (id: string, folder: string, parts: TemplatePart[]) => this.#once(async () => {
     const { t, files } = await this.#load(id), p = await this.store.get(folder);

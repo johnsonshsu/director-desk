@@ -56,7 +56,7 @@ test('指定讀音改過時，只有會套用的聲音要重做', () => {
 test('預設人聲：新設定用 BreezyVoice；舊設定只換一次，先留備份', async () => {
   const d = await mkdtemp(join(tmpdir(), 'director-聲音-')), open = async () => { const l = new LibraryStore(d); await l.load(); return l; }, J = async (f: string) => JSON.parse(await readFile(join(d, f), 'utf8')), who = (l: LibraryStore) => l.library.characters.map((c) => c.voice?.speaker);
   try {
-    const n = await open(); assert.deepEqual(n.settings.voice, { source: 'local', speaker: 'Breezy_female' }); assert.deepEqual(who(n), ['Breezy_male', 'Breezy_female', 'Breezy_male']); assert.ok(!(await readdir(d)).some((x) => x.includes('換聲音前')), '新設定不需要備份');
+    const n = await open(); assert.deepEqual(n.settings.voice, { source: 'local', speaker: 'Breezy_female' }); assert.deepEqual(who(n), ['Breezy_male', 'Breezy_female', 'Breezy_male', 'Breezy_male', 'Breezy_female', 'Breezy_male']); assert.ok(!(await readdir(d)).some((x) => x.includes('換聲音前')), '新設定不需要備份');
     // 舊設定：本機、Azure、還沒指定聲音、自己錄音、不分性別、沒有性別
     const c = n.library.characters[0], mk = (id: string, gender: unknown, voice: unknown) => ({ ...c, id, name: id, gender, voice }), v = (source: string, speaker: string) => ({ source, speaker });
     const { voices: _, ...lib } = n.library, L = { ...lib, characters: [mk('a', 'male', v('local', 'Uncle_Fu')), mk('b', 'female', v('cloud', 'zh-TW-HsiaoChenNeural')), mk('c', 'male', undefined), mk('d', 'female', v('record', '')), mk('e', 'any', v('local', 'Serena')), mk('f', undefined, undefined)] };

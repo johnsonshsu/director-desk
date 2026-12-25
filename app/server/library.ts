@@ -16,6 +16,14 @@ const style = (id: string, name: string, use: string, colors: string[], text: st
   const [main, light, deep, paper, accent, ink, good, bad] = colors, [look, l, camera, transition, rhythm, forbid] = text;
   return { id, name, use, palette: { main, light, deep, paper, accent, ink, good, bad }, look, light: l, camera, transition, rhythm, forbid };
 };
+/** 3D 立體角色：表情是隨程式附上的圖片（characters 資料夾）。換圖片時要換檔名，瀏覽器會一直沿用同名的舊圖 */
+const FILE: Record<string, string> = { 平常: 'calm', 微笑: 'smile', 驚訝: 'surprise', 思考: 'think', 嚴肅: 'serious' };
+const solid = (id: string, desc: string): Character => { const c = seed().characters.find((x) => x.id === id)!; return { ...c, id: `${id}-3d`, name: `3D ${c.name}`, desc, expressions: c.expressions.map((e) => ({ ...e, image: `3d-${id}-${FILE[e.name]}.webp` })) }; };
+const solids = () => [
+  solid('guang', '3D 立體造型。短黑髮、藍綠色西裝外套、白襯衫，親切但不浮誇。'),
+  solid('bo', '3D 立體造型。棕色及肩直髮、芥末黃針織外套，負責替觀眾發問。'),
+  solid('dun', '3D 立體造型。灰色旁分短髮、方框眼鏡、靛藍西裝外套，語氣冷靜。'),
+];
 /** 第一次使用時的內容，之後都可以修改 */
 const seed = (): Library => ({
   characters: [
@@ -41,7 +49,7 @@ const seed = (): Library => ({
 export class LibraryStore {
   dir: string;
   settings!: Settings;
-  library!: Library;
+  library!: Library & { /** 1 表示已經加入 3D 角色；只加一次，刪除後不會再出現 */ solid?: 1 };
   #videos: () => Promise<string>;
   constructor(dir: string, videos = videosFolder) { this.dir = dir; this.#videos = videos; }
   get filesDir() { return join(this.dir, 'files'); }
@@ -65,7 +73,19 @@ export class LibraryStore {
     this.library = { ...seed(), ...l };
     const old = !!l && !l.voices; if (old) await this.#taiwan(!!s);
     if (s && was && was !== this.settings.projectsRoot) await this.saveSettings();
-    if ((await this.#bundledFont()) || !l || old) await this.saveLibrary();
+    const font = await this.#bundledFont(), cast = await this.#solids();
+    if (font || cast || !l || old) await this.saveLibrary();
+  }
+  /** 附上 3D 角色與圖片。已經有同名的角色時不重複加入 */
+  async #solids() {
+    const L = this.library, size = (p: string) => stat(p).then((s) => s.size, () => 0); let all = true;
+    for (const f of new Set(solids().flatMap((c) => c.expressions.map((e) => e.image!)))) {
+      const from = join(ROOT, 'characters', f), to = join(this.filesDir, f), n = await size(from);
+      if (!n) all = false; else if (n !== (await size(to))) { await mkdir(this.filesDir, { recursive: true }); await copyFile(from, to); }
+    }
+    if (L.solid || !all) return false;
+    L.characters.push(...solids().filter((c) => !L.characters.some((x) => x.id === c.id || x.name.replace(/\s/g, '') === c.name.replace(/\s/g, ''))));
+    L.solid = 1; return true;
   }
   /** 舊設定的預設人聲與角色聲音換成 BreezyVoice，先各留一份備份。只做一次，之後自己改選的聲音不會被換回來；自己錄音、性別無法判斷的角色不動 */
   async #taiwan(saved: boolean) {

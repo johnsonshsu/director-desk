@@ -21,7 +21,7 @@ if (!existsSync(join(APP, 'dist/index.html'))) stop('請先執行 npm run build'
 
 /* 2. 組合程式檔 */
 rmSync(WORK, { recursive: true, force: true }); mkdirSync(join(FILES, 'app'), { recursive: true });
-for (const d of ['dist', 'server', 'shared', 'stage', 'breezy', 'python', 'licenses', 'fonts']) cpSync(join(APP, d), join(FILES, 'app', d), { recursive: true });
+for (const d of ['dist', 'server', 'shared', 'stage', 'breezy', 'python', 'licenses', 'fonts', 'characters']) cpSync(join(APP, d), join(FILES, 'app', d), { recursive: true });
 writeFileSync(join(FILES, 'app/package.json'), JSON.stringify({ name: 'director-desk', version, private: true, type: 'module' }));
 writeFileSync(join(FILES, 'app/installed.json'), JSON.stringify({ version }));
 for (const [from, to] of [[process.execPath, 'node/node.exe'], [join(FF, 'bin/ffmpeg.exe'), 'ffmpeg/ffmpeg.exe'], [join(FF, 'bin/ffprobe.exe'), 'ffmpeg/ffprobe.exe']]) { mkdirSync(dirname(join(FILES, to)), { recursive: true }); cpSync(from, join(FILES, to)); }

@@ -90,7 +90,8 @@ test('Azure 金鑰：格式、區域、存放位置', async () => {
 });
 test('角色的性別與聲音要相符，沒指定時不會改用預設人聲', async () => {
   const lib = async () => (await ok<AppState>('GET', 'state')).library.characters, put = (id: string, o: object) => lib().then((L) => call('PUT', 'library/characters', { ...L.find((c) => c.id === id)!, ...o }));
-  assert.deepEqual((await lib()).slice(0, 3).map((c) => [c.gender, c.voice]), [['male', undefined], ['female', undefined], ['male', undefined]]);
+  assert.deepEqual((await lib()).slice(0, 3).map((c) => [c.gender, c.voice?.speaker]), [['male', 'Breezy_male'], ['female', 'Breezy_female'], ['male', 'Breezy_male']], '預設依性別選用聲音');
+  for (const id of ['guang', 'bo']) assert.equal((await put(id, { voice: undefined })).status, 200);
   const he = { source: 'cloud', speaker: YUN }, she = { source: 'cloud', speaker: HSIAO };
   assert.match((await put('guang', { voice: she })).data.error, /「阿光」是男性，但「曉臻」是女聲/); assert.match((await put('guang', { voice: { source: 'local', speaker: 'Serena' } })).data.error, /「Serena」是女聲/); assert.match((await put('bo', { voice: he })).data.error, /「小波」是女性，但「雲哲」是男聲/);
   assert.equal((await put('guang', { gender: '男' })).status, 400); assert.equal((await put('guang', { voice: { source: 'cloud', speaker: '"><x' } })).status, 400); assert.equal((await lib())[0].voice, undefined, '沒通過就不會儲存');

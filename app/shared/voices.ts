@@ -3,6 +3,10 @@ import type { AppState, Character, Gender, Project, Settings, Shot, VoiceChoice 
 
 export const GENDERS: Record<Gender, string> = { male: '男性', female: '女性', any: '不分性別' };
 export const isGender = (v: unknown): v is Gender => typeof v === 'string' && Object.hasOwn(GENDERS, v);
+/** 預設的聲音：BreezyVoice，依角色性別；沒有角色時用女聲 */
+export const defaultVoice = (g?: Gender): VoiceChoice => ({ source: 'local', speaker: g === 'male' ? 'Breezy_male' : 'Breezy_female' });
+/** 角色的預設聲音；性別沒有指定或不分性別時無法判斷，由人選擇 */
+export const castVoice = (g?: Gender): VoiceChoice | undefined => (g === 'male' || g === 'female' ? defaultVoice(g) : undefined);
 export interface VoiceInfo { source: 'local' | 'cloud'; id: string; name: string; note: string; gender: 'male' | 'female' }
 export const voicesOf = (speakers: AppState['models']['speakers'], cloud: AppState['cloud']['voices']): VoiceInfo[] => [...speakers.map((x) => ({ source: 'local' as const, name: x.id, ...x })), ...cloud.map((x) => ({ source: 'cloud' as const, ...x }))];
 const find = (v: VoiceChoice, L: VoiceInfo[]) => L.find((x) => x.source === v.source && x.id === v.speaker);
@@ -21,6 +25,11 @@ export function castDiff(c: Character, now: Character, L: VoiceInfo[]): string[]
   const other = (k: (x: Character) => unknown) => JSON.stringify(k(c)) !== JSON.stringify(k(now)), v = (x: Character) => [x.voice?.source, x.voice?.speaker], look = (x: Character) => [x.look.skin, x.look.hair, x.look.coat, x.look.shirt, !!x.look.long];
   return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型顏色有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改'].filter((x) => x !== false);
 }
+
+/** 這個本機聲音的模型是否已經安裝 */
+export const hasSpeaker = (m: AppState['models'], speaker: string): boolean => { const e = m.speakers.find((x) => x.id === speaker)?.engine; return !!e && m.models.some((x) => x.kind === 'tts' && x.engine === e && x.ready); };
+/** 會照「破音字」的注音唸的聲音：Azure 與 BreezyVoice */
+export const canRead = (v: { source: string; speaker: string }): boolean => v.source === 'cloud' || (v.source === 'local' && v.speaker.startsWith('Breezy_'));
 
 /** 說這段旁白的角色：分鏡裡的第一個角色；沒有角色出場時是專案第一個選取的角色，整支影片的聲音才會一致 */
 export const speakerOf = (cast: Character[], s: Pick<Shot, 'characters'>): Character | undefined => cast.find((c) => c.id === s.characters[0]?.characterId) ?? cast[0];

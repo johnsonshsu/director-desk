@@ -1,5 +1,5 @@
 // 專案服務：每個專案一個資料夾，所有修改都在這裡檢查規則後才寫入
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { cp, lstat, mkdir, readdir, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
@@ -37,6 +37,8 @@ interface ProofFile { schema: number; orders: ChangeOrder[]; checks: Record<stri
 interface VersionData { file: ProjectFile; script: ScriptFile; board: BoardFile; snapshot: Snapshot; mixes: Record<string, Mix>; proof: ProofFile }
 interface VersionFile { schema: number; id: string; name: string; note: string; at: string; auto: boolean; data: VersionData }
 /** 範本要套用的內容，已對應到這台電腦的素材庫 */
+const used = (code: string) => new AppError(`專案代號「${code}」已經使用過，請換一個`, 409);
+const randomCode = () => Array.from({ length: 10 }, () => String.fromCharCode(97 + randomInt(26))).join('');
 export interface TemplateSet { style?: Style; fonts?: FontSet; characters?: Character[]; castOf?: Record<string, string>; noCharacters?: boolean; bounds?: Bounds; components?: (Component & { code: string })[]; chapters?: string[]; shots?: (Omit<SkeletonShot, 'sfx' | 'music' | 'idea'> & Pick<Shot, 'visualType' | 'advice'> & { sfx: AudioPick | null; music: AudioPick | null; component?: string })[] }
 
 /** 影響審核的內容；狀態與人工求證的勾選不算內容 */
@@ -104,19 +106,26 @@ export class ProjectStore {
     return all.filter((x) => x !== null).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  /** code：專案代號，直接當成資料夾名稱與網址；沒填時用「年份-專案名稱」 */
+  /** 檢查並整理專案代號；同一位置已有同名的資料夾或檔案時擋下，即使不是導演台的專案。沒填時回傳空字串 */
+  async checkCode(code: unknown = ''): Promise<string> {
+    const c = String(code ?? '').trim().toLowerCase();
+    if (c && (!isCode(c) || safeName(c) !== c)) throw new AppError('專案代號只能用英文字母、數字與連字號（-），最多 40 個字，例如 beer-game');
+    if (c && await lstat(join(this.root, c)).catch(() => null)) throw used(c);
+    return c;
+  }
+
+  /** code：專案代號，直接當成資料夾名稱與網址；沒填時用 10 個小寫英文字母的亂數 */
   async create(name: string, type: ProjectType, code = ''): Promise<Project> {
     name = text(name, 80).trim();
     if (!name) throw new AppError('請輸入專案名稱');
     const preset = PROJECT_TYPES[type];
     if (!preset) throw new AppError('請選擇影片類型');
-    code = String(code).trim().toLowerCase();
-    if (code && (!isCode(code) || safeName(code) !== code)) throw new AppError('專案代號只能用英文字母、數字與連字號（-），最多 40 個字，例如 beer-game');
+    code = await this.checkCode(code);
     await mkdir(this.root, { recursive: true }).catch(() => { throw new AppError(`無法建立專案存放位置：${this.root}。請到「設定 → 一般」更換`); });
-    const base = code || `${new Date().getFullYear()}-${safeName(name)}`;
-    let folder = base;
-    for (let n = 2; ; n++) {
-      try { await mkdir(join(this.root, folder)); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; if (code) throw new AppError(`專案代號「${code}」已經有人使用，請換一個`, 409); folder = `${base} (${n})`; }
+    // 自己填的代號重複時擋下，不加序號也不改名；亂數剛好重複時換一組
+    let folder = code || randomCode();
+    for (;;) {
+      try { await mkdir(join(this.root, folder)); break; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; if (code) throw used(code); folder = randomCode(); }
     }
     const at = now();
     const file: ProjectFile = { schema: PROJECT_SCHEMA, name, type, aspect: '16:9', createdAt: at, updatedAt: at, noCharacters: false, nextShot: 1, bounds: { never: [...preset.never], free: [...preset.free], rules: ['旁白語速以每秒 4.5 字估算'] } };

@@ -4,7 +4,7 @@ import { isDrawn } from '../shared/page.ts';
 import { needsPicture, needsVoice } from '../shared/rules.ts';
 import { alignState } from '../shared/timing.ts';
 import type { AppState, ModelsState, Shot } from '../shared/types.ts';
-import { voiceFor } from '../shared/voices.ts';
+import { hasSpeaker, speakerOf, voiceFor, voiceName, voicesOf } from '../shared/voices.ts';
 import { api, useApp, useProject } from './api.ts';
 import { SendNote, useAiFor } from './jobs.tsx';
 import { Dialog } from './ui.tsx';
@@ -27,6 +27,14 @@ export function AsrAsk() {
     <div className="row"><button type="button" className="btn sm pri" onClick={() => attempt(async () => setState({ ...state, models: await api('POST', `models/${m.id}/download`, {}) }))}>下載</button><button type="button" className="btn sm ghost" onClick={() => attempt(async () => setState(await api<AppState>('PATCH', 'settings', { agreed: { asr: false } })))}>不用，不要再問</button></div></div>;
 }
 
+/** 要用的本機聲音還沒安裝時，說明是哪一個，並列出下載與改用其他聲音的位置。不會自動換成別的聲音 */
+export function MissingVoice({ shots }: { shots: Shot[] }) {
+  const { state } = useApp(), { p } = useProject(), voices = voicesOf(state.models.speakers, state.cloud.voices), L = shots.filter((s) => { const v = voiceFor(p, s, state.settings); return v.source === 'local' && !hasSpeaker(state.models, v.speaker); });
+  if (!L.length) return null;
+  const names = [...new Set(L.map((s) => voiceName(voiceFor(p, s, state.settings), voices).replace(/^本機 TTS：/, '')))], cast = L.some((s) => speakerOf(p.snapshot.characters, s));
+  return <div className="note small">{names.join('、')}還沒安裝，{L.length} 個分鏡目前不能產生人聲。請到<a href="#/settings/models">模型管理</a>下載；也可以到{cast ? <><a href="#/settings/characters">角色</a>改選其他聲音，再回到這裡按「套用最新設定」</> : <><a href="#/settings/voice">人聲來源</a>改選其他聲音</>}。</div>;
+}
+
 export function AutoDialog({ shots, wait, onClose }: { shots: Shot[]; /** 還沒審核通過的分鏡 */ wait: string[]; onClose(): void }) {
   const { state } = useApp(), { p, startAuto } = useProject(), { local, unpaid } = useAiFor('animation'), L = leftIn(shots, (s) => voiceFor(p, s, state.settings).source === 'record'), [redo, setRedo] = useState(true), n = L.picture.length + (redo && !local ? L.local.length : 0);
   const draw = shots.some(isDrawn), azure = L.voice.filter((s) => voiceFor(p, s, state.settings).source === 'cloud').length;
@@ -36,6 +44,7 @@ export function AutoDialog({ shots, wait, onClose }: { shots: Shot[]; /** 還沒
     <table><tbody>{row('人聲', L.voice.length, azure ? `其中 ${azure} 段的旁白會送到 Microsoft Azure 並計費` : '')}{row('對齊旁白', L.voice.length + L.align.length, '由電腦聽聲音，自動對上字幕與動作')}{row('動畫', n, '畫面有重疊或遮住文字時，會自動重做')}{row('檢查', shots.length, '有問題的舊動畫也會自動重做')}</tbody></table>
     {L.local.length > 0 && !local && <label className="check"><input type="checkbox" checked={redo} onChange={(e) => setRedo(e.target.checked)} />用 Claude 重做 {L.local.length} 個由本機模型製作的動畫（舊版會保留）</label>}
     {wait.length > 0 && <p className="small warn">{wait.slice(0, 6).join('、')}{wait.length > 6 && ` 等 ${wait.length} 個分鏡`}還沒審核通過，這次會先略過。</p>}
+    <MissingVoice shots={L.voice} />
     <AsrAsk />
     {draw && <SendNote kind="animation" n={n} />}
   </Dialog>;

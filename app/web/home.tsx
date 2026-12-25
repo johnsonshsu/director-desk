@@ -43,7 +43,7 @@ export function Home() {
       </Dialog>}
       {got && <Dialog title={`已匯入「${got.name}」`} submit="用這個範本新增專案" onClose={() => setGot(null)} onSubmit={() => { setFrom(got.id); setEdit('new'); }}><TemplateDetail t={got} /><p className="small muted">範本已加入清單，還沒有套用任何內容。之後也能在專案的「範本」頁套用。</p></Dialog>}
       {made && <Dialog title="專案已建立，還有事要處理" submit="前往專案" onClose={() => setMade(null)} onSubmit={() => go(link(made.project.folder, 'overview'))}><Notes L={made.notes} /></Dialog>}
-      {edit && <ProjectDialog key={from} from={from} item={edit === 'new' ? null : edit} onClose={() => setEdit(null)} save={async (name, t, code, use) => {
+      {edit && <ProjectDialog key={from} from={from} used={(list ?? []).map((p) => p.folder.toLowerCase())} item={edit === 'new' ? null : edit} onClose={() => setEdit(null)} save={async (name, t, code, use) => {
         if (use) { const r = await attempt(() => api<Applied>('POST', `templates/${use.id}/new`, { name, code, parts: use.parts })); if (!r) return false; await refreshLibrary(setState); if (r.notes.length) setMade(r); else go(link(r.project.folder, 'overview')); return true; }
         const p = await attempt(() => edit === 'new' ? api<Project>('POST', 'projects', { name, type: t, code }) : api<Project>('POST', `${projectPath(edit.folder)}/op`, { op: 'meta', name, type: t }));
         if (!p) return false;
@@ -53,16 +53,16 @@ export function Home() {
   );
 }
 
-function ProjectDialog({ item, from, save, onClose }: { item: ProjectSummary | null; from: string; save(name: string, type: ProjectType, code: string, use?: { id: string; parts: TemplatePart[] }): Promise<unknown>; onClose(): void }) {
+function ProjectDialog({ item, from, used, save, onClose }: { item: ProjectSummary | null; from: string; used: string[]; save(name: string, type: ProjectType, code: string, use?: { id: string; parts: TemplatePart[] }): Promise<unknown>; onClose(): void }) {
   const { state, attempt } = useApp(), [list, setList] = useState<TemplateInfo[]>([]), [use, setUse] = useState(from), [parts, setParts] = useState<TemplatePart[]>([]), tpl = list.find((x) => x.id === use);
   useEffect(() => { if (!item) void attempt(async () => { const L = (await api<TemplateInfo[]>('GET', 'templates')).filter((x) => !x.error); setList(L); const t = L.find((x) => x.id === from); if (t) setParts(partsIn(t)); }); }, []);
   const [name, setName] = useState(item?.name ?? ''), [type, setType] = useState((item?.type || TYPES[0]) as ProjectType), t = PROJECT_TYPES[type];
   // 還沒自己輸入代號時，跟著專案名稱裡的英文自動填入
-  const [typed, setTyped] = useState<string | null>(null), code = (typed ?? suggestCode(name)).trim(), wrong = !!code && !isCode(code);
+  const [typed, setTyped] = useState<string | null>(null), code = (typed ?? suggestCode(name)).trim(), wrong = !code ? '' : !isCode(code) ? '只能用英文字母、數字與連字號（-），例如 beer-game。' : used.includes(code) ? `專案代號「${code}」已經使用過，請換一個。` : '';
   return (
-    <Dialog title={item ? '修改專案資料' : '新增專案'} submit={item ? '儲存' : '建立專案'} onClose={onClose} onSubmit={() => save(name, type, code, tpl && { id: tpl.id, parts })} disabled={!name.trim() || (!item && wrong) || (!!use && !parts.length)}>
+    <Dialog title={item ? '修改專案資料' : '新增專案'} submit={item ? '儲存' : '建立專案'} onClose={onClose} onSubmit={() => save(name, type, code, tpl && { id: tpl.id, parts })} disabled={!name.trim() || (!item && !!wrong) || (!!use && !parts.length)}>
       <Field label="專案名稱" hint={item ? '只改顯示名稱，資料夾名稱不變。' : undefined}><input type="text" data-focus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="例：天空為什麼是藍的" /></Field>
-      {!item && <Field label="專案代號（選填）" hint={wrong ? <span className="err">只能用英文字母、數字與連字號（-），例如 beer-game。</span> : <>會用在網址與資料夾名稱，建立後不能更改。{code ? <>網址：<span className="tc">#/p/{code}/</span></> : '沒有填時使用專案名稱。'}</>}><input type="text" maxLength={40} autoComplete="off" spellCheck={false} aria-invalid={wrong} value={typed ?? suggestCode(name)} onChange={(e) => setTyped(e.target.value.toLowerCase())} placeholder="例：beer-game" /></Field>}
+      {!item && <Field label="專案代號（選填）" hint={wrong ? <span className="err" role="alert">{wrong}</span> : <>會用在網址與資料夾名稱，建立後不能更改。{code ? <>網址：<span className="tc">#/p/{code}/</span></> : '沒有填時自動產生 10 個英文字母。'}</>}><input type="text" maxLength={40} autoComplete="off" spellCheck={false} aria-invalid={!!wrong} value={typed ?? suggestCode(name)} onChange={(e) => setTyped(e.target.value.toLowerCase())} placeholder="例：beer-game" /></Field>}
       {!item && <Field label="範本"><select value={use} onChange={(e) => { const t = list.find((x) => x.id === e.target.value); setUse(e.target.value); setParts(t ? partsIn(t) : []); }}><option value="">不使用範本</option><optgroup label="標準範本">{list.filter((x) => x.builtin).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>{list.some((x) => !x.builtin) && <optgroup label="我的範本">{list.filter((x) => !x.builtin).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>}</select></Field>}
       {tpl ? <><p className="small muted">影片類型：{tpl.type}</p><ApplyParts t={tpl} parts={parts} set={setParts} /></> : <><fieldset className="stack sm"><legend>影片類型</legend>{TYPES.map((x) => <label className="check" key={x}><input type="radio" name="type" checked={type === x} onChange={() => setType(x)} />{x}</label>)}</fieldset>
       <p className="small muted">{item ? '更換類型不會改動現有的章節與邊界，只影響之後 AI 的建議。' : `建議章節：${t.structure.join(' → ')}。${t.visual}。`}</p></>}

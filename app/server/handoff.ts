@@ -84,7 +84,7 @@ ${T.map(({ shot: s, start, end }) => `| ${s.id} | ${clock(start)}–${clock(end)
 |---|---|---|
 ${p.shots.map((s) => { const v = s.media.voice, c = s.media.picture; return `| ${s.id} | ${v ? `第 ${v.version} 版，${seconds(v.ms)}，${ALIGN_NAMES[alignState(s)]}` : s.narration.trim() ? '尚未製作' : '沒有旁白'} | ${s.visualType !== 'animation' ? `${VISUAL_NAMES[s.visualType]}，${clipProblem(s) || cell(s.media.clip!.file)}` : isPage(s) ? `${layoutName(s.layout)}（導演台排版）` : c ? `第 ${c.version} 版${c.stale ? '，分鏡已改，需要重做' : ''}` : '尚未製作'} |`; }).join('\n')}
 
-${p.readings.length ? `破音字（只有雲端 TTS 會套用）：${p.readings.map((r) => `${r.word}（${r.zhuyin}）`).join('、')}\n\n` : ''}## 成片與章節檢查
+${p.readings.length ? `破音字（Azure 與 BreezyVoice 會套用）：${p.readings.map((r) => `${r.word}（${r.zhuyin}）`).join('、')}\n\n` : ''}## 成片與章節檢查
 
 - 成片：${film ? `\`renders/${film.file}\`（${localTime(film.at)}，${seconds(film.ms)}，${film.spec.height === 2160 ? '4K' : '1080p'} ${film.spec.fps} fps）${film.stale ? '**，導出後內容又有變動**' : ''}` : '尚未導出'}
 ${parts.map((c) => `- 章節「${c.name}」：${look(c.id)}`).join('\n')}

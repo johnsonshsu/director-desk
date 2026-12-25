@@ -13,14 +13,17 @@ import { AppError, inside, readJson, writeJson } from './files.ts';
 
 type Kind = 'tts' | 'asr';
 /** hash：大檔是 sha256；小檔是 git 物件雜湊（官方清單只提供這種） */
-interface FileSpec { path: string; size: number; hash: string }
-export interface ModelSpec { id: string; kind: Kind; name: string; use: string; lang: string; gpu: string; license: string; url: string; version: string; base: string; files: FileSpec[] }
+interface FileSpec { path: string; size: number; hash: string; /** 不在模型來源的檔案，另外指定網址 */ url?: string }
+type Engine = ModelInfo['engine'];
+export interface ModelSpec { id: string; kind: Kind; /** 沒有指定時用 Python 執行 */ engine?: Engine; name: string; use: string; lang: string; gpu: string; license: string; url: string; version: string; base: string; files: FileSpec[] }
 export interface RuntimeSpec { lock: string; python: string; check: string; download: number; installed: number }
 export interface Catalog { models: ModelSpec[]; runtimes: Record<Kind, RuntimeSpec>; uv: { url: string; size: number; sha256: string } }
 
 const PY = join(import.meta.dirname, '../python');
 const hf = (repo: string, rev: string) => ({ url: `https://huggingface.co/${repo}`, version: rev.slice(0, 7), base: `https://huggingface.co/${repo}/resolve/${rev}/` });
 const F = (list: string): FileSpec[] => list.trim().split('\n').map((l) => { const [size, path, hash] = l.trim().split(' '); return { size: Number(size), path, hash }; });
+/** 在 Chrome 內執行模型的程式（Microsoft ONNX Runtime Web，MIT）；雜湊和 npm 官方套件核對過 */
+const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 /** 版本固定，不會自動更新；檔案大小與雜湊取自官方來源（2026-12-25 查詢） */
 export const CATALOG: Catalog = {
   models: [
@@ -36,6 +39,22 @@ export const CATALOG: Catalog = {
       234 speech_tokenizer/preprocessor_config.json git:ba40914f4f49ab98a8ca545d4892ef7291a39592
       7344 tokenizer_config.json git:6ff9fd60cc623bb54bbd603cbd418c97a11528d7
       2776833 vocab.json git:4783fe10ac3adce15ac8f358ef5462739852c569`) },
+    { id: 'breezyvoice-onnx', kind: 'tts', engine: 'chrome', name: 'BreezyVoice', use: '把旁白變成台灣口音的人聲，可以用注音指定破音字', lang: '中文（台灣口音），可夾雜英文', gpu: '需要支援 WebGPU 的顯示卡，建議顯示記憶體 4 GB 以上；目前只實測過 NVIDIA', license: 'Apache-2.0', ...hf('gnehs/BreezyVoice-ONNX', 'ad76c6f99b9fe151545c37305082aa8aa1e40dea'), files: [...F(`
+      56417148 flow_encoder.onnx sha256:3dfe7b51272e257a6c2bd88c9c6320f0163e8713197d9a636e10bbe7bc2acb53
+      165054327 flow_estimator.onnx sha256:b877b8e69376b6fc1b1522c839bb1482d184a14c0db54a586d6fdd7d6fa6bc4b
+      81911717 hift.onnx sha256:590b16b02c91ac4b1d598af136fb2c542ce313acbca2d2fb92524f118107ce42
+      147773898 llm_step.onnx sha256:e961ff966e8c1e9ef59e283fac9ed0814d18cca99a475564e30a106d1e9e9fc7
+      8192 sos_task.f32 git:e8719ccc7b9bda4e95afddaf89389c77984bb799
+      8388608 speech_embedding.f16 sha256:144a0e103f9bed3c516777bd9e440342b31f20e74c22a054a6cea4038e72a348
+      62117414 text_encoder.onnx sha256:bd80ef2a03df578642652030218193eb77a5fc020675a29e25cb499cb85dab69
+      816730 tokenizer/multilingual.tiktoken git:a4edf0b719c10d28cd83f8c294449f99ff5d5dc0
+      20164 tokenizer/special_tokens.json git:76652209189f9c28607207a7cba5f09b8a9e34b5
+      57280 voices/female_zh.feat.f16 git:cd2b1811a37828da3dd08da3bcdbe2ad7c29245e
+      27628 voices/female_zh.json git:cff1289151e5eafca842943ef3920b275f9eb932
+      63520 voices/male_zh.feat.f16 git:e50be5127b8fac4df91919b579806859ef9ce0fe
+      27768 voices/male_zh.json git:ac168f2ae0dfea380349eac8b6d4bbedf4190a49`), ...F(`
+      122491 ort/ort.webgpu.bundle.min.mjs sha256:c90275ffcd0e74e8929f527840ce9339399bfd45f11a74887e4b81a893907b70
+      28747738 ort/ort-wasm-simd-threaded.asyncify.wasm sha256:ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec`).map((f) => ({ ...f, url: ORT + f.path.slice(4) }))] },
     { id: 'faster-whisper-large-v3-turbo', kind: 'asr', name: 'faster-whisper large-v3-turbo', use: '找出每個字的時間，讓動畫自動對齊旁白，並提醒可能唸錯的地方', lang: '多國語言，含中文', gpu: '不需要顯卡，用處理器執行', license: 'MIT', ...hf('dropbox-dash/faster-whisper-large-v3-turbo', '0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf'), files: F(`
       2263 config.json git:0351d1d6870005e865747b781b5d7c23ea0459cd
       1617884929 model.bin sha256:e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da
@@ -50,7 +69,8 @@ export const CATALOG: Catalog = {
   uv: { url: 'https://github.com/astral-sh/uv/releases/download/0.13.16/uv-x86_64-pc-windows-msvc.zip', size: 16127513, sha256: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351' },
 };
 export const SPEAKERS: ModelsState['speakers'] = [
-  { id: 'Serena', gender: 'female', note: '女聲，溫和' }, { id: 'Vivian', gender: 'female', note: '女聲，明亮' }, { id: 'Uncle_Fu', gender: 'male', note: '男聲，低沉' }, { id: 'Dylan', gender: 'male', note: '男聲，北京口音' }, { id: 'Eric', gender: 'male', note: '男聲，四川口音' },
+  { id: 'Breezy_female', name: 'BreezyVoice 女聲', gender: 'female', note: '台灣口音', engine: 'chrome' }, { id: 'Breezy_male', name: 'BreezyVoice 男聲', gender: 'male', note: '台灣口音', engine: 'chrome' },
+  { id: 'Serena', gender: 'female', note: '女聲，溫和', engine: 'python' }, { id: 'Vivian', gender: 'female', note: '女聲，明亮', engine: 'python' }, { id: 'Uncle_Fu', gender: 'male', note: '男聲，低沉', engine: 'python' }, { id: 'Dylan', gender: 'male', note: '男聲，北京口音', engine: 'python' }, { id: 'Eric', gender: 'male', note: '男聲，四川口音', engine: 'python' },
 ];
 
 interface Saved { models: Record<string, { path: string; linked: boolean; verified: string[]; paused?: boolean }>; runtimes: Partial<Record<Kind, { python: string; linked: boolean; dir: string }>> }
@@ -86,7 +106,7 @@ export function runPython(python: string, args: string[], o: { signal?: AbortSig
 export class Models {
   #dir: string; #root: () => string; #cat: Catalog;
   #saved: Saved = { models: {}, runtimes: {} };
-  #live = new Map<string, Live>(); #errors = new Map<string, string>(); #busy = new Set<Kind>();
+  #live = new Map<string, Live>(); #errors = new Map<string, string>(); #busy = new Set<string>();
   constructor(dataDir: string, root: () => string, catalog: Catalog = CATALOG) { this.#dir = dataDir; this.#root = root; this.#cat = catalog; }
   get root() { return this.#root() || join(this.#dir, 'models'); }
   #file = () => join(this.#dir, 'models.json');
@@ -98,11 +118,11 @@ export class Models {
   async #complete(m: ModelSpec, path: string) { return (await Promise.all(m.files.map((f) => stat(join(path, f.path)).then((s) => s.size === f.size, () => false)))).every(Boolean); }
 
   async #info(m: ModelSpec): Promise<ModelInfo> {
-    const s = this.#saved.models[m.id], live = this.#live.get(m.id), rt = this.#cat.runtimes[m.kind], r = this.#saved.runtimes[m.kind], bytes = m.files.reduce((a, f) => a + f.size, 0);
-    const files = !!s && (await this.#complete(m, s.path)) && (s.linked || m.files.every((f) => s.verified.includes(f.path))), run = r ? ((await exists(r.python)) ? 'ok' : 'broken') : 'none', ready = files && run === 'ok';
+    const s = this.#saved.models[m.id], live = this.#live.get(m.id), own = m.engine === 'chrome', rt = own ? { download: 0, installed: 0 } : this.#cat.runtimes[m.kind], r = own ? undefined : this.#saved.runtimes[m.kind], bytes = m.files.reduce((a, f) => a + f.size, 0);
+    const files = !!s && (await this.#complete(m, s.path)) && (s.linked || m.files.every((f) => s.verified.includes(f.path))), run = own ? 'ok' : r ? ((await exists(r.python)) ? 'ok' : 'broken') : 'none', ready = files && run === 'ok';
     const have = s && !s.linked && !files ? (await Promise.all(m.files.map(async (f) => (await stat(join(s.path, f.path)).catch(() => stat(join(s.path, `${f.path}.part`))).catch(() => ({ size: 0 }))).size))).reduce((a, b) => a + b, 0) : 0;
     return {
-      id: m.id, kind: m.kind, name: m.name, use: m.use, lang: m.lang, gpu: m.gpu, license: m.license, url: m.url, version: m.version, modelBytes: bytes, runtimeDownload: rt.download, runtimeBytes: rt.installed,
+      id: m.id, kind: m.kind, engine: m.engine ?? 'python', name: m.name, use: m.use, lang: m.lang, gpu: m.gpu, license: m.license, url: m.url, version: m.version, modelBytes: bytes, runtimeDownload: rt.download, runtimeBytes: rt.installed,
       state: live ? 'down' : ready ? 'ok' : s?.paused ? 'paused' : s || run === 'broken' ? 'broken' : 'none', linked: !!s?.linked, path: s?.path ?? '', runtime: { state: run, linked: !!r?.linked, path: r?.dir ?? '' }, ready,
       progress: live ? { step: live.step, done: live.done, total: live.total } : s?.paused ? { step: '已暫停', done: have, total: bytes } : null, error: this.#errors.get(m.id) ?? '',
       need: (files ? 0 : bytes - have) + (run === 'ok' ? 0 : Math.round(rt.installed * 1.1)), frees: (s && !s.linked ? bytes : 0) + (r && !r.linked ? rt.installed : 0),
@@ -114,11 +134,11 @@ export class Models {
   view = async (): Promise<ModelsState> => ({ root: this.root, free: await this.free(), models: await Promise.all(this.#cat.models.map((m) => this.#info(m))), speakers: SPEAKERS });
 
   /** 可以使用的模型；沒有就回傳 null */
-  async use(kind: Kind): Promise<{ python: string; model: string; release(): void } | null> {
-    for (const m of this.#cat.models) if (m.kind === kind && (await this.#info(m)).ready) { this.#busy.add(kind); return { python: this.#saved.runtimes[kind]!.python, model: this.#saved.models[m.id].path, release: () => this.#busy.delete(kind) }; }
+  async use(kind: Kind, engine: Engine = 'python'): Promise<{ python: string; model: string; files: string[]; release(): void } | null> {
+    for (const m of this.#cat.models) if (m.kind === kind && (m.engine ?? 'python') === engine && (await this.#info(m)).ready) { this.#busy.add(m.id); return { python: engine === 'python' ? this.#saved.runtimes[kind]!.python : '', model: this.#saved.models[m.id].path, files: m.files.map((f) => f.path), release: () => this.#busy.delete(m.id) }; }
     return null;
   }
-  ready = async (kind: Kind) => (await Promise.all(this.#cat.models.filter((m) => m.kind === kind).map((m) => this.#info(m)))).some((m) => m.ready);
+  ready = async (kind: Kind, engine: Engine = 'python') => (await Promise.all(this.#cat.models.filter((m) => m.kind === kind && (m.engine ?? 'python') === engine).map((m) => this.#info(m)))).some((m) => m.ready);
 
   /** 電腦上已經有的模型直接拿來用，不必再下載，也不必填路徑。只讀取，內容逐檔核對過才使用 */
   async discover(hubs: string[]): Promise<boolean> {
@@ -133,7 +153,7 @@ export class Models {
         this.#saved.models[m.id] = { path: dir, linked: true, verified: [] }; found = true; break;
       }
       // 使用者為另一種模型指定的 Python 環境，如果也有需要的套件就共用
-      const r = this.#saved.runtimes[m.kind]; if (!this.#saved.models[m.id] || (r && (await exists(r.python)))) continue;
+      const r = this.#saved.runtimes[m.kind]; if (m.engine === 'chrome' || !this.#saved.models[m.id] || (r && (await exists(r.python)))) continue;
       for (const x of Object.values(this.#saved.runtimes)) {
         if (!x.linked || x === r || !(await exists(x.python))) continue;
         const t = await runPython(x.python, ['-I', '-c', this.#cat.runtimes[m.kind].check], { signal: AbortSignal.timeout(120000) }).catch(() => null);
@@ -174,14 +194,14 @@ export class Models {
         const file = inside(s.path, ...f.path.split('/'));
         if (!s.verified.includes(f.path) || (await stat(file).catch(() => null))?.size !== f.size) {
           s.verified = s.verified.filter((x) => x !== f.path);
-          await fetchFile(m.base + f.path, file, f, signal, (n, step) => { live.done = before + n; live.step = step === 'hash' ? `核對 ${f.path}` : '下載模型'; });
+          await fetchFile(f.url ?? m.base + f.path, file, f, signal, (n, step) => { live.done = before + n; live.step = step === 'hash' ? `核對 ${f.path}` : '下載模型'; });
           s.verified.push(f.path); await this.#save();
         }
         before += f.size; live.done = before;
       }
     }
     const r = this.#saved.runtimes[m.kind];
-    if (!r || !(await exists(r.python))) await this.#install(m.kind, live);
+    if (m.engine !== 'chrome' && (!r || !(await exists(r.python)))) await this.#install(m.kind, live);
     delete s.paused;
   }
 
@@ -228,7 +248,7 @@ export class Models {
       if (cur && !cur.linked && resolve(cur.path) !== dir) await this.#discard(m, true);
       if (!cur || cur.linked || resolve(cur.path) !== dir) this.#saved.models[id] = { path: dir, linked: true, verified: [] };
     }
-    if (python.trim()) {
+    if (python.trim() && m.engine !== 'chrome') {
       const p = resolve(python.trim()), exe = (await Promise.all([p, join(p, 'python.exe'), join(p, 'Scripts/python.exe')].map(async (x) => /python\.exe$/i.test(x) && (await exists(x)) && x))).find(Boolean);
       if (!isAbsolute(python.trim()) || !exe) throw new AppError('找不到 python.exe，請指定 Python 環境的資料夾');
       const r = await runPython(exe, ['-I', '-c', this.#cat.runtimes[m.kind].check], { signal: AbortSignal.timeout(120000) });
@@ -242,7 +262,7 @@ export class Models {
   async remove(id: string) {
     const m = this.#spec(id);
     if (this.#live.has(id)) throw new AppError('正在下載中，請先取消', 409);
-    if (this.#busy.has(m.kind)) throw new AppError('這個模型正在使用中，請等目前的工作完成', 409);
+    if (this.#busy.has(id)) throw new AppError('這個模型正在使用中，請等目前的工作完成', 409);
     await this.#discard(m); await this.#save();
   }
   /** 取消下載：清掉未完成的檔案，但保留使用者指定的模型資料夾 */
@@ -255,7 +275,7 @@ export class Models {
       for (const d of new Set([...m.files.map((f) => dirname(f.path)).filter((d) => d !== '.'), ''])) await rmdir(join(s.path, d)).catch(() => {}); // 還有別的檔案就保留資料夾
     }
     delete this.#saved.models[m.id];
-    if (keepRuntime) return;
+    if (keepRuntime || m.engine === 'chrome') return; // 不使用 Python，別的模型的執行套件要留著
     if (!r?.linked) for (const dir of new Set([r?.dir, join(resolve(this.root), 'runtime', m.kind)])) if (dir && (await exists(join(dir, MARK)))) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     delete this.#saved.runtimes[m.kind];
     // 最後一個執行環境移除後，共用的安裝工具與 Python 也一併移除

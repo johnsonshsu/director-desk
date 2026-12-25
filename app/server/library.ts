@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SCHEMA } from '../shared/types.ts';
 import type { Character, Library, LibraryKind, Settings, Style } from '../shared/types.ts';
+import { castVoice, defaultVoice } from '../shared/voices.ts';
 import { POWERSHELL, projectsHome, ROOT } from './place.ts';
 import { AppError, inside, readJson, toTrash, writeJson } from './files.ts';
 
 const exec = promisify(execFile);
 const EXPR = ['平常', '微笑', '驚訝', '思考', '嚴肅'].map((name) => ({ name, base: name }));
-const person = (id: string, name: string, gender: Character['gender'], role: string, desc: string, forbid: string, look: Character['look']): Character => ({ id, name, gender, role, desc, forbid, look, expressions: structuredClone(EXPR) });
+const person = (id: string, name: string, gender: Character['gender'], role: string, desc: string, forbid: string, look: Character['look']): Character => ({ id, name, gender, role, desc, forbid, look, voice: castVoice(gender), expressions: structuredClone(EXPR) });
 const style = (id: string, name: string, use: string, colors: string[], text: string[]): Style => {
   const [main, light, deep, paper, accent, ink, good, bad] = colors, [look, l, camera, transition, rhythm, forbid] = text;
   return { id, name, use, palette: { main, light, deep, paper, accent, ink, good, bad }, look, light: l, camera, transition, rhythm, forbid };
@@ -34,6 +35,7 @@ const seed = (): Library => ({
     { id: 'ming', name: '新細明體', family: 'PMingLiU', license: '' },
   ],
   audio: [],
+  voices: 1,
 });
 
 export class LibraryStore {
@@ -46,7 +48,7 @@ export class LibraryStore {
   async load() {
     const s = await readJson<Settings>(join(this.dir, 'settings.json')), l = await readJson<Library>(join(this.dir, 'library.json'));
     if ((s?.schema ?? 0) > SCHEMA) throw new AppError('設定檔由較新版的導演台建立，請更新程式後再開啟', 409);
-    const def: Settings = { schema: SCHEMA, projectsRoot: '', reviewer: '', ollamaUrl: 'http://127.0.0.1:11434', ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, tasks: {}, voice: { source: 'record', speaker: '' }, azureRegion: '', modelsRoot: '' };
+    const def: Settings = { schema: SCHEMA, projectsRoot: '', reviewer: '', ollamaUrl: 'http://127.0.0.1:11434', ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, tasks: {}, voice: defaultVoice(), azureRegion: '', modelsRoot: '' };
     this.settings = { ...def, ...s };
     if (!this.settings.projectsRoot) this.settings.projectsRoot = projectsHome(await videosFolder());
     // 舊設定可能指定已經移除的月租連線，改回 API KEY
@@ -54,7 +56,16 @@ export class LibraryStore {
     if (!ok(S.ai)) S.ai = def.ai;
     S.tasks = Object.fromEntries(Object.entries(S.tasks).filter(([, c]) => ok(c)));
     this.library = { ...seed(), ...l };
-    if ((await this.#bundledFont()) || !l) await this.saveLibrary();
+    const old = !!l && !l.voices; if (old) await this.#taiwan(!!s);
+    if ((await this.#bundledFont()) || !l || old) await this.saveLibrary();
+  }
+  /** 舊設定的預設人聲與角色聲音換成 BreezyVoice，先各留一份備份。只做一次，之後自己改選的聲音不會被換回來；自己錄音、性別無法判斷的角色不動 */
+  async #taiwan(saved: boolean) {
+    for (const f of [...(saved ? ['settings'] : []), 'library']) await copyFile(join(this.dir, `${f}.json`), join(this.dir, `${f}.換聲音前.json`));
+    this.settings.voice = defaultVoice();
+    for (const c of this.library.characters) if (c.voice?.source !== 'record') c.voice = castVoice(c.gender) ?? c.voice;
+    if (saved) await this.saveSettings();
+    this.library.voices = 1;
   }
   /** 附上預設字體：舊一點的 Windows 11 沒有內建 Noto Sans TC */
   async #bundledFont() {

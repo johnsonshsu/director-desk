@@ -48,6 +48,7 @@ before(async () => {
   app = await start({ port: port(), dataDir: join(dir, 'data'), credentialPrefix: PREFIX, apiBase: base, catalog, hubs: [join(dir, 'hub'), join(dir, '不存在')] });
   await ok('PUT', 'key', { key: `sk-test-not-a-real-key-${process.pid}` }); await ok('POST', 'check');
   P = `projects/${encodeURIComponent((await ok('POST', 'projects', { name: '自動', type: '專業知識教學' })).folder)}`;
+  await ok('PUT', 'library/characters', { ...(await ok<AppState>('GET', 'state')).library.characters.find((c) => c.id === 'guang')!, voice: { source: 'record', speaker: '' } });
   await op({ op: 'pickCharacters', ids: ['guang'], none: false }); await op({ op: 'pickStyle', id: 'flat' }); await op({ op: 'pickFonts', title: 'noto', body: 'noto', number: 'noto' });
   await op({ op: 'pasteScript', text: '天空是藍的，因為空氣散射藍光。\n\n傍晚的天空會變紅。' });
 });

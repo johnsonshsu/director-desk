@@ -77,8 +77,8 @@ test('金鑰只存在認證管理員，畫面只拿得到末四碼', async () =>
 test('從新增專案做到分鏡全部審核', async () => {
   let p = await ok('POST', 'projects', { name: '天空為什麼是藍的？', type: '專業知識教學' });
   const f = p.folder, lib = (await ok<AppState>('GET', 'state')).library;
-  assert.match(f, /^\d{4}-天空為什麼是藍的？$/);
-  assert.match((await ok('POST', 'projects', { name: '天空為什麼是藍的？', type: '專業知識教學' })).folder, /\(2\)$/, '同名專案不互相覆蓋');
+  assert.match(f, /^[a-z]{10}$/);
+  const same = await ok('POST', 'projects', { name: '天空為什麼是藍的？', type: '專業知識教學' }); assert.match(same.folder, /^[a-z]{10}$/); assert.notEqual(same.folder, f, '同名專案不互相覆蓋');
   await op(f, { op: 'pickCharacters', ids: ['guang'], none: false });
   await op(f, { op: 'pickStyle', id: 'flat' });
   await op(f, { op: 'pickFonts', title: 'noto', body: 'noto', number: 'noto' });
@@ -274,7 +274,7 @@ test('連結檢查不連到本機；AI 額度不足時顯示原因', async () =>
 });
 
 test('刪除專案：移到資源回收筒，同名的新專案不會看到舊紀錄', async () => {
-  const make = () => ok('POST', 'projects', { name: '重做', type: '專業知識教學' }), names = async () => (await ok<any[]>('GET', 'projects')).map((x) => x.folder), del = (f: string) => call('DELETE', P(f));
+  const make = () => ok('POST', 'projects', { name: '重做', type: '專業知識教學', code: 'remake' }), names = async () => (await ok<any[]>('GET', 'projects')).map((x) => x.folder), del = (f: string) => call('DELETE', P(f));
   const p = await make(), other = await ok('POST', 'projects', { name: '不要動', type: '專業知識教學' }); await op(p.folder, { op: 'pasteScript', text: '一段講稿。' });
   // 工作進行中不能刪除
   let go = () => {}; replies = [{ wait: new Promise<void>((r) => { go = r; }), data: { findings: [] } }]; seen = [];
@@ -306,10 +306,13 @@ test('專案與模型的資料夾分開', async () => {
 test('專案代號：當成網址與資料夾，格式不符或重複時擋下', async () => {
   const make = (code?: string) => call('POST', 'projects', { name: '啤酒遊戲', type: '專業知識教學', code });
   const p = (await make(' Beer-Game ')).data as Project; assert.equal(p.folder, 'beer-game'); assert.equal(p.name, '啤酒遊戲'); assert.equal((await ok('GET', 'projects/beer-game')).name, '啤酒遊戲');
-  const again = await make('beer-game'); assert.equal(again.status, 409); assert.match(again.data.error, /已經有人使用/);
+  const again = await make('beer-game'); assert.equal(again.status, 409); assert.match(again.data.error, /已經使用過/);
+  // 同名的資料夾不是專案也要擋下，內容不能變動
+  const root = join(p.path, '..'); await mkdir(join(root, 'My-Photos')); await writeFile(join(root, 'My-Photos/a.txt'), '1'); assert.equal((await make('my-photos')).status, 409); assert.deepEqual(await readdir(join(root, 'My-Photos')), ['a.txt']); assert.ok(!(await ok<any[]>('GET', 'projects')).some((x) => /my-photos/i.test(x.folder)));
   for (const bad of ['啤酒', 'a b', '../x', '-a', 'a--b', 'con', 'a'.repeat(41)]) assert.equal((await make(bad)).status, 400, bad);
-  assert.match((await make('')).data.folder, /^\d{4}-啤酒遊戲/, '沒有填時和以前相同');
+  const auto = [(await make('')).data.folder, (await make()).data.folder]; for (const x of auto) assert.match(x, /^[a-z]{10}$/, '沒有填時用亂數'); assert.notEqual(auto[0], auto[1]);
   await op('beer-game', { op: 'meta', name: '新名稱', type: '專業知識教學' }); assert.equal((await ok('GET', 'projects/beer-game')).name, '新名稱');
   const t = (await ok<any[]>('GET', 'templates')).find((x) => x.builtin), r = await ok<any>('POST', `templates/${t.id}/new`, { name: '範本', code: 'from-template', parts: ['structure'] }); assert.equal(r.project.folder, 'from-template');
+  const T = (o: object) => call('POST', `templates/${t.id}/new`, { name: '範本', parts: ['style', 'structure'], ...o }), lib = JSON.stringify((await ok<AppState>('GET', 'state')).library); assert.equal((await T({ code: 'beer-game' })).status, 409); assert.equal(JSON.stringify((await ok<AppState>('GET', 'state')).library), lib, '擋下時不能先新增素材'); assert.match((await T({})).data.project.folder, /^[a-z]{10}$/);
   assert.deepEqual(['啤酒遊戲（Beer Game）', '天空為什麼是藍的', '第 1 集', 'MIT 教學'].map(suggestCode), ['beer-game', '', '', 'mit']);
 });

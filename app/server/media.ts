@@ -12,6 +12,7 @@ import type { ChangeOrder, MediaTask, Project, Settings, Shot, TaskItem, TaskKin
 import { type Ai, AiError } from './ai.ts';
 import { inspect } from './proof.ts';
 import { type Azure, isVoice } from './azure.ts';
+import { openBreezy } from './breezy.ts';
 import { type Browser, launch } from './browser.ts';
 import { AppError } from './files.ts';
 import { type Models, runPython, SPEAKERS } from './models.ts';
@@ -19,6 +20,8 @@ import { isDrawn, layoutName } from '../shared/page.ts';
 import { drawShot, stillGood } from './pictures.ts';
 import { orderLeft, pictureHash, type ProjectStore, renderHash } from './projects.ts';
 
+/** 聽寫結果和旁白相符的程度低於這個比例，就當成唸得不清楚，要重做 */
+const UNCLEAR = 0.9;
 const SCRIPT = join(import.meta.dirname, '../python/speech.py');
 
 /** 讀取 WAV 檔頭；只接受一般的 16 位元 PCM，回傳長度（毫秒） */
@@ -187,17 +190,17 @@ export class Media {
   }
   async #canSpeak(p: Project, shots: Shot[]) {
     if (!p.finalized) throw new AppError('講稿還沒定稿', 409);
-    let local = false, cloud = false;
+    let cloud = false; const local = new Map<string, string>();
     for (const s of shots) {
       const v = voiceFor(p, s, this.settings()), bad = voiceProblem(p, s, this.settings(), voicesOf(SPEAKERS, this.azure.state.voices));
       if (bad) throw new AppError(`${s.id} 不能產生人聲：${bad}。請到「設定 → 角色」修改，再回到專案按「套用最新設定」`, 409);
       if (v.source === 'record') throw new AppError(`${s.id} 的人聲來源是「自己錄音」，請使用錄音按鈕`, 409);
       if (v.source === 'cloud') { if (!isVoice(v.speaker)) throw new AppError(`${s.id} 還沒選擇 Azure 的音色`, 409); cloud = true; continue; }
-      local = true;
-      if (!SPEAKERS.some((x) => x.id === v.speaker)) throw new AppError(`${s.id} 還沒選擇本機 TTS 的聲音`, 409);
+      const x = SPEAKERS.find((y) => y.id === v.speaker); if (!x) throw new AppError(`${s.id} 還沒選擇本機 TTS 的聲音`, 409);
+      local.set(x.engine, x.engine === 'chrome' ? 'BreezyVoice' : `Qwen3-TTS（${x.id}）`);
     }
     if (cloud && !((await this.azure.hasKey()) && this.settings().azureRegion)) throw new AppError('Azure Speech 還沒設定金鑰，請到「設定 → 人聲來源」設定', 409);
-    if (local && !(await this.models.ready('tts'))) throw new AppError('本機 TTS 還沒安裝，請到「設定 → 模型管理」下載，或改用自己錄音', 409);
+    for (const [engine, name] of local) if (!(await this.models.ready('tts', engine as 'python'))) throw new AppError(`${name} 還沒安裝，請到「設定 → 模型管理」下載；也可以到「設定 → 角色」或「設定 → 人聲來源」改用其他聲音`, 409);
   }
   async #canAlign(shots: Shot[]) {
     for (const s of shots) if (!s.media.voice || s.media.voice.stale) throw new AppError(`${s.id} 還沒有符合目前旁白的人聲`, 409);
@@ -238,8 +241,9 @@ export class Media {
     run.stop.signal.throwIfAborted();
     const out = await mkdtemp(join(tmpdir(), 'director-voice-')), align = await this.models.ready('asr'), folder = run.task.folder, made: { s: Shot; v: VoiceTake }[] = [];
     try {
-      const kinds = Map.groupBy(shots, (s) => voiceFor(p, s, this.settings()).source), by = Map.groupBy(kinds.get('local') ?? [], (s) => voiceFor(p, s, this.settings()).speaker);
+      const kinds = Map.groupBy(shots, (s) => voiceFor(p, s, this.settings()).source), speaker = (s: Shot) => voiceFor(p, s, this.settings()).speaker, chrome = (s: Shot) => SPEAKERS.find((x) => x.id === speaker(s))?.engine === 'chrome', local = kinds.get('local') ?? [], by = Map.groupBy(local.filter((s) => !chrome(s)), speaker);
       await this.#cloud(run, p, kinds.get('cloud') ?? [], align, made);
+      await this.#taiwan(run, p, local.filter(chrome), align, made);
       for (const [speaker, L] of by) {
         // 重新產生時換一個亂數種子，才會得到不同的唸法
         const items = L.map((s) => ({ id: s.id, text: s.narration, wav: join(out, `${s.id}.wav`), seed: (s.media.voice?.version ?? 0) + 1 }));
@@ -249,8 +253,44 @@ export class Media {
           Object.assign(run.task.items.find((i) => i.id === id)!, align ? { step: '等待對齊' } : { state: 'done', step: '' });
         });
       }
-      if (align && made.length) await this.#align(run, made).catch((e) => { throw new AppError(`人聲已產生，但自動對齊沒有完成（可以手動對齊）：${message(e)}`); });
+      const check = (L: typeof made) => this.#align(run, L).catch((e) => { throw new AppError(`人聲已產生，但自動對齊沒有完成（可以手動對齊）：${message(e)}`); });
+      if (align && made.length) await check(made);
+      // BreezyVoice 每次唸的清楚程度不同；聽寫結果和旁白差太多時，自動換一種唸法重做，留下最清楚的一次
+      const best = new Map(made.filter((x) => chrome(x.s)).map((x) => [x.s.id, { version: x.v.version, match: -1 }]));
+      for (let k = 0; align && best.size; k++) {
+        const q = await this.store.get(folder);
+        for (const s of q.shots) {
+          const b = best.get(s.id), v = s.media.voice; if (!b || !v || v.version === b.version && b.match >= 0) continue;
+          const match = v.check?.match ?? 0; if (match >= b.match) best.set(s.id, { version: v.version, match }); else await this.store.update(folder, { op: 'take', id: s.id, track: 'voice', version: b.version });
+        }
+        const again = q.shots.filter((s) => (best.get(s.id)?.match ?? 1) < UNCLEAR), next: typeof made = []; if (k === 2 || !again.length) break;
+        const items = run.task.items.filter((i) => again.some((s) => s.id === i.id)); for (const i of items) Object.assign(i, { state: 'running', step: '唸得不清楚，重做中', error: '' });
+        await this.#taiwan(run, q, again, align, next); if (next.length) await check(next);
+        // 重做失敗時，前一次的聲音仍然可以用
+        for (const i of items) if (i.state === 'error') Object.assign(i, { state: 'done', step: '', error: '' });
+      }
     } finally { await rm(out, { recursive: true, force: true }).catch(() => {}); }
+  }
+  /** BreezyVoice 一次只能做一段；某一段做不出來時，其他分鏡照常完成 */
+  async #taiwan(run: Run, p: Project, shots: Shot[], align: boolean, made: { s: Shot; v: VoiceTake }[]) {
+    if (!shots.length) return;
+    const signal = run.stop.signal, m = await this.models.use('tts', 'chrome') ?? fail('模型已經無法使用，請到「模型管理」確認'), item = (id: string) => run.task.items.find((i) => i.id === id)!;
+    try {
+      for (const s of shots) item(s.id).step = '載入語音模型';
+      const tts = await openBreezy(m.model, m.files, signal);
+      try {
+        for (const s of shots) {
+          signal.throwIfAborted();
+          const t = item(s.id), { speaker } = voiceFor(p, s, this.settings()), readings = readingsIn(s.narration, p.readings); Object.assign(t, { state: 'running', step: '產生人聲' });
+          try {
+            // 重新產生時換一個亂數種子，才會得到不同的唸法
+            const wav = await tts.speak(s.narration, readings, speaker, Math.max(0, s.media.voice?.version ?? 0, ...s.media.tracks.voice.list.map((v) => v.version)) + 1, (done, total) => { t.step = `產生人聲 ${done}/${total}`; }), ms = wavMs(wav);
+            const version = await this.store.addVoice(run.task.folder, s.id, wav, { source: 'local', speaker, narration: s.narration, readings, ms, ...from(run) });
+            made.push({ s, v: { version } as VoiceTake }); Object.assign(t, align ? { step: '等待對齊' } : { state: 'done', step: '' });
+          } catch (e) { signal.throwIfAborted(); Object.assign(t, { state: 'error', step: '', error: message(e) }); }
+        }
+      } finally { await tts.close(); }
+    } finally { m.release(); }
   }
   /** Azure 會一併回傳逐字時間；少數對不上的詞才需要再用語音辨識對齊 */
   async #cloud(run: Run, p: Project, shots: Shot[], align: boolean, made: { s: Shot; v: VoiceTake }[]) {

@@ -95,6 +95,7 @@ const good = `export function draw(ms, { dur, palette: p, cue, kit: k }) {
 }`;
 test('從已審核的分鏡做到樣片通過', async () => {
   let p = await ok('POST', 'projects', { name: '樣片', type: '專業知識教學' }); const f = p.folder, m = `${P(f)}/media`, v = (id: string, b: Uint8Array) => call('POST', `${P(f)}/voice?shot=${id}&source=record`, b);
+  await ok('PUT', 'library/characters', { ...(await ok<AppState>('GET', 'state')).library.characters.find((c) => c.id === 'guang')!, voice: { source: 'record', speaker: '' } });
   await op(f, { op: 'pickCharacters', ids: ['guang'], none: false }); await op(f, { op: 'pickStyle', id: 'flat' }); await op(f, { op: 'pickFonts', title: 'noto', body: 'noto', number: 'noto' });
   p = await op(f, { op: 'pasteScript', text: '天空是藍的，因為空氣散射藍光。\n\n第二段沒有動畫。' });
   for (const s of p.shots) await op(f, { op: 'shot', id: s.id, patch: { summary: '藍光', note: '藍光由左向右移動', layout: s.id === 'S01' ? 'animation' : 'screen' } });
@@ -156,5 +157,5 @@ test('從已審核的分鏡做到樣片通過', async () => {
   await op(f, { op: 'finalize', on: false }); p = await op(f, { op: 'narration', id: 'S01', text: '天空是藍的，因為空氣把藍光散開。' });
   assert.equal(s1().media.voice!.stale, true); assert.equal(s1().media.picture!.stale, true); assert.equal(p.shots[1].media.voice!.stale, false, '其他分鏡不受影響');
   p = await op(f, { op: 'deleteShot', id: 'S01' }); assert.equal(p.sample.notes.length, 0); assert.ok((await readdir(join(p.path, 'trash'))).some((x) => x.includes('S01')));
-  assert.equal((await ok<AppState>('GET', 'state')).settings.voice.source, 'record');
+  assert.equal((await ok<AppState>('GET', 'state')).settings.voice.speaker, 'Breezy_female');
 });

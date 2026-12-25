@@ -6,7 +6,7 @@ import { extname, join } from 'node:path';
 import { PROJECT_TYPES } from '../shared/rules.ts';
 import { isLayout, motionLines, oldOf, upgradeShot, visualOf } from '../shared/page.ts';
 import { PROJECT_SCHEMA } from '../shared/types.ts';
-import { isGender } from '../shared/voices.ts';
+import { castVoice, isGender } from '../shared/voices.ts';
 import type { Applied, AudioItem, Character, ExportRequest, Font, FontSet, Motion, ProjectType, Shot, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
 import { isVoice } from './azure.ts';
 import { AppError, inside, now, toTrash, writeAtomic } from './files.ts';
@@ -173,7 +173,7 @@ export class Templates {
 
   /* ---------- 套用 ---------- */
   /** 新增專案並套用範本 */
-  create = (id: string, name: string, parts: TemplatePart[], code?: string) => this.#once(async () => { const { t, files, builtin } = await this.#load(id), r = await this.#adopt(t, files, parts), p = await this.store.create(name, t.type, code); return { project: await this.store.applyTemplate(p.folder, r.set, !builtin && parts.includes('bounds')), notes: r.notes }; });
+  create = (id: string, name: string, parts: TemplatePart[], code?: string) => this.#once(async () => { await this.store.checkCode(code); const { t, files, builtin } = await this.#load(id), r = await this.#adopt(t, files, parts), p = await this.store.create(name, t.type, code); return { project: await this.store.applyTemplate(p.folder, r.set, !builtin && parts.includes('bounds')), notes: r.notes }; });
   /** 套用到現有專案；先自動存一版 */
   apply = (id: string, folder: string, parts: TemplatePart[]) => this.#once(async () => {
     const { t, files } = await this.#load(id), p = await this.store.get(folder);
@@ -201,7 +201,7 @@ export class Templates {
         // 圖片以內容比對，因為每台電腦存放的檔名不同；範本沒有指定性別或聲音時不比對，沿用這台電腦的設定
         const key = (x: Character, img: string[]) => hash([x.role, x.desc, x.forbid, x.look.skin, x.look.hair, x.look.coat, x.look.shirt, x.look.long, c.gender && x.gender, c.voice && [x.voice?.source, x.voice?.speaker], x.expressions.map((e, i) => [e.name, e.base, img[i]])]), want = key(c, c.expressions.map((e) => e.image?.slice(6, 70) ?? ''));
         let hit: Character | undefined; for (const x of L.characters) if (key(x, await Promise.all(x.expressions.map((e) => sum(e.image)))) === want && (!hit || x.name === c.name)) hit = x;
-        if (!hit) { hit = { ...c, id: id(), name: fresh(L.characters.map((x) => x.name), c.name), expressions: await Promise.all(c.expressions.map(async (e) => (e.image ? { ...e, image: await put(e.image) } : e))) }; L.characters.push(hit); changed = true; }
+        if (!hit) { hit = { ...c, voice: c.voice ?? castVoice(c.gender), id: id(), name: fresh(L.characters.map((x) => x.name), c.name), expressions: await Promise.all(c.expressions.map(async (e) => (e.image ? { ...e, image: await put(e.image) } : e))) }; L.characters.push(hit); changed = true; }
         set.castOf[c.id] = hit.id; if (!set.characters.some((x) => x.id === hit!.id)) set.characters.push(structuredClone(hit));
       }
     }

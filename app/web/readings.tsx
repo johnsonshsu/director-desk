@@ -24,7 +24,7 @@ export function ReadingsDialog({ onClose }: { onClose(): void }) {
     if (rows.some(problem)) { setShown(true); return false; }
     return !!(await op({ op: 'readings', items: filled.map(({ word, zhuyin }) => ({ word, zhuyin })) }, '破音字已儲存'));
   }}>
-    <p className="small muted">Azure 音色會照這裡的注音唸，整個專案共用；本機 TTS 與自己錄音不受影響。請輸入整個詞，例如「長大」，不要只輸入「長」，才不會改到其他詞。</p>
+    <p className="small muted">Azure 與 BreezyVoice 會照這裡的注音唸，整個專案共用；Qwen3-TTS 與自己錄音不受影響。請輸入整個詞，例如「長大」，不要只輸入「長」，才不會改到其他詞。</p>
     <ul className="readings">{rows.map((r, i) => { const bad = shown ? problem(r) : '', at = used(r), one = [...r.word.trim()].length === 1; return <li key={r.id}>
       <input type="text" aria-label={`第 ${i + 1} 個詞`} placeholder="長大" maxLength={12} value={r.word} data-focus={i === rows.length - 1 || undefined} autoFocus={r.id === focus} onChange={(e) => set(r.id, { word: e.target.value })} />
       <input type="text" aria-label={`第 ${i + 1} 個詞的注音`} placeholder="ㄓㄤˇ ㄉㄚˋ" maxLength={100} spellCheck={false} autoComplete="off" aria-invalid={!!bad || undefined} ref={(el) => { if (el) refs.current.set(r.id, el); else refs.current.delete(r.id); }} value={r.zhuyin} onFocus={() => setFocus(r.id)} onChange={(e) => { const el = e.target, pos = el.selectionStart, ime = (e.nativeEvent as InputEvent).isComposing; set(r.id, { zhuyin: ime ? el.value : typed(el.value) }); if (!ime) requestAnimationFrame(() => el.setSelectionRange(pos, pos)); }} onCompositionEnd={(e) => set(r.id, { zhuyin: typed(e.currentTarget.value) })} />

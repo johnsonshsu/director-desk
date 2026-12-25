@@ -4,12 +4,12 @@ import { needsPicture, needsVoice, sampleBlockers, sampleGate, sampleShots, seco
 import { clipProblem } from '../shared/clip.ts';
 import { isDrawn, isPage, layoutName } from '../shared/page.ts';
 import { ALIGN_NAMES, alignState } from '../shared/timing.ts';
-import { speakerOf, voiceFor, voiceName, voiceProblem, voicesOf } from '../shared/voices.ts';
+import { canRead, hasSpeaker, speakerOf, voiceFor, voiceName, voiceProblem, voicesOf } from '../shared/voices.ts';
 import type { Shot } from '../shared/types.ts';
 import { link, useApp, useProject, when } from './api.ts';
 import { ClipDialog } from './clip.tsx';
 import { OutputFile, Progress, RenderDialog, useRenders } from './output.tsx';
-import { AsrAsk, AutoDialog, leftIn } from './auto.tsx';
+import { AsrAsk, AutoDialog, leftIn, MissingVoice } from './auto.tsx';
 import { SendNote, useAiFor } from './jobs.tsx';
 import { ReadingsDialog } from './readings.tsx';
 import { RecordDialog } from './record.tsx';
@@ -41,18 +41,18 @@ export function SamplePage() {
 export function Making({ shots, ready, jump }: { shots: Shot[]; ready: boolean; jump?(id: string): void }) {
   const { state } = useApp(), { p, tasks, startTask } = useProject(), [rec, setRec] = useState<string | null>(null), [draw, setDraw] = useState<string[] | null>(null), [read, setRead] = useState(false), [auto, setAuto] = useState(false), { local: weak } = useAiFor('animation'), [clip, setClip] = useState<string | null>(null), [sound, setSound] = useState<string | null>(null), find = (id: string | null) => shots.find((s) => s.id === id);
   const live = (id: string, k: 'voice' | 'picture') => tasks.flatMap((t) => (t.state === 'running' && (t.kind === 'picture') === (k === 'picture') ? t.items : [])).find((i) => i.id === id && (i.state === 'waiting' || i.state === 'running'));
-  const voices = voicesOf(state.models.speakers, state.cloud.voices), clash = (s: Shot) => voiceProblem(p, s, state.settings, voices), from = (s: Shot) => voiceFor(p, s, state.settings).source, miss = shots.filter((s) => needsVoice(s) && from(s) !== 'record' && !live(s.id, 'voice')), pics = shots.filter((s) => isDrawn(s) && needsPicture(s) && !live(s.id, 'picture')), asr = state.models.models.some((m) => m.kind === 'asr' && m.ready), tts = state.models.models.some((m) => m.kind === 'tts' && m.ready), azure = !!state.cloud.keyTail, can = (s: Shot) => !clash(s) && (from(s) === 'local' ? tts : azure), wrong = [...new Set(shots.filter((s) => s.narration.trim()).map(clash).filter(Boolean))], make = miss.filter(can).slice(0, 60), loose = shots.filter((s) => alignState(s) === 'estimate' && !live(s.id, 'voice')).slice(0, 60), cur = find(rec), cut = find(clip), mix = find(sound);
+  const voices = voicesOf(state.models.speakers, state.cloud.voices), clash = (s: Shot) => voiceProblem(p, s, state.settings, voices), from = (s: Shot) => voiceFor(p, s, state.settings).source, miss = shots.filter((s) => needsVoice(s) && from(s) !== 'record' && !live(s.id, 'voice')), pics = shots.filter((s) => isDrawn(s) && needsPicture(s) && !live(s.id, 'picture')), asr = state.models.models.some((m) => m.kind === 'asr' && m.ready), tts = (s: Shot) => hasSpeaker(state.models, voiceFor(p, s, state.settings).speaker), azure = !!state.cloud.keyTail, can = (s: Shot) => !clash(s) && (from(s) === 'local' ? tts(s) : azure), wrong = [...new Set(shots.filter((s) => s.narration.trim()).map(clash).filter(Boolean))], make = miss.filter(can).slice(0, 60), loose = shots.filter((s) => alignState(s) === 'estimate' && !live(s.id, 'voice')).slice(0, 60), cur = find(rec), cut = find(clip), mix = find(sound);
   const passed = shots.filter((s) => s.storyboardStatus === 'approved'), can1 = p.finalized && !!p.snapshot.style && !!p.snapshot.fonts && passed.length > 0, left = leftIn(passed, (s) => from(s) === 'record'), running = tasks.some((t) => t.kind === 'auto' && t.state === 'running');
   return <section className="panel stack">
     <div className="row between"><div className="grow"><h2>人聲與畫面</h2><p className="small muted">按「一鍵製作」就會依序完成人聲、對齊、動畫與檢查。<a href="#/settings/voice">人聲來源設定</a></p></div>
       {left.all > 0 || (left.local.length > 0 && !weak) ? <button className="btn pri" disabled={!can1 || running} onClick={() => setAuto(true)}>{running ? '製作中…' : left.all ? `一鍵製作（${left.all}）` : `用 Claude 重做動畫（${left.local.length}）`}</button> : <Status s={ready && passed.length ? 'approved' : 'pending'}>{ready && passed.length ? '都做好了' : '等分鏡審核通過'}</Status>}</div>
     <details><summary className="small">分開製作</summary><div className="row" style={{ marginTop: 8 }}>
-      {(p.readings.length > 0 || shots.some((s) => from(s) === 'cloud')) && <button className="btn" onClick={() => setRead(true)}>破音字{p.readings.length > 0 && `（${p.readings.length}）`}</button>}
+      {(p.readings.length > 0 || shots.some((s) => canRead(voiceFor(p, s, state.settings)))) && <button className="btn" onClick={() => setRead(true)}>破音字{p.readings.length > 0 && `（${p.readings.length}）`}</button>}
       {miss.length > 0 && <button className="btn" disabled={!p.finalized || !make.length} onClick={() => startTask('voice', make.map((s) => s.id))}>產生缺少的人聲（{make.length || miss.length}）</button>}
       {asr && loose.length > 0 && <button className="btn" onClick={() => startTask('align', loose.map((s) => s.id))}>自動對齊（{loose.length}）</button>}
       {pics.length > 0 && <button className="btn" disabled={!ready} onClick={() => setDraw(pics.slice(0, 60).map((s) => s.id))}>產生缺少的動畫（{Math.min(60, pics.length)}）</button>}</div></details>
     {wrong.length > 0 && <div className="note small">{wrong.join('；')}，不能產生人聲。<a href="#/settings/characters">前往角色設定</a>，改好後回到這裡按「套用最新設定」。</div>}
-    {miss.some((s) => from(s) === 'local') && !tts && <div className="note small">本機 TTS 還沒安裝。<a href="#/settings/models">前往模型管理</a>，或改用錄音。</div>}
+    {miss.some((s) => from(s) === 'local' && !tts(s)) && <MissingVoice shots={miss} />}
     {miss.some((s) => from(s) === 'cloud') && !azure && <div className="note small">Azure 還沒設定金鑰。<a href="#/settings/voice">前往人聲來源</a>，或改用錄音。</div>}
     {shots.some((s) => from(s) === 'cloud') && azure && <p className="small muted">使用 Azure 音色的分鏡，產生人聲時會把旁白文字送到 Microsoft Azure，並依字數計費；重新產生會再計費一次。</p>}
     {!asr && loose.length > 0 && <AsrAsk />}

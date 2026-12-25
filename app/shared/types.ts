@@ -89,7 +89,7 @@ export interface VoiceTake extends TakeFrom {
   version: number; file: string; source: VoiceSource | 'import'; speaker: string;
   /** 產生這份人聲時的旁白；和目前旁白不同就失效 */
   narration: string;
-  /** 產生時套用的指定讀音；只有雲端 TTS 使用 */
+  /** 產生時套用的指定讀音；只有 Azure 與 BreezyVoice 使用 */
   readings?: Reading[];
   ms: number; createdAt: string;
   /** 人工標記；自動對齊不會改動它 */
@@ -214,8 +214,8 @@ export interface AudioItem {
   id: string; kind: 'music' | 'sfx'; name: string; mood: string; seconds: number;
   bpm: number | null; file: string; sourceUrl: string; license: string;
 }
-export interface Library { characters: Character[]; styles: Style[]; fonts: Font[]; audio: AudioItem[] }
-export type LibraryKind = keyof Library;
+export interface Library { characters: Character[]; styles: Style[]; fonts: Font[]; audio: AudioItem[]; /** 1 表示已經把原本的聲音換成 BreezyVoice；只換一次 */ voices?: 1 }
+export type LibraryKind = Exclude<keyof Library, 'voices'>;
 
 export interface FontSet { title: Font; body: Font; number: Font }
 export interface Snapshot { characters: Character[]; style: Style | null; fonts: FontSet | null }
@@ -306,7 +306,7 @@ export interface CloudState { state: ProviderState; detail: string; checkedAt: s
 /* ---------- 模型管理 ---------- */
 export type ModelState = 'none' | 'down' | 'paused' | 'broken' | 'ok';
 export interface ModelInfo {
-  id: string; kind: 'tts' | 'asr'; name: string; use: string; lang: string; gpu: string; license: string; url: string; version: string;
+  id: string; kind: 'tts' | 'asr'; /** 執行方式：Python 套件，或在 Chrome 內用顯示卡執行 */ engine: 'python' | 'chrome'; name: string; use: string; lang: string; gpu: string; license: string; url: string; version: string;
   /** 大小一律為位元組 */
   modelBytes: number; runtimeDownload: number; runtimeBytes: number;
   state: ModelState; linked: boolean; path: string;
@@ -320,7 +320,7 @@ export interface ModelInfo {
   /** 移除時會釋出的空間 */
   frees: number;
 }
-export interface ModelsState { root: string; free: number; models: ModelInfo[]; speakers: { id: string; note: string; gender: 'male' | 'female' }[] }
+export interface ModelsState { root: string; free: number; models: ModelInfo[]; speakers: { id: string; /** 顯示的名稱；沒有時用 id */ name?: string; note: string; gender: 'male' | 'female'; engine: 'python' | 'chrome' }[] }
 
 export type JobInput =
   | { kind: 'draft'; topic: string; audience: string; goal: string; seconds: number; reference: string }

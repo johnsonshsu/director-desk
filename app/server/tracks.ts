@@ -5,7 +5,7 @@ import { readingsIn } from '../shared/readings.ts';
 import { isDrawn, isPage, layoutName, oldOf } from '../shared/page.ts';
 import { SOUND } from '../shared/sound.ts';
 import { SCHEMA } from '../shared/types.ts';
-import { speakerOf } from '../shared/voices.ts';
+import { canRead, speakerOf } from '../shared/voices.ts';
 import type { AudioPick, Character, Clip, ClipTake, Mix, MusicTake, PageTake, Reading, SfxTake, Shot, TakeFrom, TakeInfo, Track, TrackKind, TrackList, VoiceTake } from '../shared/types.ts';
 import { AppError, now } from './files.ts';
 
@@ -85,7 +85,7 @@ export const musicText = (x: MusicState) => (x.pick ? join([x.pick.name, dB(x.db
 
 /** 說話的角色換了聲音時，用舊聲音做的人聲要重做；自己錄的由使用者決定，不判斷 */
 const otherVoice = (v: VoiceTake, s: Shot, cast: Character[]) => { const now = speakerOf(cast, s)?.voice; return !!now && (v.source === 'local' || v.source === 'cloud') && (now.source !== v.source || now.speaker !== v.speaker); };
-export const voiceStale = (v: VoiceTake, s: Shot, readings: Reading[], cast: Character[]) => (v.narration !== s.narration ? '旁白已改過' : v.source === 'cloud' && JSON.stringify(v.readings ?? []) !== JSON.stringify(readingsIn(s.narration, readings)) ? '指定讀音已改過' : otherVoice(v, s, cast) ? '和角色指定的聲音不同' : '');
+export const voiceStale = (v: VoiceTake, s: Shot, readings: Reading[], cast: Character[]) => (v.narration !== s.narration ? '旁白已改過' : canRead(v) && JSON.stringify(v.readings ?? []) !== JSON.stringify(readingsIn(s.narration, readings)) ? '指定讀音已改過' : otherVoice(v, s, cast) ? '和角色指定的聲音不同' : '');
 /** 目前的動畫是不是要重做 */
 const pictureOld = (s: Shot, m: Mix) => { const c = activeOf(m.picture); return !!c && c.inputHash !== pictureHash(s); };
 

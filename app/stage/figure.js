@@ -170,8 +170,8 @@ export const hasArms = (moves) => !!moves && Object.keys(REACH).some((k) => move
 export function reach(moves, arm, url) {
   const side = arm?.side > 0 ? 1 : -1, key = `${arm?.kind}-${side > 0 ? 'r' : 'l'}`, up = arm?.up ?? 1, A = REACH[arm?.kind]; if (!A || !(up > 0) || !moves?.[key]) return '';
   const n = (v) => Number(v.toFixed(2)), beat = arm.beat ?? 0, pic = (f, more = '') => `<image href="${url(f).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}" x="-100.06" y="-68" width="200.12" height="238.58"${more}/>`;
-  // 內層的 svg 裁掉身體下緣以外的部分，手從畫面外抬起來時才不會露出來；陰影留在身上，隨著手抬起變深
-  return `<svg x="-100" y="-72" width="200" height="194" viewBox="-100 -72 200 194">${moves[`${key}-shade`] ? pic(moves[`${key}-shade`], ` opacity="${n(up)}"`) : ''}<g transform="translate(0 ${n((1 - up) * A[2] + beat * 3)}) rotate(${n(((arm.swing ?? 0) * 0.5 - beat * 2) * -side)} ${-side * A[0]} ${A[1]})">${pic(moves[key])}</g></svg>`;
+  // 內層的 svg 裁掉身體下緣以外的部分，手從畫面外抬起來時才不會露出來；左右留寬，揮手擺到最外側才不會切到手指；陰影留在身上，隨著手抬起變深
+  return `<svg x="-120" y="-72" width="240" height="194" viewBox="-120 -72 240 194">${moves[`${key}-shade`] ? pic(moves[`${key}-shade`], ` opacity="${n(up)}"`) : ''}<g transform="translate(0 ${n((1 - up) * A[2] + beat * 3)}) rotate(${n(((arm.swing ?? 0) * 0.5 - beat * 2) * -side)} ${-side * A[0]} ${A[1]})">${pic(moves[key])}</g></svg>`;
 }
 /** 名稱或代號都可以；沒有指定、「自動」回傳空字串，不認得回傳 null */
 export const gestureOf = (x) => (!x || x === '自動' ? '' : Object.hasOwn(GESTURES, x) ? x : Object.keys(GESTURES).find((k) => GESTURES[k] === x) ?? null);

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isPage } from '../shared/page.ts';
 import type { StageConfig } from '../shared/timing.ts';
 import type { Project, Shot } from '../shared/types.ts';
+import { picsOf } from '../shared/voices.ts';
 import { libFile, shotFile, snapFile } from './api.ts';
 
 export class StageLink {
@@ -26,7 +27,7 @@ export class StageLink {
   /** 匯入的字體與角色圖片以位元組傳進沙箱，因為沙箱本身不能讀取檔案 */
   async assets(p: Project) {
     const bytes = async (u: string) => { const r = await fetch(u); if (!r.ok) throw new Error('讀不到角色圖片或字體'); return { data: new Uint8Array(await r.arrayBuffer()), type: r.headers.get('content-type') ?? '' }; };
-    const fonts = [...new Map(Object.values(p.snapshot.fonts ?? {}).filter((f) => f.file).map((f) => [f.id, f])).values()], images = [...new Set(p.snapshot.characters.flatMap((c) => c.expressions.flatMap((e) => (e.image ? [e.image] : []))))];
+    const fonts = [...new Map(Object.values(p.snapshot.fonts ?? {}).filter((f) => f.file).map((f) => [f.id, f])).values()], images = picsOf(p.snapshot.characters);
     await this.call('assets', { fonts: await Promise.all(fonts.map(async (f) => ({ family: f.family, data: (await bytes(libFile(f.file!))).data }))), images: await Promise.all(images.map(async (id) => ({ id, ...(await bytes(snapFile(p.folder, id))) }))) });
   }
   /** 載入分鏡動畫；程式與時間都沒變就沿用 */

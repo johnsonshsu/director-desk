@@ -31,7 +31,7 @@ export function ClipView({ p, c, dur, t, on, gain = 0, flat, hidden, page, onErr
 
 /* ---------- 聲音 ---------- */
 const levels = new WeakMap<AudioBuffer, { level: number; peak: number }>();
-function levelOf(b: AudioBuffer) {
+export function levelOf(b: AudioBuffer) {
   let m = levels.get(b);
   if (!m) { const n = b.numberOfChannels, D = Array.from({ length: n }, (_, i) => b.getChannelData(i)); m = measure(b.length * n, b.sampleRate * n, (i) => D[i % n][Math.floor(i / n)]); levels.set(b, m); }
   return m;

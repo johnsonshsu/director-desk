@@ -7,11 +7,11 @@ import type { Duplex } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { toAnchors, toWav } from '../server/azure.ts';
+import { Azure, toAnchors, toWav } from '../server/azure.ts';
 import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
 import { alignState } from '../shared/timing.ts';
-import { castDiff, redoCount, voicesOf } from '../shared/voices.ts';
+import { castDiff, redoCount, voiceGroups, voicesOf } from '../shared/voices.ts';
 import type { AppState, MediaTask, Op, Project } from '../shared/types.ts';
 
 // 全部連到這裡的假 Azure，不會連到真正的服務
@@ -21,7 +21,7 @@ let dir = '', app: Awaited<ReturnType<typeof start>>, modes: Mode[] = [], ssml: 
 const fake = createServer((req, res) => {
   if (down) { res.writeHead(503).end(); return; }
   if (req.headers['ocp-apim-subscription-key'] !== KEY) { res.writeHead(401).end(); return; }
-  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([{ ShortName: HSIAO, LocalName: '曉臻', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: HD, LocalName: '曉臻 HD', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: YUN, LocalName: '雲哲', Gender: 'Male', Locale: 'zh-TW' }, { ShortName: 'en-US-JennyNeural', LocalName: 'Jenny', Gender: 'Female', Locale: 'en-US' }]));
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([{ ShortName: HSIAO, LocalName: '曉臻', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: HD, LocalName: '曉臻 HD', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: YUN, LocalName: '雲哲', Gender: 'Male', Locale: 'zh-TW' }, { ShortName: 'zh-CN-XiaoxiaoNeural', LocalName: '晓晓', Gender: 'Female', Locale: 'zh-CN' }, { ShortName: 'zh-CN-YunzeNeural', LocalName: '云泽', Gender: 'Male', Locale: 'zh-CN', VoiceTag: { VoicePersonalities: ['Deep', 'Calm', 'Unknown'] } }, { ShortName: 'zh-CN-Xiaochen:DragonHDLatestNeural', LocalName: '晓辰 Dragon HD Latest', Gender: 'Female', Locale: 'zh-CN' }, { ShortName: 'zh-CN-liaoning-XiaobeiNeural', LocalName: '晓北 辽宁', Gender: 'Female', Locale: 'zh-CN-liaoning' }, { ShortName: 'en-US-JennyNeural', LocalName: 'Jenny', Gender: 'Female', Locale: 'en-US' }]));
 });
 const frame = (op: number, b: Buffer) => { const h = b.length < 126 ? Buffer.from([0x80 | op, b.length]) : b.length < 65536 ? Buffer.from([0x80 | op, 126, b.length >> 8, b.length & 255]) : (() => { const x = Buffer.alloc(10); x[0] = 0x80 | op; x[1] = 127; x.writeUInt32BE(b.length, 6); return x; })(); return Buffer.concat([h, b]); };
 /** 前 200 毫秒安靜，接著一個字 250 毫秒的聲音，最後 800 毫秒安靜 */
@@ -82,11 +82,19 @@ test('Azure 金鑰：格式、區域、存放位置', async () => {
   assert.equal((await put('', 'eastasia')).status, 400, '第一次一定要有金鑰'); assert.equal((await put('有中文的金鑰有中文的金鑰有中文的金鑰', 'eastasia')).status, 400);
   assert.equal((await call('PATCH', 'settings', { voice: { source: 'cloud', speaker: '"><x' } })).status, 400);
   let s = (await put('W'.repeat(32), 'eastasia')).data as AppState; assert.equal(s.cloud.state, 'login'); assert.match(s.cloud.detail, /金鑰無效/);
-  s = (await put(KEY, 'East Asia')).data; assert.equal(s.cloud.state, 'ok'); assert.equal(s.cloud.region, 'eastasia'); assert.equal(s.cloud.keyTail, KEY.slice(-4)); assert.deepEqual(s.cloud.voices.map((v) => v.id), [HSIAO, HD, YUN], '只列出台灣國語音色');
+  s = (await put(KEY, 'East Asia')).data; assert.equal(s.cloud.state, 'ok'); assert.equal(s.cloud.region, 'eastasia'); assert.equal(s.cloud.keyTail, KEY.slice(-4)); assert.deepEqual(s.cloud.voices.map((v) => v.id), [HSIAO, HD, YUN, 'zh-CN-XiaoxiaoNeural', 'zh-CN-YunzeNeural', 'zh-CN-Xiaochen:DragonHDLatestNeural'], '只列出台灣國語與普通話，不含方言與外語');
+  assert.deepEqual(s.cloud.voices.slice(3).map((v) => [v.name, v.note, v.accent]), [['曉曉', '普通話女聲，溫暖', 'cn'], ['雲澤', '普通話男聲，低沉、沉穩', 'cn'], ['曉辰 Dragon HD Latest', '普通話女聲・HD，單價較高', 'cn']]);
   assert.ok(!JSON.stringify(s).includes(KEY));
   s = (await put('', 'japaneast')).data; assert.equal(s.cloud.region, 'japaneast', '可以只改區域');
   for (const f of await readdir(join(dir, 'data'), { recursive: true })) { const p = join(dir, 'data', f); if ((await stat(p)).isFile()) assert.ok(!(await readFile(p, 'utf8')).includes(KEY), f); }
   tries = 0; const a = await ok<{ wav: string }>('POST', 'cloud/preview', { voice: HD }); await ok('POST', 'cloud/preview', { voice: HD }); assert.equal(Buffer.from(a.wav, 'base64').toString('latin1', 0, 4), 'RIFF'); assert.equal(tries, 1, '重複試聽不再計費');
+});
+test('聲音分類，普通話音色的讀音改用拼音', async () => {
+  const s = await ok<AppState>('GET', 'state'), G = voiceGroups(voicesOf(s.models.speakers, s.cloud.voices));
+  assert.deepEqual(G.map((g) => [g.name, g.voices.length]), [['台灣口音・本機，免費', 2], ['台灣口音・Azure，依字數計費', 2], ['台灣口音・Azure HD，單價較高', 1], ['普通話・本機，免費', 3], ['普通話・Azure，依字數計費', 2], ['普通話・Azure HD，單價較高', 1], ['地方口音・本機，免費', 2]]);
+  assert.equal(G.reduce((n, g) => n + g.voices.length, 0), s.models.speakers.length + s.cloud.voices.length, '每個聲音都只出現一次');
+  const az = new Azure({ get: async () => KEY } as unknown as Credentials, () => 'eastasia', `http://127.0.0.1:${(fake.address() as AddressInfo).port}`), R = [{ word: '長大', zhuyin: 'ㄓㄤˇ ㄉㄚˋ' }], go = async (v: string) => { await az.speak('他長大了', v, AbortSignal.timeout(5000), R); return ssml.at(-1)!; };
+  assert.match(await go('zh-CN-XiaoxiaoNeural'), /xml:lang="zh-CN".*ph="zhang 3 da 4">長大</); assert.match(await go(HSIAO), /xml:lang="zh-TW".*ph="ㄓㄤˇ ㄉㄚˋ">長大</);
 });
 test('角色的性別與聲音要相符，沒指定時不會改用預設人聲', async () => {
   const lib = async () => (await ok<AppState>('GET', 'state')).library.characters, put = (id: string, o: object) => lib().then((L) => call('PUT', 'library/characters', { ...L.find((c) => c.id === id)!, ...o }));

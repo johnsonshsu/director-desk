@@ -3,7 +3,7 @@ import { clipProblem } from '../shared/clip.ts';
 import { clock, nextStep, numberIssues, sampleShots, seconds, STATUS_NAMES, stepDone, stepName, STEPS, timeline, totalMs, usedChapters, VISUAL_NAMES } from '../shared/rules.ts';
 import { ALIGN_NAMES, alignState } from '../shared/timing.ts';
 import { isPage, layoutName } from '../shared/page.ts';
-import { GENDERS, poseText } from '../shared/voices.ts';
+import { DESIGNED, GENDERS, poseText } from '../shared/voices.ts';
 import type { Project, TrackKind } from '../shared/types.ts';
 import { localTime } from './files.ts';
 
@@ -60,7 +60,7 @@ ${list(p.bounds.rules)}
 
 ## 角色、風格、字體
 
-- 角色：${p.noCharacters ? '不使用角色' : p.snapshot.characters.map((c) => `${c.name}（${c.role}；${c.gender ? GENDERS[c.gender] : '還沒指定性別'}；聲音 ${c.voice ? (c.voice.source === 'record' ? '自己錄音' : c.voice.speaker) : '還沒指定'}；${c.forbid || '無禁止事項'}）`).join('、') || '尚未選取'}
+- 角色：${p.noCharacters ? '不使用角色' : p.snapshot.characters.map((c) => `${c.name}（${c.role}；${c.gender ? GENDERS[c.gender] : '還沒指定性別'}；聲音 ${c.voice ? (c.voice.source === 'record' ? '自己錄音' : c.voice.speaker.startsWith(DESIGNED) ? '自己設計的聲音' : c.voice.speaker) : '還沒指定'}；${c.forbid || '無禁止事項'}）`).join('、') || '尚未選取'}
 - 風格：${p.snapshot.style ? `${p.snapshot.style.name}（${p.snapshot.style.look}）` : '尚未選取'}
 - 字體：${fonts ? `標題 ${fonts.title.name}、內文 ${fonts.body.name}、數字 ${fonts.number.name}` : '尚未選取'}
 

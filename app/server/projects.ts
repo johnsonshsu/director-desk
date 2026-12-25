@@ -16,6 +16,7 @@ import { AppError, inside, now, readJson, safeName, stamp, toTrash, writeAtomic,
 import { probe } from './ffmpeg.ts';
 import { missingChars } from './glyphs.ts';
 import { gestureOf } from '../stage/figure.js';
+import { picsOf } from '../shared/voices.ts';
 import { talkOf } from './wav.ts';
 import { handoffMarkdown } from './handoff.ts';
 import type { LibraryStore } from './library.ts';
@@ -681,7 +682,7 @@ export class ProjectStore {
   async #saveSnapshot(folder: string, x: Loaded) {
     const dir = join(this.dir(folder), 'snapshot');
     await mkdir(dir, { recursive: true });
-    for (const f of x.snapshot.characters.flatMap((c) => c.expressions).map((e) => e.image)) if (f) await cp(inside(this.lib.filesDir, f), inside(dir, f), { force: false }).catch((e) => { if (e.code !== 'ENOENT') throw e; });
+    for (const f of picsOf(x.snapshot.characters)) await cp(inside(this.lib.filesDir, f), inside(dir, f), { force: false }).catch((e) => { if (e.code !== 'ENOENT') throw e; });
     await Promise.all([writeJson(join(dir, 'characters.json'), x.snapshot.characters), writeJson(join(dir, 'style.json'), x.snapshot.style), writeJson(join(dir, 'fonts.json'), x.snapshot.fonts)]);
   }
 

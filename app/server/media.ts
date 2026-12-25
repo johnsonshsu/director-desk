@@ -1,5 +1,5 @@
 // 人聲與動畫的製作：排隊執行、可取消，每個分鏡完成後立刻存檔
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { claudeFor, pickAi } from '../shared/choice.ts';
 import { approveBlockers, needsPicture, needsVoice } from '../shared/rules.ts';
 import { readingsIn } from '../shared/readings.ts';
 import { alignState, checkMarks, cuesOf } from '../shared/timing.ts';
-import { voiceFor, voiceProblem, voicesOf } from '../shared/voices.ts';
+import { DESIGNED, voiceFor, voiceProblem, voicesOf } from '../shared/voices.ts';
 import type { ChangeOrder, MediaTask, Project, Settings, Shot, TaskItem, TaskKind, VoiceTake } from '../shared/types.ts';
 import { type Ai, AiError } from './ai.ts';
 import { inspect } from './proof.ts';
@@ -15,7 +15,8 @@ import { type Azure, isVoice } from './azure.ts';
 import { openBreezy } from './breezy.ts';
 import { type Browser, launch } from './browser.ts';
 import { AppError } from './files.ts';
-import { type Models, runPython, SPEAKERS } from './models.ts';
+import { Designs } from './designs.ts';
+import { type Models, runPython } from './models.ts';
 import { isDrawn, layoutName } from '../shared/page.ts';
 import { drawShot, stillGood } from './pictures.ts';
 import { wavMs } from './wav.ts';
@@ -23,23 +24,29 @@ import { orderLeft, pictureHash, type ProjectStore, renderHash } from './project
 
 /** 聽寫結果和旁白相符的程度低於這個比例，就當成唸得不清楚，要重做 */
 const UNCLEAR = 0.9;
+/** 設計聲音時唸的樣本；之後唸旁白時會照這段的音色 */
+const SAMPLE = '你好，很高興認識你。今天我們要一起認識一個新的觀念，我會一步一步說明，讓你很快就能聽懂。';
 const SCRIPT = join(import.meta.dirname, '../python/speech.py');
 
+/** 語音程式失敗時，換成看得懂的說明 */
+function explain(r: { code: number | null; err: string }) {
+  if (r.code) { console.error(r.err); throw new AppError(/out of memory/i.test(r.err) ? '顯示卡記憶體不足，請關閉其他使用顯示卡的程式後再試' : `語音程式沒有完成：${r.err.trim().split('\n').at(-1)?.slice(0, 300) || '原因不明'}`); }
+}
 type Run = { task: MediaTask; stop: AbortController; done: Promise<void> };
 const STAGES = ['voice', 'align', 'picture', 'check'] as const;
 
 export class Media {
-  store: ProjectStore; ai: Ai; models: Models; azure: Azure; settings: () => Settings;
+  store: ProjectStore; ai: Ai; models: Models; azure: Azure; designs: Designs; settings: () => Settings;
   #runs = new Map<string, Run>();
   /** 語音模型一次只跑一個工作，避免佔滿顯示卡記憶體 */
   #speech: Promise<unknown> = Promise.resolve();
-  constructor(store: ProjectStore, ai: Ai, models: Models, azure: Azure, settings: () => Settings) { this.store = store; this.ai = ai; this.models = models; this.azure = azure; this.settings = settings; }
+  constructor(store: ProjectStore, ai: Ai, models: Models, azure: Azure, designs: Designs, settings: () => Settings) { this.store = store; this.ai = ai; this.models = models; this.azure = azure; this.designs = designs; this.settings = settings; }
 
   list = (folder: string) => [...this.#runs.values()].filter((r) => r.task.folder === folder).map(({ task: t }) => ({ ...t, ms: t.state === 'running' ? Date.now() - t.startedAt : t.ms }));
   busy = (folder?: string) => [...this.#runs.values()].some((r) => (!folder || r.task.folder === folder) && r.task.state === 'running');
   cancel(id: string) { const r = this.#runs.get(id); if (!r) throw new AppError('找不到這個工作', 404); r.stop.abort(); }
   dismiss(id: string) { const r = this.#runs.get(id); if (r && r.task.state !== 'running') this.#runs.delete(id); }
-  stopAll() { for (const r of this.#runs.values()) r.stop.abort(); }
+  stopAll() { for (const r of this.#runs.values()) r.stop.abort(); this.#designing?.abort(); }
   /** 專案刪除後清掉紀錄，避免同名的新專案看到舊工作，或因此跳過自動對齊 */
   forget(folder: string) { for (const [id, r] of this.#runs) if (r.task.folder === folder) this.#runs.delete(id); for (const k of this.#tried) if (k.startsWith(`${folder}/`)) this.#tried.delete(k); }
 
@@ -179,12 +186,12 @@ export class Media {
     if (!p.finalized) throw new AppError('講稿還沒定稿', 409);
     let cloud = false; const local = new Map<string, string>();
     for (const s of shots) {
-      const v = voiceFor(p, s, this.settings()), bad = voiceProblem(p, s, this.settings(), voicesOf(SPEAKERS, this.azure.state.voices));
+      const v = voiceFor(p, s, this.settings()), bad = voiceProblem(p, s, this.settings(), voicesOf(this.models.speakers, this.azure.state.voices));
       if (bad) throw new AppError(`${s.id} 不能產生人聲：${bad}。請到「設定 → 角色」修改，再回到專案按「套用最新設定」`, 409);
       if (v.source === 'record') throw new AppError(`${s.id} 的人聲來源是「自己錄音」，請使用錄音按鈕`, 409);
       if (v.source === 'cloud') { if (!isVoice(v.speaker)) throw new AppError(`${s.id} 還沒選擇 Azure 的音色`, 409); cloud = true; continue; }
-      const x = SPEAKERS.find((y) => y.id === v.speaker); if (!x) throw new AppError(`${s.id} 還沒選擇本機 TTS 的聲音`, 409);
-      local.set(x.engine, x.engine === 'chrome' ? 'BreezyVoice' : `Qwen3-TTS（${x.id}）`);
+      const x = this.models.speakers.find((y) => y.id === v.speaker); if (!x) throw new AppError(v.speaker.startsWith(DESIGNED) ? `${s.id} 使用的自己設計的聲音不在這台電腦，請改選其他聲音` : `${s.id} 還沒選擇本機 TTS 的聲音`, 409);
+      local.set(x.engine, x.engine === 'chrome' ? 'BreezyVoice' : x.engine === 'design' ? 'Qwen3-TTS 聲音設計' : `Qwen3-TTS（${x.id}）`);
     }
     if (cloud && !((await this.azure.hasKey()) && this.settings().azureRegion)) throw new AppError('Azure Speech 還沒設定金鑰，請到「設定 → 人聲來源」設定', 409);
     for (const [engine, name] of local) if (!(await this.models.ready('tts', engine as 'python'))) throw new AppError(`${name} 還沒安裝，請到「設定 → 模型管理」下載；也可以到「設定 → 角色」或「設定 → 人聲來源」改用其他聲音`, 409);
@@ -204,12 +211,34 @@ export class Media {
     if (await this.models.ready('asr')) await this.start(folder, 'align', [id]).catch(() => {});
   }
 
-  async #speechRun(mode: 'speak' | 'align', run: Run, items: { id: string; text: string; wav: string; seed?: number }[], extra: object, onDone: (id: string, m: any) => Promise<void>) {
-    const m = await this.models.use(mode === 'speak' ? 'tts' : 'asr') ?? fail('模型已經無法使用，請到「模型管理」確認'), dir = await mkdtemp(join(tmpdir(), 'director-speech-'));
+  #designing?: AbortController;
+  /** 依描述產生一段試聽。和製作人聲共用顯示卡，所以一次只做一件 */
+  async design(gender: unknown, text: unknown, signal: AbortSignal): Promise<{ id: string; wav: string }> {
+    const d = Designs.check(gender, text);
+    if (this.#designing) throw new AppError('正在產生另一段試聽，請等它完成', 409);
+    if ([...this.#runs.values()].some((r) => r.task.state === 'running' && (r.task.kind === 'voice' || r.task.kind === 'align'))) throw new AppError('正在製作人聲，請等它完成再設計聲音', 409);
+    if (!(await this.models.ready('tts', 'design'))) throw new AppError('Qwen3-TTS 聲音設計還沒安裝，請到「設定 → 模型管理」下載', 409);
+    const stop = this.#designing = new AbortController(), off = AbortSignal.any([signal, stop.signal]);
+    const work = async () => {
+      off.throwIfAborted();
+      const m = await this.models.use('tts', 'design') ?? fail('模型已經無法使用，請到「模型管理」確認'), dir = await mkdtemp(join(tmpdir(), 'director-design-')), out = join(dir, 'out.wav'), job = join(dir, 'job.json');
+      try {
+        // 性別另外寫進描述，試聽結果才會和選擇的一致
+        await writeFile(job, JSON.stringify({ mode: 'design', model: join(m.model, 'design'), items: [{ id: 'x', text: SAMPLE, instruct: `${d.gender === 'male' ? '男性' : '女性'}的聲音。${d.desc}`, seed: randomInt(1, 2 ** 31), wav: out }] }));
+        explain(await runPython(m.python, ['-I', '-X', 'utf8', SCRIPT, job], { signal: off }));
+        const wav = await readFile(out); if (wavMs(wav) < 1500) throw new AppError('產生的聲音太短，請再試一次或修改描述', 502);
+        return { id: this.designs.draft({ ...d, text: SAMPLE, wav }), wav: wav.toString('base64') };
+      } finally { m.release(); await rm(dir, { recursive: true, force: true }).catch(() => {}); }
+    };
+    try { return await (this.#speech = this.#speech.catch(() => {}).then(work)) as { id: string; wav: string }; } catch (e) { if (off.aborted) throw new AppError('已取消', 409); throw e; } finally { this.#designing = undefined; }
+  }
+
+  async #speechRun(mode: 'speak' | 'align', run: Run, items: { id: string; text: string; wav: string; seed?: number }[], extra: { speaker?: string; ref?: { wav: string; text: string } }, onDone: (id: string, m: any) => Promise<void>) {
+    const m = await this.models.use(mode === 'speak' ? 'tts' : 'asr', extra.ref ? 'design' : 'python') ?? fail('模型已經無法使用，請到「模型管理」確認'), dir = await mkdtemp(join(tmpdir(), 'director-speech-'));
     const item = (id: string) => run.task.items.find((i) => i.id === id)!, saving: Promise<void>[] = [];
     try {
       const job = join(dir, 'job.json');
-      await writeFile(job, JSON.stringify({ mode, model: m.model, items, ...extra }));
+      await writeFile(job, JSON.stringify({ mode, model: extra.ref ? join(m.model, 'base') : m.model, items, ...extra }));
       for (const i of items) item(i.id).step = '載入語音模型';
       const r = await runPython(m.python, ['-I', '-X', 'utf8', SCRIPT, job], { signal: run.stop.signal, onLine: (l) => {
         if (!l.startsWith('@@')) return;
@@ -220,7 +249,7 @@ export class Media {
       } });
       await Promise.all(saving);
       run.stop.signal.throwIfAborted();
-      if (r.code) { console.error(r.err); throw new AppError(/out of memory/i.test(r.err) ? '顯示卡記憶體不足，請關閉其他使用顯示卡的程式後再試' : `語音程式沒有完成：${r.err.trim().split('\n').at(-1)?.slice(0, 300) || '原因不明'}`); }
+      explain(r);
     } finally { m.release(); await rm(dir, { recursive: true, force: true }).catch(() => {}); }
   }
 
@@ -228,13 +257,14 @@ export class Media {
     run.stop.signal.throwIfAborted();
     const out = await mkdtemp(join(tmpdir(), 'director-voice-')), align = await this.models.ready('asr'), folder = run.task.folder, made: { s: Shot; v: VoiceTake }[] = [];
     try {
-      const kinds = Map.groupBy(shots, (s) => voiceFor(p, s, this.settings()).source), speaker = (s: Shot) => voiceFor(p, s, this.settings()).speaker, chrome = (s: Shot) => SPEAKERS.find((x) => x.id === speaker(s))?.engine === 'chrome', local = kinds.get('local') ?? [], by = Map.groupBy(local.filter((s) => !chrome(s)), speaker);
+      const kinds = Map.groupBy(shots, (s) => voiceFor(p, s, this.settings()).source), speaker = (s: Shot) => voiceFor(p, s, this.settings()).speaker, chrome = (s: Shot) => this.models.speakers.find((x) => x.id === speaker(s))?.engine === 'chrome', local = kinds.get('local') ?? [], by = Map.groupBy(local.filter((s) => !chrome(s)), speaker);
       await this.#cloud(run, p, kinds.get('cloud') ?? [], align, made);
       await this.#taiwan(run, p, local.filter(chrome), align, made);
       for (const [speaker, L] of by) {
         // 重新產生時換一個亂數種子，才會得到不同的唸法
         const items = L.map((s) => ({ id: s.id, text: s.narration, wav: join(out, `${s.id}.wav`), seed: (s.media.voice?.version ?? 0) + 1 }));
-        await this.#speechRun('speak', run, items, { speaker }, async (id) => {
+        const mine = speaker.startsWith(DESIGNED) ? this.designs.get(speaker) : null; if (mine) await this.designs.sample(mine.id);
+        await this.#speechRun('speak', run, items, mine ? { ref: { wav: this.designs.wav(mine.id), text: mine.text } } : { speaker }, async (id) => {
           const s = L.find((x) => x.id === id)!, wav = await readFile(join(out, `${id}.wav`)), ms = wavMs(wav), version = await this.store.addVoice(folder, id, wav, { source: 'local', speaker, narration: s.narration, ms, ...from(run) });
           made.push({ s, v: { version } as VoiceTake });
           Object.assign(run.task.items.find((i) => i.id === id)!, align ? { step: '等待對齊' } : { state: 'done', step: '' });

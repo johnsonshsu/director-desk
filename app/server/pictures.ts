@@ -7,6 +7,7 @@ import { layoutName } from '../shared/page.ts';
 import { GESTURES } from '../stage/figure.js';
 import { shotMs, stageConfig, wordsOf, type StageConfig } from '../shared/timing.ts';
 import type { AiChoice, Project, Shot } from '../shared/types.ts';
+import { picsOf } from '../shared/voices.ts';
 import { MOVIE } from '../stage/page.js';
 import { type Ai, AiError } from './ai.ts';
 import type { Browser, Page } from './browser.ts';
@@ -76,7 +77,7 @@ const SCHEMA = { type: 'object', properties: { code: { type: 'string' } }, requi
 const TYPE: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 /** 試算時要放進沙箱的字體與角色圖片 */
 export async function stageAssets(p: Project, libDir: string) {
-  const fonts = [...new Map(Object.values(p.snapshot.fonts ?? {}).map((f) => [f.id, f])).values()].filter((f) => f.file), pics = [...new Set(p.snapshot.characters.flatMap((c) => c.expressions).map((e) => e.image).filter((x) => x !== undefined))];
+  const fonts = [...new Map(Object.values(p.snapshot.fonts ?? {}).map((f) => [f.id, f])).values()].filter((f) => f.file), pics = picsOf(p.snapshot.characters);
   return {
     fonts: (await Promise.all(fonts.map(async (f) => ({ family: f.family, data: await readFile(inside(libDir, f.file!), 'base64').catch(() => '') })))).filter((f) => f.data),
     images: await Promise.all(pics.map(async (id) => ({ id, type: TYPE[extname(id).toLowerCase()] ?? 'image/png', data: await readFile(inside(join(p.path, 'snapshot'), id), 'base64') }))),

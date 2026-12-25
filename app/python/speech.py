@@ -1,4 +1,4 @@
-"""本機語音：產生人聲（speak）與找出逐字時間（align）。只讀取本機模型，不連網。
+"""本機語音：產生人聲（speak）、依描述設計聲音（design）與找出逐字時間（align）。只讀取本機模型，不連網。
 
 用法：python speech.py 工作檔.json
 進度以一行一個 JSON 輸出到標準輸出，前面加上 @@。
@@ -50,19 +50,44 @@ def load_wav(path, rate=16000):
     return x.astype("float32")
 
 
-def speak(job):
-    import soundfile as sf
+def load_tts(path):
     import torch
 
     if not torch.cuda.is_available():
         raise SystemExit("找不到可用的 NVIDIA 顯示卡，無法使用本機 TTS")
     from qwen_tts import Qwen3TTSModel
 
-    model = Qwen3TTSModel.from_pretrained(job["model"], device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa")
+    return Qwen3TTSModel.from_pretrained(path, device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa")
+
+
+def speak(job):
+    import soundfile as sf
+    import torch
+
+    model, ref = load_tts(job["model"]), job.get("ref")
+    if ref:  # 自己設計的聲音：每個分鏡都照同一段樣本唸，音色才會一致
+        audio, rate = sf.read(ref["wav"], dtype="float32")
+        prompt = model.create_voice_clone_prompt(ref_audio=(audio, rate), ref_text=simplified(ref["text"]))
     for it in job["items"]:
         emit(event="start", id=it["id"])
         torch.manual_seed(it["seed"])
-        wavs, sr = model.generate_custom_voice(text=simplified(it["text"]), language="Chinese", speaker=job["speaker"])
+        text = simplified(it["text"])
+        if ref:
+            wavs, sr = model.generate_voice_clone(text=text, language="Chinese", voice_clone_prompt=prompt)
+        else:
+            wavs, sr = model.generate_custom_voice(text=text, language="Chinese", speaker=job["speaker"])
+        sf.write(it["wav"], wavs[0], sr, subtype="PCM_16")
+        emit(event="done", id=it["id"])
+
+
+def design(job):
+    import soundfile as sf
+    import torch
+
+    model = load_tts(job["model"])
+    for it in job["items"]:
+        torch.manual_seed(it["seed"])
+        wavs, sr = model.generate_voice_design(text=simplified(it["text"]), instruct=simplified(it["instruct"]), language="Chinese")
         sf.write(it["wav"], wavs[0], sr, subtype="PCM_16")
         emit(event="done", id=it["id"])
 
@@ -141,4 +166,4 @@ def align(job):
 
 
 job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-{"speak": speak, "align": align}[job["mode"]](job)
+{"speak": speak, "design": design, "align": align}[job["mode"]](job)

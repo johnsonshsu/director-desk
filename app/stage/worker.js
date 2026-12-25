@@ -68,8 +68,8 @@
       const e = c.expressions.find((y) => y.name === expression); if (!e) throw new Error(`${name} 沒有「${expression}」這個表情。可用的表情：${c.expressions.map((y) => y.name).join('、')}`);
       const want = gestureOf(gesture); if (want === null) throw new Error(`沒有「${gesture}」這個手勢。可用的手勢：${Object.values(GESTURES).join('、')}`); if (show !== undefined) num('kit.person 的 show', show);
       // 分鏡中指定的手勢優先；手伸向畫面中央那一側
-      const set = cfg.gestures?.[name], pose = e.image ? {} : poseAt(now, { name, base: e.base, dur: cfg.dur, speech: cfg.speech?.name === name ? cfg.speech : null, gesture: set ?? want, show: !set || set === want ? show : undefined, side: x > wide / 2 ? -1 : 1 });
-      return `<g transform="translate(${f(x)} ${f(y)}) scale(${scale})">${e.image ? `<image href="img:${esc(e.image)}" x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet"/>` : figure(c.look, e.base, pose)}</g>`;
+      const set = cfg.gestures?.[name], pose = poseAt(now, { name, base: e.base, dur: cfg.dur, speech: cfg.speech?.name === name ? cfg.speech : null, gesture: e.image ? 'none' : set ?? want, show: !set || set === want ? show : undefined, side: x > wide / 2 ? -1 : 1 });
+      return `<g transform="translate(${f(x)} ${f(y)}) scale(${scale})">${e.image ? [e.image, ...overlays(e.moves, pose)].map((i) => `<image href="img:${esc(i)}" x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet"/>`).join('') : figure(c.look, e.base, pose)}</g>`;
     },
     check: (x, y, size, color, progress = 1) => `<g transform="translate(${f(x)} ${f(y)}) scale(${f(size / 40)})"><circle r="20" fill="${color}" opacity="${clamp(progress * 2)}"/><path d="M-9 1L-3 8L10 -7" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${(1 - clamp(progress)).toFixed(3)}"/></g>`,
   }); };

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clock, nextStep, sampleGate, stepDone, stepName, STEPS, totalMs } from '../shared/rules.ts';
 import type { AppState, Bounds, Job, JobInput, MediaTask, Op, Project, StepKey, TaskKind } from '../shared/types.ts';
-import { castDiff, redoCount, voicesOf } from '../shared/voices.ts';
+import { castDiff, castKind, redoCount, voicesOf } from '../shared/voices.ts';
 import { api, link, ProjectCtx, projectPath, libFile, snapFile, useApp, useProject, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, ShotFrame, StyleSample } from './figure.tsx';
 import { JobBar } from './jobs.tsx';
@@ -101,11 +101,15 @@ function Overview() {
 }
 
 /* ---------- 準備：角色、風格、字體 ---------- */
+const KINDS = [['畫風', '扁平插畫', '立體質感，或你自己上傳的圖'], ['換表情、唸旁白', '可以', '可以'], ['眨眼、跟著旁白動嘴', '可以', '內建的 3D 角色可以；自己上傳的要先在「管理角色」補上閉眼與嘴型的圖'], ['手勢（指向、攤手、揮手等）', '可以', '不行'], ['更換髮型、服裝、顏色', '可以，在「管理角色」修改', '不行，要換圖片'], ['適合', '角色常出場、需要講解互動', '重視立體質感、不需要手勢']];
 function PickCharacters() {
   const { state } = useApp(), { p, op } = useProject(), ids = p.snapshot.characters.map((c) => c.id), voices = voicesOf(state.models.speakers, state.cloud.voices);
   return <>
     <Head title="選取角色" desc="選擇這支影片會出場的角色。選用後會複製一份到專案，之後修改全域設定時，由你決定要不要更新。角色說話的分鏡，會用角色指定的聲音唸旁白。"><button className="btn" aria-pressed={p.noCharacters} onClick={() => op({ op: 'pickCharacters', ids: [], none: !p.noCharacters })}>這支影片不使用角色</button><a className="btn" href="#/settings/characters">管理角色</a></Head>
-    <div className="cols c3">{state.library.characters.map((c) => { const on = ids.includes(c.id), view = p.snapshot.characters.find((x) => x.id === c.id) ?? c, diff = on ? castDiff(view, c, voices) : [], redo = on ? redoCount(p, c.id, c.voice) : 0; return <div key={c.id} className="stack sm"><button className="card" aria-pressed={on} onClick={() => op({ op: 'pickCharacters', ids: on ? ids.filter((x) => x !== c.id) : [...ids, c.id], none: false })}><div className="row" style={{ flexWrap: 'nowrap' }}>{view.expressions.slice(0, 3).map((e) => <Portrait key={e.name} c={view} expr={e} src={on ? (f) => snapFile(p.folder, f) : libFile} />)}</div><strong>{view.name}　<span className="muted">{view.role}</span></strong><span className="small muted">{view.desc}</span><CastVoice c={view} voices={voices} /><span className="small">{on ? '已選取' : '點一下選取'}</span></button>
+    <section className="panel stack sm" style={{ marginBottom: 20 }}><h2>2D 和 3D 角色有什麼不同？</h2><p className="small muted">最大的差別是能不能做手勢、換造型。每張角色卡片都有標示類型。</p>
+      <table><thead><tr><th scope="col">比較</th><th scope="col">2D 動畫角色</th><th scope="col">3D 與圖片角色</th></tr></thead><tbody>{KINDS.map(([k, a, b]) => <tr key={k}><th scope="row">{k}</th><td>{a}</td><td>{b}</td></tr>)}</tbody></table>
+      <p className="small muted">兩種可以一起選，但畫風不同，同一支影片建議只用一種。</p></section>
+    <div className="cols c3">{state.library.characters.map((c) => { const on = ids.includes(c.id), view = p.snapshot.characters.find((x) => x.id === c.id) ?? c, diff = on ? castDiff(view, c, voices) : [], redo = on ? redoCount(p, c.id, c.voice) : 0; return <div key={c.id} className="stack sm"><button className="card" aria-pressed={on} onClick={() => op({ op: 'pickCharacters', ids: on ? ids.filter((x) => x !== c.id) : [...ids, c.id], none: false })}><div className="row" style={{ flexWrap: 'nowrap' }}>{view.expressions.slice(0, 3).map((e) => <Portrait key={e.name} c={view} expr={e} src={on ? (f) => snapFile(p.folder, f) : libFile} />)}</div><strong>{view.name}　<span className="muted">{view.role}</span></strong><span className="small"><strong>{castKind(view).name}</strong>：{castKind(view).can}</span><span className="small muted">{view.desc}</span><CastVoice c={view} voices={voices} /><span className="small">{on ? '已選取' : '點一下選取'}</span></button>
       {diff.length > 0 && <div className="note row between"><span className="small">全域設定已改為：{diff.join('、')}。{redo > 0 && `更新後有 ${redo} 段人聲要重做。`}</span><button className="btn sm" onClick={() => op({ op: 'refreshSnapshot', character: c.id }, `已更新「${c.name}」`)}>更新這個角色</button></div>}</div>; })}</div>
     {ids.length > 0 && <p className="small muted" style={{ marginTop: 14 }}>沒有角色出場的分鏡，由第一個選取的角色「{p.snapshot.characters[0].name}」旁白。想換人時，先取消選取，再把要旁白的角色排第一個選。</p>}
     <NextButton to="style" />

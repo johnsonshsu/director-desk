@@ -5,10 +5,10 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { PROJECT_TYPES } from '../shared/rules.ts';
 import { isLayout, motionLines, oldOf, upgradeShot, visualOf } from '../shared/page.ts';
-import { gestureOf, GLASSES, HAIRS, WEARS } from '../stage/figure.js';
+import { gestureOf, GLASSES, HAIRS, MOVES, WEARS } from '../stage/figure.js';
 import { PROJECT_SCHEMA } from '../shared/types.ts';
 import { castVoice, isGender, lookKey } from '../shared/voices.ts';
-import type { Applied, AudioItem, Character, ExportRequest, Font, FontSet, Gesture, Motion, ProjectType, Shot, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
+import type { Applied, AudioItem, Character, ExportRequest, Expression, Font, FontSet, Gesture, Motion, Move, Moves, ProjectType, Shot, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
 import { isVoice } from './azure.ts';
 import { AppError, inside, now, toTrash, writeAtomic } from './files.ts';
 import type { LibraryStore } from './library.ts';
@@ -19,6 +19,8 @@ import { type Files, unzip, zip } from './zip.ts';
 
 export const PARTS: TemplatePart[] = ['style', 'fonts', 'characters', 'bounds', 'structure', 'animations', 'audio'];
 export const MAX_BYTES = 300e6;
+/** 表情用到的每一張圖都換成新的檔名 */
+const eachPic = async (e: Expression, f: (name: string) => Promise<string>): Promise<Expression> => (!e.image ? e : { ...e, image: await f(e.image), ...(e.moves && { moves: Object.fromEntries(await Promise.all(Object.entries(e.moves).map(async ([k, v]) => [k, await f(v)]))) as Moves }) });
 const ALLOW = /^(template\.json|files\/[a-f0-9]{64}\.(png|jpe?g|webp|svg|ttf|otf|mp3|wav|m4a|ogg|flac)|animations\/\d{3}\.js)$/, MAX_CODE = 100000;
 const BUILTIN = Object.keys(PROJECT_TYPES) as ProjectType[], NAMES: Record<string, string> = { 1: '專業知識教學', 2: '工作宣導片', 3: '系統操作教學片' };
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
@@ -54,7 +56,7 @@ export function cleanTemplate(input: unknown, files: Files): { t: Template; file
   const style = (v: unknown): Style => { const s = obj(v, '風格'), p = obj(s.palette, '風格'), c = (k: string) => color(p[k], '風格'), x = (k: string) => str(s[k] ?? '', '風格'); return { id: str(s.id ?? '', '風格', 60), name: need(s.name, '風格名稱', 60), use: x('use'), palette: { main: c('main'), light: c('light'), deep: c('deep'), paper: c('paper'), accent: c('accent'), ink: c('ink'), good: c('good'), bad: c('bad') }, look: x('look'), light: x('light'), camera: x('camera'), transition: x('transition'), rhythm: x('rhythm'), forbid: x('forbid') }; };
   const font = (v: unknown): Font => { const f = obj(v, '字體'), family = need(f.family, '字體名稱'), at = file(f.file, 'font', '字體'); if (!/^[\p{L}\p{N} ._-]+$/u.test(family)) wrong('字體名稱'); return { id: str(f.id ?? '', '字體', 60), name: need(f.name, '字體名稱'), family, license: str(f.license ?? '', '字體授權'), ...(at && { file: at }) }; };
   const character = (v: unknown): Character => {
-    const c = obj(v, '角色'), l = obj(c.look, '角色'), k = (n: string) => color(l[n], '角色'), say = voice(c.voice), gender = isGender(c.gender) ? c.gender : undefined, L = arr(c.expressions, '角色表情', 40).map((e) => { const y = obj(e, '角色表情'), image = file(y.image, 'image', '角色圖片'); return { name: need(y.name, '表情名稱', 40), base: str(y.base ?? '平常', '表情', 40), ...(image && { image }) }; });
+    const c = obj(v, '角色'), l = obj(c.look, '角色'), k = (n: string) => color(l[n], '角色'), say = voice(c.voice), gender = isGender(c.gender) ? c.gender : undefined, L = arr(c.expressions, '角色表情', 40).map((e) => { const y = obj(e, '角色表情'), image = file(y.image, 'image', '角色圖片'); return { name: need(y.name, '表情名稱', 40), base: str(y.base ?? '平常', '表情', 40), ...(image && { image }), ...(image && y.moves && { moves: Object.fromEntries((Object.keys(MOVES) as Move[]).flatMap((k) => { const m = file(obj(y.moves, '角色圖片')[k], 'image', '角色圖片'); return m ? [[k, m]] : []; })) }) }; });
     if (!L.length) wrong('角色沒有表情');
     const pick = (n: string, all: object) => (typeof l[n] === 'string' && Object.hasOwn(all, l[n]) ? { [n]: l[n] } : {});
     return { id: need(c.id, '角色', 60), name: need(c.name, '角色名稱', 60), role: str(c.role ?? '', '角色'), desc: str(c.desc ?? '', '角色'), forbid: str(c.forbid ?? '', '角色'), look: { skin: k('skin'), hair: k('hair'), coat: k('coat'), shirt: k('shirt'), long: l.long === true, ...pick('style', HAIRS), ...pick('wear', WEARS), ...pick('glasses', GLASSES), ...(typeof l.lash === 'boolean' && { lash: l.lash }) }, expressions: L, ...(gender && { gender }), ...(say && { voice: say }) };
@@ -150,7 +152,7 @@ export class Templates {
       }
       t.fonts = F;
     }
-    if (on('characters')) { if (p.noCharacters) t.noCharacters = true; t.characters = await Promise.all(n.characters.map(async (c) => ({ ...c, expressions: await Promise.all(c.expressions.map(async (e) => (e.image ? { ...e, image: await add(inside(p.path, 'snapshot', e.image), `角色「${c.name}」`) } : e))) }))); }
+    if (on('characters')) { if (p.noCharacters) t.noCharacters = true; t.characters = await Promise.all(n.characters.map(async (c) => ({ ...c, expressions: await Promise.all(c.expressions.map(async (e) => eachPic(e, (f) => add(inside(p.path, 'snapshot', f), `角色「${c.name}」`)))) }))); }
     if (on('bounds')) t.bounds = p.bounds;
     const anim = new Map<string, number>();
     if (on('animations')) {
@@ -200,10 +202,10 @@ export class Templates {
     if (on('characters') && t.characters) {
       set.characters = []; set.castOf = {};
       for (const c of t.characters) {
-        // 圖片以內容比對，因為每台電腦存放的檔名不同；範本沒有指定性別或聲音時不比對，沿用這台電腦的設定
-        const key = (x: Character, img: string[]) => hash([x.role, x.desc, x.forbid, lookKey(x.look), c.gender && x.gender, c.voice && [x.voice?.source, x.voice?.speaker], x.expressions.map((e, i) => [e.name, e.base, img[i]])]), want = key(c, c.expressions.map((e) => e.image?.slice(6, 70) ?? ''));
-        let hit: Character | undefined; for (const x of L.characters) if (key(x, await Promise.all(x.expressions.map((e) => sum(e.image)))) === want && (!hit || x.name === c.name)) hit = x;
-        if (!hit) { hit = { ...c, voice: c.voice ?? castVoice(c.gender), id: id(), name: fresh(L.characters.map((x) => x.name), c.name), expressions: await Promise.all(c.expressions.map(async (e) => (e.image ? { ...e, image: await put(e.image) } : e))) }; L.characters.push(hit); changed = true; }
+        // 圖片以內容比對，因為每台電腦存放的檔名不同；範本沒有指定性別或聲音時不比對，沿用這台電腦的設定；眨眼與嘴型的圖也一樣
+        const moving = c.expressions.some((e) => e.moves), key = (x: Character, img: (string | string[])[]) => hash([x.role, x.desc, x.forbid, lookKey(x.look), c.gender && x.gender, c.voice && [x.voice?.source, x.voice?.speaker], x.expressions.map((e, i) => [e.name, e.base, img[i]])]), mark = (e: Expression, f: (n?: string) => Promise<string> | string) => Promise.all([f(e.image), ...(moving ? (Object.keys(MOVES) as Move[]).map((k) => f(e.moves?.[k])) : [])]), want = key(c, await Promise.all(c.expressions.map((e) => mark(e, (n) => n?.slice(6, 70) ?? ''))));
+        let hit: Character | undefined; for (const x of L.characters) if (key(x, await Promise.all(x.expressions.map((e) => mark(e, sum)))) === want && (!hit || x.name === c.name)) hit = x;
+        if (!hit) { hit = { ...c, voice: c.voice ?? castVoice(c.gender), id: id(), name: fresh(L.characters.map((x) => x.name), c.name), expressions: await Promise.all(c.expressions.map(async (e) => eachPic(e, put))) }; L.characters.push(hit); changed = true; }
         set.castOf[c.id] = hit.id; if (!set.characters.some((x) => x.id === hit!.id)) set.characters.push(structuredClone(hit));
       }
     }

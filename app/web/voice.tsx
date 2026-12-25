@@ -4,17 +4,20 @@ import { durationOf, hasPicture } from '../shared/rules.ts';
 import { ALIGN_NAMES, alignState, anchorsOf, captionsOf, charTimes, checkMarks, cuesOf, LEAD, stageConfig, wordsOf } from '../shared/timing.ts';
 import type { Anchor, AppState, Gender, Project, ProjectSummary, VoiceChoice } from '../shared/types.ts';
 import { api, go, link, projectPath, shotFile, snapFile, useApp } from './api.ts';
-import { hasSpeaker } from '../shared/voices.ts';
+import { hasSpeaker, voiceGroups, type VoiceInfo, voiceName, voicesOf } from '../shared/voices.ts';
+import { Designed, usePlayer } from './design.tsx';
 import { ShotFrame } from './figure.tsx';
-import { audioContext, loadVoice, PlayIcon, type StageLink, StageView, useLatest } from './stage.tsx';
+import { loadVoice, PlayIcon, type StageLink, StageView, useLatest } from './stage.tsx';
 import { Dialog, Empty, Field, Head } from './ui.tsx';
 
 const hasModel = (s: AppState, k: 'tts' | 'asr') => s.models.models.some((m) => m.kind === k && m.ready);
-const hasEngine = (s: AppState, e: 'python' | 'chrome') => s.models.models.some((m) => m.kind === 'tts' && m.engine === e && m.ready);
+const hasEngine = (s: AppState, e: 'python' | 'chrome' | 'design') => s.models.models.some((m) => m.kind === 'tts' && m.engine === e && m.ready);
+/** 依口音、本機或雲端分組的選項 */
+const VoiceOptions = ({ list, value, text }: { list: VoiceInfo[]; value(x: VoiceInfo): string; text(x: VoiceInfo): string }) => voiceGroups(list).map((g) => <optgroup key={g.name} label={g.name}>{g.voices.map((x) => <option key={value(x)} value={value(x)}>{text(x)}</option>)}</optgroup>);
 /** gender 有值時是角色的聲音，只列出相符的；沒有值時是預設人聲 */
 export function VoiceSelect({ value, onChange, gender }: { value: VoiceChoice | undefined; onChange(v: VoiceChoice | undefined): void; gender?: Gender }) {
-  const { state } = useApp(), v = value ? (value.source === 'record' ? 'record' : `${value.source}:${value.speaker}`) : '', fits = (x: { gender: Gender }) => !gender || gender === 'any' || x.gender === gender, cloud = (state.cloud.keyTail ? state.cloud.voices : []).filter(fits), local = state.models.speakers.filter(fits), known = !v || v === 'record' || local.some((x) => v === `local:${x.id}`) || cloud.some((x) => v === `cloud:${x.id}`);
-  return <select value={v} onChange={(e) => { const t = e.target.value, i = t.indexOf(':'), source = i < 0 ? t : t.slice(0, i), speaker = i < 0 ? '' : t.slice(i + 1); onChange(source ? { source: source as VoiceChoice['source'], speaker } : undefined); }}>{!v && <option value="">請選擇聲音來源</option>}<option value="record">自己錄音</option>{local.map((x) => <option key={x.id} value={`local:${x.id}`}>本機 TTS：{x.name ?? x.id}（{x.note}{hasSpeaker(state.models, x.id) ? '' : '，未安裝'}）</option>)}{cloud.map((x) => <option key={x.id} value={`cloud:${x.id}`}>Azure：{x.name}（{x.note}）</option>)}{!known && <option value={v}>{value!.source === 'cloud' ? 'Azure：' : ''}{value!.speaker}（目前無法使用）</option>}</select>;
+  const { state } = useApp(), all = voicesOf(state.models.speakers, state.cloud.voices), id = (x: VoiceInfo) => `${x.source}:${x.id}`, v = value ? (value.source === 'record' ? 'record' : `${value.source}:${value.speaker}`) : '', list = all.filter((x) => (x.source === 'local' || state.cloud.keyTail) && (!gender || gender === 'any' || x.gender === gender)), known = !v || v === 'record' || list.some((x) => v === id(x));
+  return <select value={v} onChange={(e) => { const t = e.target.value, i = t.indexOf(':'), source = i < 0 ? t : t.slice(0, i), speaker = i < 0 ? '' : t.slice(i + 1); onChange(source ? { source: source as VoiceChoice['source'], speaker } : undefined); }}>{!v && <option value="">請選擇聲音來源</option>}<option value="record">自己錄音</option><VoiceOptions list={list} value={id} text={(x) => `${voiceName({ source: x.source, speaker: x.id }, all)}${x.source === 'local' && !hasSpeaker(state.models, x.id) ? '－未安裝' : ''}`} />{!known && <option value={v}>{voiceName(value!, all)}－目前無法使用</option>}</select>;
 }
 
 export function VoicePage({ rest }: { rest: string[] }) { return rest[0] === 'align' && rest[1] && rest[2] ? <AlignLoader key={rest.join('/')} folder={rest[1]} id={rest[2]} from={rest[3]} /> : <Sources />; }
@@ -29,8 +32,9 @@ function Sources() {
     <div className="stack lg">
       <section className="panel"><table><thead><tr><th>來源</th><th>需要</th><th>狀態</th></tr></thead><tbody>
         {row('自己錄音', '在樣片頁直接錄，或匯入聲音檔', '麥克風', 'ok', '可以使用')}
-        {([['BreezyVoice', '台灣口音，可以用注音指定破音字', '模型與支援 WebGPU 的顯示卡', 'chrome'], ['Qwen3-TTS', '多種音色，普通話口音', '模型與 NVIDIA 顯示卡', 'python']] as const).map(([n, d, need, e]) => <Fragment key={e}>{row(`本機 TTS（${n}）`, `在自己的電腦產生人聲，旁白不會送出。${d}`, need, hasEngine(state, e) ? 'ok' : 'none', <>{hasEngine(state, e) ? '可以使用' : '未安裝'}　<a href="#/settings/models">模型管理</a></>)}</Fragment>)}
-        {row('雲端 TTS（Azure Speech）', '旁白文字會送到 Microsoft Azure 產生人聲，依用量計費', '網路與 Azure 金鑰', c.state, c.state === 'ok' ? '可以使用' : c.detail)}</tbody></table></section>
+        {([['BreezyVoice', '台灣口音，可以用注音指定破音字', '模型與支援 WebGPU 的顯示卡', 'chrome'], ['Qwen3-TTS', '多種音色，普通話口音', '模型與 NVIDIA 顯示卡', 'python'], ['Qwen3-TTS 聲音設計', '用文字描述設計自己的聲音', '模型與 NVIDIA 顯示卡', 'design']] as const).map(([n, d, need, e]) => <Fragment key={e}>{row(`本機 TTS（${n}）`, `在自己的電腦產生人聲，旁白不會送出。${d}`, need, hasEngine(state, e) ? 'ok' : 'none', <>{hasEngine(state, e) ? '可以使用' : '未安裝'}　<a href="#/settings/models">模型管理</a></>)}</Fragment>)}
+        {row('雲端 TTS（Azure Speech）', '台灣口音與普通話，可以用注音指定破音字。旁白文字會送到 Microsoft Azure 產生人聲，依用量計費', '網路與 Azure 金鑰', c.state, c.state === 'ok' ? '可以使用' : c.detail)}</tbody></table></section>
+      <Designed />
       <CloudPanel />
       <section className="panel stack" style={{ maxWidth: 560 }}><Field label="預設人聲" hint={V.source === 'local' && !hasSpeaker(state.models, V.speaker) ? <span className="err">這個聲音還沒安裝，目前無法產生。請到<a href="#/settings/models">模型管理</a>下載，或選擇其他聲音。</span> : state.settings.voice.source === 'cloud' && !c.keyTail ? <span className="err">Azure 還沒設定金鑰，目前無法產生。</span> : '用在沒有選用角色的專案。角色的聲音請到「角色」指定。'}><VoiceSelect value={state.settings.voice} onChange={(voice) => attempt(async () => { setState(await api('PATCH', 'settings', { voice })); toast('已儲存'); })} /></Field></section>
       <section className="panel stack"><div className="row between"><div className="grow"><h2>手動對齊旁白</h2><p className="small muted">邊聽邊標出詞開始的時間，讓動畫跟上聲音。不需要安裝任何模型。</p></div>{!!list?.length && <label className="field" style={{ width: 300 }}><span>專案</span><select value={folder} onChange={(e) => setFolder(e.target.value)}>{list.map((x) => <option key={x.folder} value={x.folder}>{x.name}</option>)}</select></label>}</div>
@@ -40,18 +44,12 @@ function Sources() {
 
 /* ---------- 雲端 TTS ---------- */
 function CloudPanel() {
-  const { state, setState, attempt, toast } = useApp(), c = state.cloud, [key, setKey] = useState(''), [region, setRegion] = useState(c.region), [busy, setBusy] = useState(''), [voice, setVoice] = useState(''), playing = useRef<AudioBufferSourceNode | null>(null);
+  const { state, setState, attempt, toast } = useApp(), c = state.cloud, [key, setKey] = useState(''), [region, setRegion] = useState(c.region), [busy, setBusy] = useState(''), [voice, setVoice] = useState(''), P = usePlayer();
   const run = (id: string, fn: () => Promise<AppState>) => attempt(async () => { setBusy(id); try { const s = await fn(); setState(s); return s.cloud; } finally { setBusy(''); } });
-  const stop = () => { try { playing.current?.stop(); } catch { /* 已停止 */ } playing.current = null; };
-  useEffect(() => stop, []);
   const pick = c.voices.find((x) => x.id === voice) ?? c.voices[0], same = region.trim() === c.region;
   const listen = () => attempt(async () => {
-    stop(); setBusy('listen');
-    try {
-      const ac = audioContext(); await ac.resume();
-      const { wav } = await api<{ wav: string }>('POST', 'cloud/preview', { voice: pick.id }), n = ac.createBufferSource();
-      n.buffer = await ac.decodeAudioData(Uint8Array.from(atob(wav), (x) => x.charCodeAt(0)).buffer); n.connect(ac.destination); n.start(); playing.current = n;
-    } finally { setBusy(''); }
+    P.stop(); setBusy('listen');
+    try { await P.play(pick.id, (await api<{ wav: string }>('POST', 'cloud/preview', { voice: pick.id })).wav); } finally { setBusy(''); }
   });
   return <section className="panel stack">
     <div className="row between"><div className="grow"><h2>Azure Speech 連線</h2><p className="small muted">在 Azure 入口網站建立「語音服務」資源後，到「金鑰與端點」複製金鑰與區域。金鑰存入 Windows 認證管理員，只會送到 Azure。</p></div>{c.keyTail && <button className="btn sm" disabled={!!busy} onClick={() => run('check', () => api('POST', 'cloud/check'))}>{busy === 'check' && <span className="spin" />}重新檢查</button>}</div>
@@ -61,7 +59,7 @@ function CloudPanel() {
       <div className="row"><button className="btn pri" disabled={!!busy || !region.trim() || (!key.trim() && (!c.keyTail || same))}>{busy === 'save' && <span className="spin" />}儲存並連線</button>{c.keyTail && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => run('delete', () => api('DELETE', 'cloud')).then((r) => { if (r) toast('金鑰已從這台電腦刪除；要停用請到 Azure 網站'); })}>刪除金鑰</button>}</div>
     </form>
     {c.keyTail && c.state !== 'ok' && c.state !== 'checking' && <p className="err" role="alert">{c.detail}</p>}
-    {c.state === 'ok' && pick && <div className="cloud"><Field label="試聽音色" hint="每個音色第一次試聽約用 80 字元的額度"><select value={pick.id} onChange={(e) => { stop(); setVoice(e.target.value); }}>{c.voices.map((x) => <option key={x.id} value={x.id}>{x.name}（{x.note}）</option>)}</select></Field><div className="row"><button className="btn" disabled={!!busy} onClick={listen}>{busy === 'listen' ? <span className="spin" /> : <PlayIcon on={false} />}試聽</button></div></div>}
+    {c.state === 'ok' && pick && <div className="cloud"><Field label="試聽音色" hint="每個音色第一次試聽約用 80 字元的額度"><select value={pick.id} onChange={(e) => { P.stop(); setVoice(e.target.value); }}><VoiceOptions list={voicesOf([], c.voices)} value={(x) => x.id} text={(x) => `${x.name}（${x.note}）`} /></select></Field><div className="row"><button className="btn" disabled={!!busy} onClick={listen}>{busy === 'listen' ? <span className="spin" /> : <PlayIcon on={false} />}試聽</button></div></div>}
   </section>;
 }
 

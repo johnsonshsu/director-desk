@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { patchOf, patchProblem } from '../shared/patch.ts';
 import { castProblem, castVoice, GENDERS, voiceClash, type VoiceInfo, voiceName, voicesOf } from '../shared/voices.ts';
 import { effortName, effortOf } from '../shared/rules.ts';
-import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, Gender, Glasses, HairStyle, LibraryKind, Look, Palette, ProviderId, Style, Wear } from '../shared/types.ts';
-import { fullLook, GLASSES, HAIRS, WEARS } from '../stage/figure.js';
+import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, Gender, Glasses, HairStyle, LibraryKind, Look, Move, Moves, Palette, ProviderId, Style, Wear } from '../shared/types.ts';
+import { fullLook, GLASSES, HAIRS, MOVES, WEARS } from '../stage/figure.js';
 import { api, libFile, useApp, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, StyleSample } from './figure.tsx';
 import { STATE_NAMES } from './main.tsx';
@@ -80,8 +81,29 @@ export function CastVoice({ c, voices }: { c: Character; voices: VoiceInfo[] }) 
 /** 新增角色時，選了性別就先換成相稱的造型；自己改過造型後不再更換 */
 const TYPICAL: Record<'male' | 'female', Partial<Look>> = { male: { style: 'short', long: false, wear: 'suit', glasses: undefined, lash: false }, female: { style: 'bob', long: true, wear: 'cardigan', glasses: undefined, lash: true } };
 const options = (all: Record<string, string>) => Object.entries(all).map(([v, t]) => <option key={v} value={v}>{t}</option>);
+/** 選一張閉眼或張嘴的圖，只取出和原圖不同的部分並上傳 */
+async function uploadMove(image: string, picked: File): Promise<string> {
+  const open = async (url: string) => { const i = new Image(); i.src = url; await i.decode().catch(() => { throw new Error('這個檔案不是可以讀取的圖片'); }); if (!i.naturalWidth) throw new Error('這張圖沒有標明大小，請改用 PNG 或 WebP'); return i; };
+  const url = URL.createObjectURL(picked);
+  try {
+    const [a, b] = [await open(libFile(image)), await open(url)]; if (Math.abs((a.naturalWidth / a.naturalHeight) * (b.naturalHeight / b.naturalWidth) - 1) > 0.01) throw new Error('長寬比例和原本的圖不同。請從原圖修改，不要裁切');
+    const k = Math.min(1, 1600 / Math.max(a.naturalWidth, a.naturalHeight)), w = Math.round(a.naturalWidth * k), h = Math.round(a.naturalHeight * k), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d', { willReadFrequently: true })!, read = (i: HTMLImageElement) => { g.clearRect(0, 0, w, h); g.drawImage(i, 0, 0, w, h); return g.getImageData(0, 0, w, h).data; };
+    const p = patchOf(read(a), read(b), w, h), bad = patchProblem(p.share); if (bad) throw new Error(bad);
+    g.putImageData(new ImageData(p.data, w, h), 0, 0);
+    const blob = await new Promise<Blob | null>((ok) => cv.toBlob(ok, 'image/webp', 0.92)); if (!blob) throw new Error('圖片處理失敗，請再試一次');
+    return (await api<{ file: string }>('POST', 'upload/image?name=move.webp', blob)).file;
+  } finally { URL.revokeObjectURL(url); }
+}
+/** 用圖片的表情：補上閉眼與嘴型的圖 */
+function MoveSlots({ image, moves = {}, name, onChange }: { image: string; moves?: Moves; name: string; onChange(m?: Moves): void }) {
+  const { attempt } = useApp(), n = Object.keys(moves).length, put = (k: Move, file?: string) => { const { [k]: _, ...rest } = moves, next = file ? { ...rest, [k]: file } : rest; onChange(Object.keys(next).length ? next : undefined); };
+  return <details className="more"><summary className="small">眨眼與嘴型{n > 0 && `（${n}）`}</summary><div className="stack sm">{(Object.entries(MOVES) as [Move, string][]).map(([k, t]) => <div key={k} className="row between small"><span>{t}</span><span className="row">
+    <button type="button" className="btn sm" aria-label={`${name}：${moves[k] ? '更換' : '加上'}${t}的圖`} onClick={async () => { const [f] = await pickFile('.png,.webp,.jpg,.jpeg'); if (f) await attempt(async () => put(k, await uploadMove(image, f))); }}>{moves[k] ? '更換' : '加上'}</button>
+    {moves[k] && <button type="button" className="btn sm ghost" aria-label={`${name}：移除${t}的圖`} onClick={() => put(k)}>移除</button>}</span></div>)}</div></details>;
+}
 function CharacterDialog({ value, save, onClose }: { value: Character; save(c: Character): Promise<unknown>; onClose(): void }) {
-  const { state, attempt } = useApp(), [c, setC] = useState(value), [bad, setBad] = useState(''), [styled, setStyled] = useState(!!value.name), voices = voicesOf(state.models.speakers, state.cloud.voices), [note, setNote] = useState(() => (value.voice ? voiceClash(value, value.voice, voices) : ''));
+  const { state, attempt } = useApp(), [c, setC] = useState(value), [bad, setBad] = useState(''), [styled, setStyled] = useState(!!value.name), voices = voicesOf(state.models.speakers, state.cloud.voices), [play, setPlay] = useState(-1), [note, setNote] = useState(() => (value.voice ? voiceClash(value, value.voice, voices) : ''));
   /** 還沒有聲音，或換性別後聲音不相符時，自動選用相符的預設聲音 */
   const pickGender = (gender: Gender) => { const clash = voiceClash({ name: c.name.trim() || '這個角色', gender }, c.voice, voices); const next = clash || !c.voice ? castVoice(gender) : c.voice; setC({ ...c, gender, voice: next, ...(!styled && gender !== 'any' && { look: { ...c.look, ...TYPICAL[gender] } }) }); setNote(clash && `${clash}，已改用「${voiceName(next!, voices)}」`); setBad(''); };
   const set = (v: Partial<Character>) => setC({ ...c, ...v }), k = fullLook(c.look), look = (v: Partial<Look>) => { setStyled(true); set({ look: { ...k, ...v } }); }, expr = (i: number, v: object) => set({ expressions: c.expressions.map((e, k) => (k === i ? { ...e, ...v } : e)) });
@@ -100,12 +122,13 @@ function CharacterDialog({ value, save, onClose }: { value: Character; save(c: C
       <fieldset><legend>內建造型（有匯入圖片的表情不使用）</legend><div className="looks"><Portrait c={c} expr={{ name: '預覽', base: '平常' }} src={libFile} /><div className="stack">
         <div className="cols c3"><Field label="髮型"><select value={k.style} onChange={(e) => { const style = e.target.value as HairStyle; look({ style, long: style === 'bob' || style === 'long' }); }}>{options(HAIRS)}</select></Field><Field label="服裝"><select value={k.wear} onChange={(e) => look({ wear: e.target.value as Wear })}>{options(WEARS)}</select></Field><Field label="眼鏡"><select value={k.glasses ?? ''} onChange={(e) => look({ glasses: (e.target.value || undefined) as Glasses | undefined })}><option value="">不戴</option>{options(GLASSES)}</select></Field></div>
         <div className="row" style={{ gap: 16 }}>{([['skin', '膚色'], ['hair', '頭髮'], ['coat', '上衣或外套'], ['shirt', '內搭或配色']] as const).map(([n, t]) => <label key={n} className="row small"><input type="color" value={c.look[n]} onChange={(e) => look({ [n]: e.target.value })} />{t}</label>)}<label className="check"><input type="checkbox" checked={k.lash} onChange={(e) => look({ lash: e.target.checked })} />睫毛</label></div></div></div></fieldset>
-      <fieldset><legend>表情</legend><div className="exp" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))' }}>{c.expressions.map((e, i) => (
-        <div key={i} className="stack sm"><Portrait c={c} expr={e} src={libFile} />
+      <fieldset><legend>表情</legend><p className="small muted">用圖片的表情，可以在「眨眼與嘴型」補上同一張圖的閉眼、張嘴版本，成片中就會眨眼、跟著旁白動嘴。請從原圖修改，只改眼睛或嘴巴；至少加上「閉眼」與「嘴巴張開」，其餘可以不加。</p><div className="exp" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))' }}>{c.expressions.map((e, i) => (
+        <div key={i} className="stack sm"><Portrait c={c} expr={e} src={libFile} play={play === i} />
           <input type="text" aria-label="表情名稱" value={e.name} onChange={(x) => expr(i, { name: x.target.value })} />
           {!e.image && <select aria-label="內建五官" value={e.base} onChange={(x) => expr(i, { base: x.target.value })}>{BASES.map((b) => <option key={b}>{b}</option>)}</select>}
-          <div className="row"><button type="button" className="btn sm" onClick={async () => { const [f] = await pickFile('.png,.webp,.svg,.jpg,.jpeg'); if (f) await attempt(async () => expr(i, { image: (await api<{ file: string }>('POST', `upload/image?name=${encodeURIComponent(f.name)}`, f)).file })); }}>{e.image ? '換圖片' : '匯入圖片'}</button>
-            {e.image ? <button type="button" className="btn sm ghost" onClick={() => expr(i, { image: undefined })}>用內建</button> : c.expressions.length > 1 && <button type="button" className="btn sm ghost" onClick={() => set({ expressions: c.expressions.filter((_, k) => k !== i) })}>移除</button>}</div>
+          <div className="row"><button type="button" className="btn sm" onClick={async () => { const [f] = await pickFile('.png,.webp,.svg,.jpg,.jpeg'); if (f) await attempt(async () => expr(i, { image: (await api<{ file: string }>('POST', `upload/image?name=${encodeURIComponent(f.name)}`, f)).file, moves: undefined })); }}>{e.image ? '換圖片' : '匯入圖片'}</button>
+            {e.image ? <button type="button" className="btn sm ghost" onClick={() => expr(i, { image: undefined, moves: undefined })}>用內建</button> : c.expressions.length > 1 && <button type="button" className="btn sm ghost" onClick={() => set({ expressions: c.expressions.filter((_, k) => k !== i) })}>移除</button>}{e.image && e.moves && <button type="button" className="btn sm" aria-pressed={play === i} onClick={() => setPlay(play === i ? -1 : i)}>{play === i ? '停止' : '試看'}</button>}</div>
+          {e.image && <MoveSlots image={e.image} moves={e.moves} name={e.name} onChange={(moves) => expr(i, { moves })} />}
         </div>))}<button type="button" className="btn" style={{ minHeight: 112 }} onClick={() => set({ expressions: [...c.expressions, { name: '', base: '平常' }] })}>新增表情</button></div></fieldset>
       {bad && <p className="err" role="alert">{bad}</p>}
     </Dialog>

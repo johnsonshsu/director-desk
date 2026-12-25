@@ -1,6 +1,6 @@
 // 雲端 TTS：Azure Speech。訊息格式依照微軟公開的 Speech SDK（MIT），用 WebSocket 才能在免費層拿到逐字時間
 import { randomUUID } from 'node:crypto';
-import { applyReadings } from '../shared/readings.ts';
+import { applyReadings, pinyinOf } from '../shared/readings.ts';
 import type { Anchor, CloudState, Reading } from '../shared/types.ts';
 import type { Credentials } from './credentials.ts';
 import { AppError, now } from './files.ts';
@@ -8,19 +8,35 @@ import { AppError, now } from './files.ts';
 const KEY = 'azure-speech', RATE = 48000, HEADER = 'Ocp-Apim-Subscription-Key';
 /** 還沒連線時先列出的標準音色；連線後改用這個區域實際提供的清單 */
 const STANDARD: CloudState['voices'] = [
-  { id: 'zh-TW-HsiaoChenNeural', name: '曉臻', note: '女聲', gender: 'female' },
-  { id: 'zh-TW-HsiaoYuNeural', name: '曉雨', note: '女聲', gender: 'female' },
-  { id: 'zh-TW-YunJheNeural', name: '雲哲', note: '男聲', gender: 'male' },
+  { id: 'zh-TW-HsiaoChenNeural', name: '曉臻', note: '女聲', gender: 'female', accent: 'tw' },
+  { id: 'zh-TW-HsiaoYuNeural', name: '曉雨', note: '女聲', gender: 'female', accent: 'tw' },
+  { id: 'zh-TW-YunJheNeural', name: '雲哲', note: '男聲', gender: 'male', accent: 'tw' },
+  { id: 'zh-CN-XiaoxiaoNeural', name: '曉曉', note: '普通話女聲，溫暖', gender: 'female', accent: 'cn' },
+  { id: 'zh-CN-XiaoyiNeural', name: '曉伊', note: '普通話女聲，活潑', gender: 'female', accent: 'cn' },
+  { id: 'zh-CN-YunxiNeural', name: '雲希', note: '普通話男聲，年輕', gender: 'male', accent: 'cn' },
+  { id: 'zh-CN-YunyangNeural', name: '雲揚', note: '普通話男聲，專業播報', gender: 'male', accent: 'cn' },
+  { id: 'zh-CN-YunjianNeural', name: '雲健', note: '普通話男聲，熱情', gender: 'male', accent: 'cn' },
 ];
-export const isVoice = (id: string) => /^zh-TW-[\w:-]{1,60}$/.test(id);
+/** 台灣國語與普通話 */
+export const isVoice = (id: string) => /^zh-(?:TW|CN)-[\w:-]{1,60}$/.test(id);
+const localeOf = (id: string) => (id.startsWith('zh-CN-') ? 'zh-CN' : 'zh-TW');
+/** Azure 用簡體標示普通話音色，只轉換名稱會用到的字 */
+const TRAD: Record<string, string> = Object.fromEntries([...'晓曉云雲梦夢双雙颜顏枫楓杰傑扬揚泽澤语語'].reduce<[string, string][]>((L, c, i, a) => (i % 2 ? L : [...L, [c, a[i + 1]]]), []));
+/** Azure 提供的音色特色；沒有對應中文的不顯示 */
+const TRAITS: Record<string, string> = { warm: '溫暖', cheerful: '開朗', friendly: '親切', confident: '自信', gentle: '溫和', professional: '專業', casual: '輕鬆', lively: '活潑', calm: '沉穩', bright: '明亮', clear: '清晰', deep: '低沉', positive: '正向', animated: '生動', passion: '熱情', passionate: '熱情', reliable: '可靠', sunshine: '陽光', upbeat: '有活力', crisp: '清脆', pleasant: '悅耳', caring: '關懷', mature: '成熟', young: '年輕', formal: '正式', soft: '柔和', cute: '可愛', authentic: '真誠' };
+function voiceOf(v: any): CloudState['voices'][number] {
+  const id = String(v.ShortName), cn = localeOf(id) === 'zh-CN', male = v.Gender === 'Male', tags = v.VoiceTag?.VoicePersonalities, traits = Array.isArray(tags) ? [...new Set(tags.map((x) => TRAITS[String(x).toLowerCase()]).filter(Boolean))].slice(0, 2) : [];
+  const known = STANDARD.find((x) => x.id === id)?.note, note = known ?? `${cn ? '普通話' : ''}${male ? '男聲' : '女聲'}${traits.length ? `，${traits.join('、')}` : ''}`;
+  return { id, name: String(v.LocalName || v.DisplayName).slice(0, 40).replace(/\p{Script=Han}/gu, (c) => (cn && TRAD[c]) || c), gender: male ? 'male' : 'female', accent: cn ? 'cn' : 'tw', note: `${note}${id.includes(':') ? '・HD，單價較高' : ''}` };
+}
 const PREVIEW = '你好，這是導演台的旁白試聽。我們會用 AI 把複雜的觀念，變成容易看懂的影片。';
 
 const LETTER = /[\p{L}\p{N}]/u;
 const escapeXml = (s: string) => s.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const unescapeXml = (s: string) => s.replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|lt|gt|quot|apos));/gi, (_, d, h, n) => (n ? ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[n.toLowerCase()] : String.fromCodePoint(d ? Number(d) : parseInt(h, 16))));
 
-/** 注音的格式是微軟自訂的 sapi，每個字以空格分開 */
-const markup = (text: string, readings: Reading[]) => applyReadings(text, readings).map((x) => (x.zhuyin ? `<phoneme alphabet="sapi" ph="${x.zhuyin}">${escapeXml(x.text)}</phoneme>` : escapeXml(x.text))).join('');
+/** 微軟自訂的 sapi 格式，每個字以空格分開：台灣國語用注音，普通話用拼音加聲調數字 */
+const markup = (text: string, readings: Reading[], voice: string) => applyReadings(text, readings).map((x) => (x.zhuyin ? `<phoneme alphabet="sapi" ph="${localeOf(voice) === 'zh-CN' ? pinyinOf(x.zhuyin) : x.zhuyin}">${escapeXml(x.text)}</phoneme>` : escapeXml(x.text))).join('');
 
 export interface Boundary { text: string; at: number; ms: number }
 /** 把服務回報的詞對回旁白，換算成每個字的時間；詞內依字數平均分配 */
@@ -73,8 +89,9 @@ export class Azure {
       else if (r.status === 429) set('quota', '已達用量上限，請稍後再試');
       else if (!r.ok) set('down', `Azure 回應錯誤（${r.status}），請稍後再試`);
       else {
-        const L = ((await r.json()) as any[]).filter((v) => v.Locale === 'zh-TW' && isVoice(v.ShortName)).map((v) => ({ id: String(v.ShortName), name: String(v.LocalName || v.DisplayName).slice(0, 40), gender: v.Gender === 'Male' ? 'male' as const : 'female' as const, note: `${v.Gender === 'Male' ? '男聲' : '女聲'}${/:/.test(v.ShortName) ? '・HD，單價較高' : ''}` }));
-        set('ok', L.length ? `${L.length} 個台灣國語音色` : '這個區域沒有台灣國語音色，請改用其他區域', L.length ? L : STANDARD);
+        // 普通話只列一般話，不列東北、河南等方言版本
+        const L = ((await r.json()) as any[]).filter((v) => (v.Locale === 'zh-TW' || v.Locale === 'zh-CN') && isVoice(v.ShortName)).map(voiceOf), n = (a: string) => L.filter((v) => v.accent === a).length;
+        set('ok', L.length ? `${n('tw')} 個台灣國語、${n('cn')} 個普通話音色` : '這個區域沒有中文音色，請改用其他區域', L.length ? L : STANDARD);
       }
     } catch { set('down', '無法連線到 Azure，請檢查網路與區域名稱'); }
     return this.state;
@@ -86,7 +103,7 @@ export class Azure {
     if (!key || !this.#region()) throw new AppError('Azure Speech 還沒設定金鑰，請到「設定 → 人聲來源」設定', 409);
     for (let n = 0; ; n++) {
       try {
-        const { pcm, words } = await this.#once(key, markup(text, readings), voice, signal), { wav, cut } = toWav(pcm), end = ((wav.length - 44) / 2 / RATE) * 1000;
+        const { pcm, words } = await this.#once(key, markup(text, readings, voice), voice, signal), { wav, cut } = toWav(pcm), end = ((wav.length - 44) / 2 / RATE) * 1000;
         return { wav, auto: toAnchors(text, words.map((w) => ({ ...w, at: Math.max(0, w.at - cut) }))).filter((a) => a.at <= end) };
       } catch (e) {
         signal.throwIfAborted();
@@ -122,7 +139,7 @@ export class Azure {
       ws.onopen = () => {
         send('speech.config', 'application/json', JSON.stringify({ context: { system: { name: 'DirectorDesk', version: '1' } } }));
         send('synthesis.context', 'application/json', JSON.stringify({ synthesis: { audio: { metadataOptions: { bookmarkEnabled: false, punctuationBoundaryEnabled: false, sentenceBoundaryEnabled: false, sessionEndEnabled: true, visemeEnabled: false, wordBoundaryEnabled: true }, outputFormat: `raw-${RATE / 1000}khz-16bit-mono-pcm` }, language: { autoDetection: false } } }));
-        send('ssml', 'application/ssml+xml', `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="zh-TW"><voice name="${escapeXml(voice)}">${body}</voice></speak>`);
+        send('ssml', 'application/ssml+xml', `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="${localeOf(voice)}"><voice name="${escapeXml(voice)}">${body}</voice></speak>`);
       };
       ws.onmessage = ({ data }) => {
         clearTimeout(timer); timer = quiet();

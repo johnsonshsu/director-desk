@@ -2,7 +2,7 @@
 import { drawPage, PHOTO, type Box, type PageView } from '../stage/page.js';
 import { TALK_FPS, type Speech } from '../stage/figure.js';
 import { beatTimes, isDrawn, pageOf } from './page.ts';
-import type { Anchor, Gesture, Palette, Project, Shot, VoiceTake } from './types.ts';
+import type { Anchor, Expression, Gesture, Palette, Project, Shot, VoiceTake } from './types.ts';
 import { speakerOf } from './voices.ts';
 
 /** 分鏡開頭與結尾各留一點安靜 */
@@ -108,7 +108,7 @@ function speechOf(p: Project, s: Shot, times: number[], voice: Pick<VoiceTake, '
 export interface StageConfig {
   dur: number; lead: number; narration: string; times: number[]; palette: Palette;
   fonts: { title: string; body: string; number: string };
-  characters: { name: string; look: object; expressions: { name: string; base: string; image?: string }[] }[];
+  characters: { name: string; look: object; expressions: Expression[] }[];
   /** 說話的角色；角色會眨眼、動嘴與做手勢 */
   speech?: Speech;
   /** 分鏡中指定的手勢；沒有指定的角色不在裡面 */
@@ -122,7 +122,7 @@ export function stageConfig(p: Project, s: Shot, dur: number, voice: Pick<VoiceT
   return {
     dur, lead: LEAD, narration: s.narration, times,
     palette: { ...p.snapshot.style!.palette }, fonts: { title: fam('title'), body: fam('body'), number: fam('number') },
-    characters: p.snapshot.characters.map((c) => ({ name: c.name, look: c.look, expressions: c.expressions.map(({ name, base, image }) => ({ name, base, ...(image && { image }) })) })),
+    characters: p.snapshot.characters.map((c) => ({ name: c.name, look: c.look, expressions: c.expressions.map(({ name, base, image, moves }) => ({ name, base, ...(image && { image, ...(moves && { moves }) }) })) })),
     ...(speech && { speech }), gestures: Object.fromEntries(named.flatMap((c) => (c.gesture ? [[c.name, c.gesture]] : []))),
     ...(page && { page: { ...page, at: beatTimes(page, s.narration, times, LEAD, dur), cast } }),
   };

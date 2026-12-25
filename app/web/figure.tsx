@@ -1,17 +1,25 @@
 // 角色與分鏡預覽
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { isPage, layoutName, pageOf } from '../shared/page.ts';
-import { autoGesture, figure, type Pose } from '../stage/figure.js';
+import { autoGesture, figure, overlays, poseAt, type Pose } from '../stage/figure.js';
 import { type Box, castSpots, drawPage, MOVIE, PHOTO, wrap } from '../stage/page.js';
 import type { Character, Expression, FontSet, Palette, Shot } from '../shared/types.ts';
 
 /** 有匯入圖片就用圖片，否則用內建的向量角色（和成片使用同一份畫法） */
 export function Figure({ c, expr, src, pose }: { c: Character; expr?: Expression; src: (f: string) => string; pose?: Pose }) {
   const e = expr ?? c.expressions[0];
-  if (e?.image) return <image href={src(e.image)} x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet" />;
+  if (e?.image) return <>{[e.image, ...overlays(e.moves, pose)].map((f) => <image key={f} href={src(f)} x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet" />)}</>;
   return <g dangerouslySetInnerHTML={{ __html: figure(c.look, e?.base ?? '平常', pose) }} />;
 }
-export const Portrait = ({ c, expr, src }: { c: Character; expr: Expression; src: (f: string) => string }) => <svg className="pic" viewBox="-90 -70 180 190" role="img" aria-label={`${c.name}：${expr.name}`}><Figure c={c} expr={expr} src={src} /></svg>;
+/** 試看時用的嘴型：兩句話，中間停頓 */
+const SAMPLE = '0123321230123210023321230000000123213320012332102310';
+/** play 時播放眨眼與說話，和成片使用同一套規則 */
+export function Portrait({ c, expr, src, play }: { c: Character; expr: Expression; src: (f: string) => string; play?: boolean }) {
+  const [ms, setMs] = useState(0);
+  useEffect(() => { if (!play) return; let id = 0; const t0 = performance.now(), step = () => { setMs((performance.now() - t0) % 5000); id = requestAnimationFrame(step); }; step(); return () => cancelAnimationFrame(id); }, [play]);
+  const pose = play ? poseAt(ms, { name: c.name, base: expr.base, dur: 5000, speech: { from: 300, to: 3760, talk: SAMPLE, beats: [] }, gesture: 'none' }) : undefined;
+  return <svg className="pic" viewBox="-90 -70 180 190" role="img" aria-label={`${c.name}：${expr.name}`}><Figure c={c} expr={expr} src={src} pose={pose} /></svg>;
+}
 
 const GRAY: Palette = { main: '#7d8790', light: '#dfe3e6', deep: '#39424a', paper: '#eceeef', accent: '#b9c0c6', ink: '#1b2530', good: '#4b7a5c', bad: '#9a4c40' };
 const cut = (s: string, n: number) => ([...s].length > n ? `${[...s].slice(0, n - 1).join('')}…` : s);

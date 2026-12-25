@@ -1,6 +1,6 @@
 // 角色與聲音的對應：誰說這段旁白、用哪個聲音、性別是否相符。前後端共用
-import { fullLook, GESTURES } from '../stage/figure.js';
-import type { AppState, CastPick, Character, Gender, Project, Settings, Shot, VoiceChoice } from './types.ts';
+import { fullLook, GESTURES, MOVES } from '../stage/figure.js';
+import type { Accent, AppState, CastPick, Character, Expression, Gender, Move, Project, Settings, Shot, VoiceChoice } from './types.ts';
 
 export const GENDERS: Record<Gender, string> = { male: '男性', female: '女性', any: '不分性別' };
 export const isGender = (v: unknown): v is Gender => typeof v === 'string' && Object.hasOwn(GENDERS, v);
@@ -8,10 +8,17 @@ export const isGender = (v: unknown): v is Gender => typeof v === 'string' && Ob
 export const defaultVoice = (g?: Gender): VoiceChoice => ({ source: 'local', speaker: g === 'male' ? 'Breezy_male' : 'Breezy_female' });
 /** 角色的預設聲音；性別沒有指定或不分性別時無法判斷，由人選擇 */
 export const castVoice = (g?: Gender): VoiceChoice | undefined => (g === 'male' || g === 'female' ? defaultVoice(g) : undefined);
-export interface VoiceInfo { source: 'local' | 'cloud'; id: string; name: string; note: string; gender: 'male' | 'female' }
+export interface VoiceInfo { source: 'local' | 'cloud'; id: string; name: string; note: string; gender: 'male' | 'female'; accent: Accent }
 export const voicesOf = (speakers: AppState['models']['speakers'], cloud: AppState['cloud']['voices']): VoiceInfo[] => [...speakers.map((x) => ({ source: 'local' as const, name: x.id, ...x })), ...cloud.map((x) => ({ source: 'cloud' as const, ...x }))];
+/** 選單的分類：先分口音，再分本機與雲端；HD 單價較高，另外列出 */
+export function voiceGroups(L: VoiceInfo[]): { name: string; voices: VoiceInfo[] }[] {
+  const NAMES: [Accent, string][] = [['mine', '自己設計的聲音'], ['tw', '台灣口音'], ['cn', '普通話'], ['dialect', '地方口音']], hd = (x: VoiceInfo) => x.source === 'cloud' && x.id.includes(':');
+  return NAMES.flatMap(([a, n]) => { const of = L.filter((x) => x.accent === a); return [{ name: `${n}・本機，免費`, voices: of.filter((x) => x.source === 'local') }, { name: `${n}・Azure，依字數計費`, voices: of.filter((x) => x.source === 'cloud' && !hd(x)) }, { name: `${n}・Azure HD，單價較高`, voices: of.filter(hd) }]; }).filter((g) => g.voices.length);
+}
+/** 自己設計的聲音，代號以這個開頭 */
+export const DESIGNED = 'design_';
 const find = (v: VoiceChoice, L: VoiceInfo[]) => L.find((x) => x.source === v.source && x.id === v.speaker);
-export const voiceName = (v: VoiceChoice, L: VoiceInfo[]) => (v.source === 'record' ? '自己錄音' : ((x) => `${v.source === 'cloud' ? 'Azure' : '本機 TTS'}：${x ? `${x.name}（${x.note}）` : v.speaker}`)(find(v, L)));
+export const voiceName = (v: VoiceChoice, L: VoiceInfo[]) => (v.source === 'record' ? '自己錄音' : ((x) => `${v.source === 'cloud' ? 'Azure' : '本機 TTS'}：${x ? `${x.name}（${x.note}）` : v.speaker.startsWith(DESIGNED) ? '自己設計的聲音（這台電腦沒有）' : v.speaker}`)(find(v, L)));
 
 /** 角色與聲音的性別不符時的說明；自己錄音、不分性別或查不到的聲音無法判斷，回傳空字串 */
 export function voiceClash(c: Pick<Character, 'name' | 'gender'>, v: VoiceChoice | undefined, L: VoiceInfo[]): string {
@@ -23,10 +30,21 @@ export const castProblem = (c: Character, L: VoiceInfo[]): string => (!c.gender 
 
 /** 比對造型用；沒有指定的項目先補上，新舊寫法才能比較 */
 export const lookKey = (k: Character['look']) => { const x = fullLook(k); return [x.skin, x.hair, x.coat, x.shirt, x.style, x.wear, x.glasses ?? '', x.lash]; };
+const movesKey = (e: Expression) => (e.image && e.moves ? (Object.keys(MOVES) as Move[]).map((k) => e.moves![k] ?? '') : []);
+/** 這些角色用到的所有圖片，包含眨眼與嘴型 */
+export const picsOf = (L: Pick<Character, 'expressions'>[]): string[] => [...new Set(L.flatMap((c) => c.expressions.flatMap((e) => (e.image ? [e.image, ...movesKey(e)] : []))).filter(Boolean))];
+/** 選角頁顯示的角色類型與會做的動作，依實際有的圖片判斷。圖片看不出是不是立體造型，因此只有名稱標明 3D 的才寫 3D */
+export const castKind = (c: Pick<Character, 'name' | 'expressions'>): { name: string; can: string } => {
+  const pics = c.expressions.filter((e) => e.image), all = pics.length === c.expressions.length, has = (...k: Move[]) => pics.some((e) => k.some((x) => e.moves?.[x]));
+  if (!pics.length) return { name: '2D 動畫角色', can: '會眨眼、動嘴、做手勢' };
+  const act = [has('blink') && '眨眼', has('small', 'wide', 'round') && '動嘴'].filter(Boolean).join('、'), some = pics.some((e) => !e.moves) ? '部分表情會' : '會';
+  if (!all) return { name: '2D 與圖片混用', can: act ? `用圖片的表情${some}${act}，但沒有手勢` : '用圖片的表情不會動' };
+  return { name: /3D/i.test(c.name) ? '3D 圖片角色' : '圖片角色', can: act ? `${some}${act}，沒有手勢` : '可換表情，人物不會動' };
+};
 /** 專案裡的角色和全域設定不同的地方，寫成全域設定目前的內容；空陣列表示相同 */
 export function castDiff(c: Character, now: Character, L: VoiceInfo[]): string[] {
   const other = (k: (x: Character) => unknown) => JSON.stringify(k(c)) !== JSON.stringify(k(now)), v = (x: Character) => [x.voice?.source, x.voice?.speaker], look = (x: Character) => lookKey(x.look);
-  return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改'].filter((x) => x !== false);
+  return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改', other((x) => x.expressions.map((e) => movesKey(e))) && '眨眼與嘴型有修改'].filter((x) => x !== false);
 }
 
 /** 這個本機聲音的模型是否已經安裝 */

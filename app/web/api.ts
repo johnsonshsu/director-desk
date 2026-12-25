@@ -1,11 +1,11 @@
 import { createContext, useContext } from 'react';
 import type { AppState, Job, JobInput, MediaTask, Op, Project, TaskKind } from '../shared/types.ts';
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   let r: Response;
   const file = body instanceof Blob;
   try {
-    r = await fetch(`/api/${path}`, { method, headers: { 'x-director': '1', ...(body !== undefined && { 'content-type': file ? 'application/octet-stream' : 'application/json' }) }, body: body === undefined ? undefined : file ? body : JSON.stringify(body) });
+    r = await fetch(`/api/${path}`, { method, signal, headers: { 'x-director': '1', ...(body !== undefined && { 'content-type': file ? 'application/octet-stream' : 'application/json' }) }, body: body === undefined ? undefined : file ? body : JSON.stringify(body) });
   } catch { throw new Error('導演台沒有回應，請確認程式視窗還開著'); }
   const data = await r.json().catch(() => ({ error: '導演台回應不正確' }));
   if (!r.ok) throw new Error(data.error);

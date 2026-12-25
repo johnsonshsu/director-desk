@@ -22,6 +22,17 @@ export function syllablesOf(input: string): string[] | null {
   return typed(input).replace(/[\sˉ˙]/g, '') === out.join('').replaceAll('˙', '') ? out : null;
 }
 
+const INITIAL: Record<string, string> = Object.fromEntries([...'ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ'].map((c, i) => [c, 'b p m f d t n l g k h j q x zh ch sh r z c s'.split(' ')[i]]));
+/** 韻母的拼音：[前面有聲母時, 單獨成音時] */
+const FINAL: Record<string, [string, string]> = Object.fromEntries(Object.entries({ ㄚ: 'a', ㄛ: 'o', ㄜ: 'e', ㄝ: 'e', ㄞ: 'ai', ㄟ: 'ei', ㄠ: 'ao', ㄡ: 'ou', ㄢ: 'an', ㄣ: 'en', ㄤ: 'ang', ㄥ: 'eng', ㄦ: 'er', ㄧ: 'i yi', ㄧㄚ: 'ia ya', ㄧㄝ: 'ie ye', ㄧㄠ: 'iao yao', ㄧㄡ: 'iu you', ㄧㄢ: 'ian yan', ㄧㄣ: 'in yin', ㄧㄤ: 'iang yang', ㄧㄥ: 'ing ying', ㄨ: 'u wu', ㄨㄚ: 'ua wa', ㄨㄛ: 'uo wo', ㄨㄞ: 'uai wai', ㄨㄟ: 'ui wei', ㄨㄢ: 'uan wan', ㄨㄣ: 'un wen', ㄨㄤ: 'uang wang', ㄨㄥ: 'ong weng', ㄩ: 'v yu', ㄩㄝ: 'ue yue', ㄩㄢ: 'uan yuan', ㄩㄣ: 'un yun', ㄩㄥ: 'iong yong' }).map(([k, v]) => { const [a, b = a] = v.split(' '); return [k, [a, b]]; }));
+/** 注音換成拼音加聲調數字，例：ㄓㄤˇ ㄉㄚˋ → zhang 3 da 4；輕聲是 5 */
+export const pinyinOf = (zhuyin: string): string => zhuyin.split(' ').map((s) => {
+  const tone = /[ˊˇˋ˙]$/.exec(s)?.[0] ?? '', body = tone ? s.slice(0, -1) : s, first = INITIAL[body[0]] ?? '', rest = first ? body.slice(1) : body;
+  // ㄓㄔㄕㄖㄗㄘㄙ 單獨成音時寫成 i；ㄐㄑㄒ 後面的 ㄩ 寫成 u
+  const f = rest ? FINAL[rest][first ? 0 : 1] : 'i';
+  return `${first}${/^[jqx]$/.test(first) && f === 'v' ? 'u' : f} ${' ˊˇˋ˙'.indexOf(tone || ' ') + 1}`;
+}).join(' ');
+
 /** 檢查並整理一筆讀音；有問題時丟出可以直接顯示的說明 */
 export function cleanReading(r: Reading): Reading {
   const word = String(r.word ?? '').trim(), raw = String(r.zhuyin ?? '').trim(), n = [...word].length;

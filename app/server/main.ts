@@ -13,6 +13,7 @@ import { isGender, voiceClash, voicesOf } from '../shared/voices.ts';
 import type { AiChoice, AppState, Character, ExportRequest, Job, JobInput, LibraryKind, Op, Project, ProviderId, Settings, TaskKind, TemplatePart } from '../shared/types.ts';
 import { Ai, type Picture } from './ai.ts';
 import { Azure, isVoice } from './azure.ts';
+import { Designs } from './designs.ts';
 import { findBrowser, launch } from './browser.ts';
 import { Credentials } from './credentials.ts';
 import { EXPLORER, NAMES, overlap, PROGRAM, ROOT } from './place.ts';
@@ -23,7 +24,7 @@ import { handoffMarkdown } from './handoff.ts';
 import { Jobs, type Look } from './jobs.ts';
 import { LibraryStore } from './library.ts';
 import { Media } from './media.ts';
-import { type Catalog, HUBS, Models, SPEAKERS } from './models.ts';
+import { type Catalog, HUBS, Models } from './models.ts';
 import { STAGE_CSP, STAGE_HTML } from './stage.ts';
 import { checkLink } from './links.ts';
 import { probe } from './ffmpeg.ts';
@@ -45,8 +46,8 @@ export interface Options { dataDir: string; apiBase?: string; speechBase?: strin
 export async function start(o: Options) {
   const lib = new LibraryStore(o.dataDir);
   await lib.load();
-  const store = new ProjectStore(lib), keys = new Credentials(o.credentialPrefix), ai = new Ai(keys, () => lib.settings.ollamaUrl, o.apiBase, () => !!lib.settings.agreed?.paid), jobs = new Jobs(store, ai, () => lib.settings, look), models = new Models(o.dataDir, () => lib.settings.modelsRoot, o.catalog), azure = new Azure(keys, () => lib.settings.azureRegion, o.speechBase), media = new Media(store, ai, models, azure, () => lib.settings), renders = new Renderer(store), templates = new Templates(o.dataDir, lib, store);
-  await models.load();
+  const store = new ProjectStore(lib), keys = new Credentials(o.credentialPrefix), ai = new Ai(keys, () => lib.settings.ollamaUrl, o.apiBase, () => !!lib.settings.agreed?.paid), jobs = new Jobs(store, ai, () => lib.settings, look), designs = new Designs(o.dataDir), models = new Models(o.dataDir, () => lib.settings.modelsRoot, o.catalog, designs.speakers), azure = new Azure(keys, () => lib.settings.azureRegion, o.speechBase), media = new Media(store, ai, models, azure, designs, () => lib.settings), renders = new Renderer(store), templates = new Templates(o.dataDir, lib, store);
+  await models.load(); await designs.load();
   const found = models.discover(o.hubs ?? []).catch((e) => { console.error(e); return false; });
   /** 修改單要給 AI 看的畫面。畫面抓不到時只送文字，不擋下修改 */
   async function look(p: Project, l: Look, signal: AbortSignal) {
@@ -82,7 +83,7 @@ export async function start(o: Options) {
   /** 性別和聲音不符時不能儲存 */
   const checkCharacter = (c: Character): Character => {
     if (c.gender !== undefined && !isGender(c.gender)) throw new AppError('請選擇角色的性別');
-    const x = { ...c, voice: c.voice && checkVoice(c.voice) }, bad = voiceClash(x, x.voice, voicesOf(SPEAKERS, azure.state.voices)); if (bad) throw new AppError(`${bad}，請改用相符的聲音`);
+    const x = { ...c, voice: c.voice && checkVoice(c.voice) }, bad = voiceClash(x, x.voice, voicesOf(models.speakers, azure.state.voices)); if (bad) throw new AppError(`${bad}，請改用相符的聲音`);
     return x;
   };
 
@@ -169,6 +170,21 @@ export async function start(o: Options) {
         const { voice } = await json<{ voice: string }>(req);
         if (!isVoice(String(voice))) throw new AppError('人聲來源不正確');
         return { wav: (await azure.preview(voice)).toString('base64') };
+      }
+      // 自己設計的聲音：產生試聽、儲存、再聽一次、刪除
+      case 'POST voices': {
+        if (a === 'design') {
+          const { gender, desc } = await json<{ gender: string; desc: string }>(req), stop = new AbortController(), off = () => stop.abort(), { socket } = req;
+          socket.once('close', off); try { return await media.design(gender, desc, stop.signal); } finally { socket.off('close', off); }
+        }
+        if (a !== 'save') break;
+        const { id, name } = await json<{ id: string; name: string }>(req); await designs.save(String(id), String(name ?? '')); return state();
+      }
+      case 'GET voices': return { wav: (await designs.sample(a ?? '')).toString('base64') };
+      case 'DELETE voices': {
+        const x = designs.get(a ?? ''), who = lib.library.characters.filter((c) => c.voice?.speaker === x.id).map((c) => `角色「${c.name}」`); if (lib.settings.voice.speaker === x.id) who.push('預設人聲');
+        if (who.length) throw new AppError(`${who.join('、')}正在使用「${x.name}」，請先改用其他聲音`, 409);
+        await designs.remove(x.id); return state();
       }
       case 'PUT library': if (!KINDS.includes(a as LibraryKind)) break; { const item = await json<Character>(req); await lib.put(a as LibraryKind, a === 'characters' ? checkCharacter(item) : item); } return state();
       case 'DELETE library': if (!KINDS.includes(a as LibraryKind)) break; await lib.remove(a as LibraryKind, b); return state();

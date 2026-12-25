@@ -5,16 +5,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LibraryStore } from '../server/library.ts';
+import { patchOf, patchProblem } from '../shared/patch.ts';
 import { ROOT } from '../server/place.ts';
+import { castDiff, castKind, picsOf } from '../shared/voices.ts';
+import { overlays } from '../stage/figure.js';
 
 test('內建 3D 角色', async () => {
   const d = await mkdtemp(join(tmpdir(), 'director-角色-')), open = async () => { const l = new LibraryStore(d, async () => d); await l.load(); return l; }, names = (l: LibraryStore) => l.library.characters.map((c) => c.name);
   try {
     const n = await open(); assert.deepEqual(names(n), ['阿光', '小波', '阿盾', '3D 阿光', '3D 小波', '3D 阿盾'], '2D 角色保留，而且排在前面');
-    const pics = n.library.characters.slice(3).flatMap((c) => { assert.deepEqual(c.expressions.map((e) => e.name), ['平常', '微笑', '驚訝', '思考', '嚴肅']); return c.expressions.map((e) => e.image!); });
-    assert.deepEqual([...pics].sort(), (await readdir(join(ROOT, 'characters'))).sort(), '附上的圖片都有用到，用到的都有附上');
-    for (const f of pics) { const b = await readFile(join(n.filesDir, f)); assert.equal(b.toString('latin1', 8, 12), 'WEBP', f); assert.ok(b.length < 200000, f); }
+    const pics = n.library.characters.slice(3).flatMap((c) => { assert.deepEqual(c.expressions.map((e) => e.name), ['平常', '微笑', '驚訝', '思考', '嚴肅']); return c.expressions.map((e) => e.image!); }), all = picsOf(n.library.characters);
+    assert.deepEqual([...all].sort(), (await readdir(join(ROOT, 'characters'))).sort(), '附上的圖片都有用到，用到的都有附上');
+    for (const f of all) { const b = await readFile(join(n.filesDir, f)); assert.equal(b.toString('latin1', 8, 12), 'WEBP', f); assert.ok(b.length < 200000, f); }
     assert.ok(n.library.characters.slice(0, 3).every((c) => c.expressions.every((e) => !e.image)));
+
+    const [calm, smile, surprise] = n.library.characters[3].expressions; assert.deepEqual([calm.moves!.blink, calm.moves!.wide, smile.moves!.blink, smile.moves!.shut, surprise.moves!.shut], ['3d-guang-blink-calm.webp', '3d-guang-wide.webp', undefined, '3d-guang-smile-shut.webp', '3d-guang-shut.webp']);
 
     // 刪除後不會再出現；圖片不見時會補回來
     await n.remove('characters', 'dun-3d'); await rm(join(n.filesDir, pics[0])); const again = await open(); assert.deepEqual(names(again), ['阿光', '小波', '阿盾', '3D 阿光', '3D 小波']); assert.ok((await stat(join(again.filesDir, pics[0]))).size > 0);
@@ -22,5 +27,29 @@ test('內建 3D 角色', async () => {
     // 舊設定：修改過的角色不動，已經自己匯入同名角色時不重複
     const { solid: _, ...old } = again.library, [a, b] = old.characters; await writeFile(join(d, 'library.json'), JSON.stringify({ ...old, characters: [{ ...a, desc: '自己改過' }, { ...b, id: 'mine', name: '3D小波' }] }));
     const o = await open(); assert.deepEqual(names(o), ['阿光', '3D小波', '3D 阿光', '3D 阿盾']); assert.equal(o.library.characters[0].desc, '自己改過'); assert.equal(o.library.characters[1].id, 'mine');
+
+    // 上一版已經加入的 3D 角色，以及先前自己匯入的同一批圖，都補上眨眼與嘴型；自己補過的與其他圖片不動
+    const S = n.library.characters[3], bare = (c: typeof S) => ({ ...c, expressions: c.expressions.map(({ moves: _m, ...e }) => e) }), own = { ...bare(S), id: 'own', name: '自己的', expressions: [{ name: '平常', base: '平常', image: 'own.png' }, { name: '微笑', base: '微笑', image: '3d-guang-smile.webp', moves: { wide: 'mine.webp' } }] }; await writeFile(join(d, 'files/own.png'), 'x');
+    await writeFile(join(d, 'library.json'), JSON.stringify({ ...o.library, solid: 1, characters: [bare(S), own] })); const u = await open(), [x, y] = u.library.characters; assert.deepEqual(names(u), ['3D 阿光', '自己的'], '刪除的角色不會再加入'); assert.deepEqual(x, S); assert.deepEqual([y.expressions[0].moves, y.expressions[1].moves], [undefined, { wide: 'mine.webp' }]);
+    assert.deepEqual(castDiff(bare(S), S, []), ['眨眼與嘴型有修改'], '專案會提示可以更新'); x.expressions[0].moves = undefined; await u.saveLibrary(); assert.equal((await open()).library.characters[0].expressions[0].moves, undefined, '只補一次，自己移除後不會再加');
   } finally { await rm(d, { recursive: true, force: true }); }
+});
+
+test('疊圖：說話時依開合選圖，沒有準備的部分維持原圖', () => {
+  const M = { blink: 'b', shut: 's', small: 'm', wide: 'w', round: 'r' }, on = (m: object | undefined, talk?: number, round = false, lid = 0) => overlays(m, { talk, round, lid }).join('');
+  assert.deepEqual([on(M), on(M, 0), on(M, 1), on(M, 2), on(M, 3), on(M, 3, true), on(M, 3, false, 1), on(M, undefined, false, 1)], ['', 's', 'm', 'm', 'w', 'r', 'bw', 'b']);
+  assert.deepEqual([on({ wide: 'w' }, 0), on({ wide: 'w' }, 1), on({ wide: 'w' }, 2), on({ wide: 'w' }, 2, true), on({ small: 'm' }, 3), on(undefined, 3, false, 1), on({ blink: 'b' }, 3)], ['', '', 'w', 'w', 'm', '', '']);
+});
+test('自動取出不同的部分：只留改過的地方，雜點不算，差太多或沒有差別時說明原因', () => {
+  const w = 300, h = 300, make = (f: (x: number, y: number) => number[] | null) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d.set(f(x, y) ?? [0, 0, 0, 0], (y * w + x) * 4); return d; };
+  const body = (x: number, y: number) => (x > 40 && x < 260 && y > 20 ? [220, 180, 150, 255] : null), mouth = (x: number, y: number) => x >= 130 && x < 170 && y >= 200 && y < 220;
+  const a = make(body), b = make((x, y) => (mouth(x, y) ? [90, 20, 30, 255] : (x * 7 + y * 13) % 211 === 0 && body(x, y) ? [150, 120, 90, 255] : body(x, y))), p = patchOf(a, b, w, h), alpha = (x: number, y: number) => p.data[(y * w + x) * 4 + 3];
+  assert.equal(patchProblem(p.share), ''); assert.ok(p.share > 0.01 && p.share < 0.05, String(p.share)); assert.deepEqual([alpha(150, 210), alpha(131, 201), alpha(80, 80), alpha(5, 5)], [255, 255, 0, 0]); assert.equal(p.data[(210 * w + 150) * 4], 90);
+  const edge = Array.from({ length: 40 }, (_, i) => alpha(170 + i, 210)); assert.ok(edge.some((v) => v > 20 && v < 230), '邊緣漸淡'); assert.ok(edge.every((v, i) => !i || v <= edge[i - 1]));
+  assert.match(patchProblem(patchOf(a, a, w, h).share), /看不出差別/); assert.match(patchProblem(patchOf(a, make((x, y) => body(x - 30, y - 40)?.map((v, i) => (i < 3 ? v - 60 : v)) ?? null), w, h).share), /差太多/);
+});
+test('選角頁的說明依實際有的圖片判斷', () => {
+  const pic = (moves?: object) => ({ name: '平常', base: '平常', image: 'a.png', ...(moves && { moves }) }), own = { name: '平常', base: '平常' }, say = (name: string, ...expressions: object[]) => { const k = castKind({ name, expressions } as Parameters<typeof castKind>[0]); return `${k.name}：${k.can}`; };
+  assert.deepEqual([say('甲', own), say('甲', pic()), say('3D 甲', pic({ blink: 'b', wide: 'w' })), say('甲', pic({ blink: 'b' })), say('甲', pic({ wide: 'w' }), pic()), say('甲', own, pic()), say('甲', own, pic({ blink: 'b', wide: 'w' }))],
+    ['2D 動畫角色：會眨眼、動嘴、做手勢', '圖片角色：可換表情，人物不會動', '3D 圖片角色：會眨眼、動嘴，沒有手勢', '圖片角色：會眨眼，沒有手勢', '圖片角色：部分表情會動嘴，沒有手勢', '2D 與圖片混用：用圖片的表情不會動', '2D 與圖片混用：用圖片的表情會眨眼、動嘴，但沒有手勢']);
 });

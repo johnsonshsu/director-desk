@@ -154,6 +154,13 @@ export const figure = (() => {
 
 /** 說話時嘴型每秒更新的次數；人聲音量的取樣也用這個間隔 */
 export const TALK_FPS = 15;
+/** 用圖片的表情可以補上的部分 */
+export const MOVES = { blink: '閉眼', shut: '閉嘴', small: '嘴巴微開', wide: '嘴巴張開', round: '嘟嘴' };
+/** 用圖片的表情在這一刻要疊上去的圖；沒有準備的部分維持原圖 */
+export const overlays = (moves, { lid, talk, round } = {}) => {
+  const M = moves ?? {}, mouth = talk === undefined ? '' : !talk ? M.shut : (round && talk > 1 && M.round) || (talk > 2 ? M.wide ?? M.small : M.small ?? (talk > 1 ? M.wide : M.shut));
+  return [lid && M.blink, mouth].filter(Boolean);
+};
 /** 名稱或代號都可以；沒有指定、「自動」回傳空字串，不認得回傳 null */
 export const gestureOf = (x) => (!x || x === '自動' ? '' : Object.hasOwn(GESTURES, x) ? x : Object.keys(GESTURES).find((k) => GESTURES[k] === x) ?? null);
 /** 沒有指定手勢時，依表情決定 */
@@ -171,8 +178,8 @@ export function poseAt(ms, { name, base, dur, speech, gesture = '', show, side =
   const on = speech && ms >= speech.from && ms < speech.to, i = on ? Math.floor(((ms - speech.from) * TALK_FPS) / 1000) : -1;
   if (on) {
     pose.talk = Number(speech.talk[i] ?? 0);
-    // 每個音換一次嘴型，不要一直是同一個形狀
-    if (pose.talk) { let a = i; while (a > 0 && speech.talk[a - 1] > '0' && !(speech.talk[a] < speech.talk[a - 1] && speech.talk[a] < (speech.talk[a + 1] ?? '0'))) a--; pose.round = mix32(seed, a) % 10 < 3; }
+    // 每個音換一次嘴型；聲音連著時約每 0.27 秒（一個字）換一次，不要一直是同一個形狀
+    if (pose.talk) { let a = i; while (a > 0 && speech.talk[a - 1] > '0' && !(speech.talk[a] < speech.talk[a - 1] && speech.talk[a] < (speech.talk[a + 1] ?? '0'))) a--; pose.round = mix32(seed, a + Math.floor((i - a) / 4) * 4) % 10 < 3; }
   }
   const kind = gesture || (speech ? autoGesture(base) : 'none'); if (kind === 'none') return pose;
   const smooth = (a, b) => { const t = Math.min(1, Math.max(0, (ms - a) / (b - a))); return t * t * (3 - 2 * t); };

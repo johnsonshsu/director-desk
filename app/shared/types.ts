@@ -199,7 +199,10 @@ export interface Sample { passed: { at: string; by: string } | null; /** 通過�
 
 export interface Bounds { never: string[]; free: string[]; rules: string[] }
 
-export type Expression = { name: string; base: string; image?: string };
+/** 用圖片的表情，說話與眨眼時疊在原圖上的部分：閉眼、閉嘴、嘴巴微開、嘴巴張開、嘟嘴 */
+export type Move = 'blink' | 'shut' | 'small' | 'wide' | 'round';
+export type Moves = Partial<Record<Move, string>>;
+export type Expression = { name: string; base: string; image?: string; /** 只有用圖片時才有；沒有的部分維持原圖 */ moves?: Moves };
 /** any：吉祥物、機器人等不分性別的角色 */
 export type Gender = 'male' | 'female' | 'any';
 export type HairStyle = 'crop' | 'short' | 'side' | 'curly' | 'bob' | 'long' | 'pony' | 'bun';
@@ -314,12 +317,14 @@ export interface Settings {
 }
 
 /** 雲端 TTS（Azure Speech）的連線狀態與可用音色 */
-export interface CloudState { state: ProviderState; detail: string; checkedAt: string | null; region: string; keyTail?: string; voices: { id: string; name: string; note: string; gender: 'male' | 'female' }[] }
+export interface CloudState { state: ProviderState; detail: string; checkedAt: string | null; region: string; keyTail?: string; voices: { id: string; name: string; note: string; gender: 'male' | 'female'; accent: Accent }[] }
+/** 口音：台灣、普通話、地方口音、自己設計的聲音 */
+export type Accent = 'tw' | 'cn' | 'dialect' | 'mine';
 
 /* ---------- 模型管理 ---------- */
 export type ModelState = 'none' | 'down' | 'paused' | 'broken' | 'ok';
 export interface ModelInfo {
-  id: string; kind: 'tts' | 'asr'; /** 執行方式：Python 套件，或在 Chrome 內用顯示卡執行 */ engine: 'python' | 'chrome'; name: string; use: string; lang: string; gpu: string; license: string; url: string; version: string;
+  id: string; kind: 'tts' | 'asr'; /** 執行方式：Python 套件；在 Chrome 內用顯示卡執行；design 也用 Python，負責設計聲音，並用設計好的聲音唸旁白 */ engine: 'python' | 'chrome' | 'design'; name: string; use: string; lang: string; gpu: string; license: string; url: string; version: string;
   /** 大小一律為位元組 */
   modelBytes: number; runtimeDownload: number; runtimeBytes: number;
   state: ModelState; linked: boolean; path: string;
@@ -333,7 +338,7 @@ export interface ModelInfo {
   /** 移除時會釋出的空間 */
   frees: number;
 }
-export interface ModelsState { root: string; free: number; models: ModelInfo[]; speakers: { id: string; /** 顯示的名稱；沒有時用 id */ name?: string; note: string; gender: 'male' | 'female'; engine: 'python' | 'chrome' }[] }
+export interface ModelsState { root: string; free: number; models: ModelInfo[]; speakers: { id: string; /** 顯示的名稱；沒有時用 id */ name?: string; note: string; gender: 'male' | 'female'; accent: Accent; engine: ModelInfo['engine']; /** 自己設計的聲音：當初的描述 */ desc?: string }[] }
 
 export type JobInput =
   | { kind: 'draft'; topic: string; audience: string; goal: string; seconds: number; reference: string }

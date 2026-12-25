@@ -16,8 +16,16 @@ export function voiceClash(c: Pick<Character, 'name' | 'gender'>, v: VoiceChoice
 /** 角色還沒設定好的地方；空字串表示可以使用 */
 export const castProblem = (c: Character, L: VoiceInfo[]): string => (!c.gender && !c.voice ? '還沒指定性別與聲音來源' : !c.gender ? '還沒指定性別' : !c.voice ? '還沒指定聲音來源' : voiceClash(c, c.voice, L));
 
+/** 專案裡的角色和全域設定不同的地方，寫成全域設定目前的內容；空陣列表示相同 */
+export function castDiff(c: Character, now: Character, L: VoiceInfo[]): string[] {
+  const other = (k: (x: Character) => unknown) => JSON.stringify(k(c)) !== JSON.stringify(k(now)), v = (x: Character) => [x.voice?.source, x.voice?.speaker], look = (x: Character) => [x.look.skin, x.look.hair, x.look.coat, x.look.shirt, !!x.look.long];
+  return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型顏色有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改'].filter((x) => x !== false);
+}
+
 /** 說這段旁白的角色：分鏡裡的第一個角色；沒有角色出場時是專案第一個選取的角色，整支影片的聲音才會一致 */
 export const speakerOf = (cast: Character[], s: Pick<Shot, 'characters'>): Character | undefined => cast.find((c) => c.id === s.characters[0]?.characterId) ?? cast[0];
+/** 角色換成這個聲音後，要重做的人聲數量；自己錄的不受影響 */
+export const redoCount = (p: Pick<Project, 'snapshot' | 'shots'>, id: string, now: VoiceChoice | undefined): number => (now ? p.shots.filter((s) => { const v = s.media.voice; return !!v && !v.stale && (v.source === 'local' || v.source === 'cloud') && speakerOf(p.snapshot.characters, s)?.id === id && (v.source !== now.source || v.speaker !== now.speaker); }).length : 0);
 /** 用說話的角色指定的聲音；專案沒有選用角色時才用預設人聲 */
 export const voiceFor = (p: Pick<Project, 'snapshot'>, s: Pick<Shot, 'characters'>, settings: Pick<Settings, 'voice'>): VoiceChoice => speakerOf(p.snapshot.characters, s)?.voice ?? settings.voice;
 /** 不能由程式產生人聲的原因。角色沒有指定聲音時不改用預設人聲，避免角色和聲音對不起來 */

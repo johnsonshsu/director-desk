@@ -380,7 +380,8 @@ export class ProjectStore {
         snapshot.fonts = { title: f(op.title), body: f(op.body), number: f(op.number) }; return this.#saveSnapshot(folder, x);
       }
       case 'refreshSnapshot': {
-        const latest = this.#latest(snapshot);
+        const all = this.#latest(snapshot), latest = op.character === undefined ? all : { ...snapshot, characters: snapshot.characters.map((c, i) => (c.id === op.character ? all.characters[i] : c)) };
+        if (op.character !== undefined && !snapshot.characters.some((c) => c.id === op.character)) fail('這個專案沒有選用這個角色');
         for (const s of shots) for (const c of s.characters) {
           const y = latest.characters.find((z) => z.id === c.characterId);
           if (y && !y.expressions.some((e) => e.name === c.expression)) throw new AppError(`${s.id} 使用的表情「${c.expression}」在最新設定中已移除，請先更換`, 409);
@@ -662,7 +663,19 @@ export class ProjectStore {
     this.#link(x);
     return x;
   }
-  async #must(folder: string) { return (await this.#read(folder)) ?? fail('找不到這個專案'); }
+  async #must(folder: string) { const x = (await this.#read(folder)) ?? fail('找不到這個專案'); await this.#fillCast(folder, x); return x; }
+  /** 專案裡的角色缺性別或聲音時，用全域設定補上；已經指定的不改。補上後會讓做好的人聲失效時不補聲音，由人決定要不要更新 */
+  async #fillCast(folder: string, x: Loaded) {
+    const cast = x.snapshot.characters, take = (s: Shot) => activeOf((x.mixes.get(s.id) ?? emptyMix()).voice); let any = false;
+    for (const [i, c] of cast.entries()) {
+      const g = this.lib.library.characters.find((y) => y.id === c.id); if (!g || (c.gender || !g.gender) && (c.voice || !g.voice)) continue;
+      const gender = c.gender ?? g.gender, full: Character = { ...structuredClone(g), ...c, gender, voice: c.voice ?? (gender === g.gender ? structuredClone(g.voice) : undefined) };
+      cast[i] = full;
+      if (!c.voice && full.voice && x.shots.some((s) => { const v = take(s); return !!v && !s.media.voice?.stale && !!voiceStale(v, s, x.file.readings ?? [], cast); })) full.voice = undefined;
+      if (full.gender !== c.gender || full.voice !== c.voice) any = true;
+    }
+    if (any) { this.#link(x); await writeJson(join(this.dir(folder), 'snapshot/characters.json'), cast); }
+  }
 
   async #write(folder: string, x: Loaded) {
     const dir = this.dir(folder), board = boardOf(x);

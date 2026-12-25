@@ -363,7 +363,8 @@ export type Op =
   | { op: 'pickCharacters'; ids: string[]; none: boolean }
   | { op: 'pickStyle'; id: string }
   | { op: 'pickFonts'; title: string; body: string; number: string }
-  | { op: 'refreshSnapshot' }
+  /** character：只更新這個角色 */
+  | { op: 'refreshSnapshot'; character?: string }
   | { op: 'chapters'; items: Chapter[] }
   | { op: 'addShot'; chapterId?: string }
   | { op: 'pasteScript'; text: string }

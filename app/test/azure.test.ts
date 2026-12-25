@@ -11,6 +11,7 @@ import { toAnchors, toWav } from '../server/azure.ts';
 import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
 import { alignState } from '../shared/timing.ts';
+import { castDiff, redoCount, voicesOf } from '../shared/voices.ts';
 import type { AppState, MediaTask, Op, Project } from '../shared/types.ts';
 
 // 全部連到這裡的假 Azure，不會連到真正的服務
@@ -100,20 +101,36 @@ test('角色的性別與聲音要相符，沒指定時不會改用預設人聲',
   await op(f, { op: 'pickCharacters', ids: ['guang', 'bo'], none: false }); await op(f, { op: 'pasteScript', text: '第一段。\n\n第二段。\n\n第三段。' }); const say = (id: string, ...L: string[]) => op(f, { op: 'shot', id, patch: { characters: L.map((characterId) => ({ characterId, expression: '微笑' })) } });
   await say('S01', 'guang', 'bo'); await say('S02', 'bo'); await op(f, { op: 'finalize', on: true });
   let r = await gen(['S01']); assert.equal(r.status, 409); assert.match(r.data.error, /S01 不能產生人聲：「阿光」還沒指定聲音來源/);
-  assert.equal((await put('bo', { voice: she })).status, 200); assert.deepEqual((await op(f, { op: 'refreshSnapshot' })).snapshot.characters.map((c) => c.voice?.speaker), [undefined, HSIAO]);
+  assert.equal((await put('bo', { voice: she })).status, 200); assert.deepEqual((await ok('GET', P(f))).snapshot.characters.map((c) => c.voice?.speaker), [undefined, HSIAO], '缺少的聲音會自動補進專案');
   assert.match((await gen(['S01'])).data.error, /「阿光」/, '同一個分鏡有其他角色時，也不會借用別人的聲音');
-  assert.equal((await put('guang', { voice: he })).status, 200); p = await op(f, { op: 'refreshSnapshot' });
+  assert.equal((await put('guang', { voice: he })).status, 200);
   ssml = []; const t = await make(f, ['S01', 'S02', 'S03']); for (const i of t.items) assert.equal(i.state, 'done', i.error);
   p = await ok('GET', P(f)); assert.deepEqual(p.shots.map((s) => s.media.voice!.speaker), [YUN, HSIAO, YUN], '第一個角色說話；沒有角色出場時由專案第一個選取的角色旁白');
 
   // 換聲音之後，只有這個角色的人聲要重做；不能切換回舊聲音
   const stale = (q: Project) => q.shots.filter((x) => x.media.voice!.stale).map((x) => x.id); assert.deepEqual(stale(p), []);
-  await put('bo', { voice: { source: 'cloud', speaker: HD } }); p = await op(f, { op: 'refreshSnapshot' }); assert.deepEqual(stale(p), ['S02']);
+  await put('bo', { voice: { source: 'cloud', speaker: HD } }); p = await ok('GET', P(f)); assert.equal(p.snapshot.characters[1].voice!.speaker, HSIAO, '已經指定的不會自動改'); assert.deepEqual(p.outdated, ['角色']); p = await op(f, { op: 'refreshSnapshot', character: 'bo' }); assert.deepEqual(p.outdated, []); assert.deepEqual(stale(p), ['S02']);
   assert.match(p.shots[1].media.tracks.voice.list[0].bad, /和角色指定的聲音不同/); assert.equal((await make(f, ['S02'])).items[0].state, 'done'); assert.deepEqual(stale(await ok('GET', P(f))), []); assert.equal((await call('POST', `${P(f)}/op`, { op: 'take', id: 'S02', track: 'voice', version: 1 })).status, 409);
 
   // 以前的專案：角色沒有性別、聲音不符的資料也讀得進來，產生時才擋下
   const at = join(p.path, 'snapshot/characters.json'), old = JSON.parse(await readFile(at, 'utf8')); old[0].voice = she; await writeFile(at, JSON.stringify(old)); r = await gen(['S01']); assert.equal(r.status, 409); assert.match(r.data.error, /「阿光」是男性，但「曉臻」是女聲/);
-  delete old[0].gender; await writeFile(at, JSON.stringify(old)); assert.equal((await ok('GET', P(f))).snapshot.characters[0].gender, undefined); assert.equal((await gen(['S01'])).status, 200);
+});
+test('專案裡的角色缺性別或聲音時，用全域設定補上', async () => {
+  const lib = async () => (await ok<AppState>('GET', 'state')).library.characters, set = async (id: string, o: object) => ok('PUT', 'library/characters', { ...(await lib()).find((c) => c.id === id)!, ...o }), he = { source: 'cloud', speaker: YUN } as const, she = { source: 'cloud', speaker: HSIAO } as const, L = voicesOf([], (await ok<AppState>('GET', 'state')).cloud.voices);
+  await set('guang', { gender: 'male', voice: he }); let p = await ok('POST', 'projects', { name: '補上設定', type: '專業知識教學' }); const f = p.folder, at = join(p.path, 'snapshot/characters.json');
+  await op(f, { op: 'pickCharacters', ids: ['guang', 'bo'], none: false }); await op(f, { op: 'pasteScript', text: '第一段。\n\n第二段。' }); await op(f, { op: 'finalize', on: true });
+  const saved = async () => JSON.parse(await readFile(at, 'utf8')), back = async (o: object) => { const c = await saved(); for (const k of ['gender', 'voice']) delete c[0][k]; Object.assign(c[0], o); await writeFile(at, JSON.stringify(c)); return ok('GET', P(f)); };
+  // 舊版選入的角色兩樣都沒有：補上並存檔，其他內容維持專案原本的
+  p = await back({ desc: '專案原本的說明' }); assert.deepEqual([p.snapshot.characters[0].gender, p.snapshot.characters[0].voice, p.snapshot.characters[0].desc], ['male', he, '專案原本的說明']); assert.deepEqual((await saved())[0].voice, he);
+  const g = (await lib())[0]; assert.deepEqual(castDiff(p.snapshot.characters[0], g, L), ['文字說明有修改']); p = await back({ desc: g.desc }); assert.deepEqual(p.outdated, [], '補上後和全域設定相同，不再提示'); assert.deepEqual(castDiff(p.snapshot.characters[0], g, L), []);
+  // 只缺一樣：已經指定的不動；性別不同時不拿全域的聲音來配
+  p = await back({ voice: she }); assert.deepEqual([p.snapshot.characters[0].gender, p.snapshot.characters[0].voice], ['male', she]); assert.deepEqual(castDiff(p.snapshot.characters[0], g, L), ['Azure：雲哲（男聲）']);
+  p = await back({ gender: 'female' }); assert.equal(p.snapshot.characters[0].voice, undefined);
+  // 已經有做好的人聲：不自動換聲音，按更新之後才需要重做
+  await back({ gender: 'any', voice: she }); for (const i of (await make(f, ['S01', 'S02'])).items) assert.equal(i.state, 'done', i.error);
+  p = await back({}); assert.deepEqual([p.snapshot.characters[0].gender, p.snapshot.characters[0].voice], ['male', undefined]); assert.ok(p.shots.every((s) => !s.media.voice!.stale)); assert.equal(redoCount(p, 'guang', he), 2);
+  p = await op(f, { op: 'refreshSnapshot', character: 'guang' }); assert.deepEqual(p.snapshot.characters[0].voice, he); assert.ok(p.shots.every((s) => s.media.voice!.stale)); assert.equal(redoCount(p, 'guang', he), 0);
+  assert.equal((await call('POST', `${P(f)}/op`, { op: 'refreshSnapshot', character: 'dun' })).status, 404);
 });
 test('Azure 人聲：逐字時間直接可用，失敗原因說得清楚', async () => {
   let p = await ok('POST', 'projects', { name: '雲端', type: '專業知識教學' }); const f = p.folder;

@@ -1,6 +1,6 @@
 // API KEY 存放在 Windows 認證管理員；金鑰只經由標準輸入輸出傳遞，不會出現在指令列、設定檔或紀錄中
 import { spawn } from 'node:child_process';
-import { NAMES, POWERSHELL } from './edition.ts';
+import { NAMES, POWERSHELL } from './place.ts';
 import { AppError } from './files.ts';
 
 const SCRIPT = `

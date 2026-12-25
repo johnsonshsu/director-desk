@@ -118,7 +118,7 @@ class Uninstaller {
     if (Kept > 0) Problems.Add("因為有資料沒有刪除，設定資料也一併保留：" + Names.DataDir);
     else { step("移除設定資料"); foreach (string p in P.Settings) Discard(p); }
     foreach (string d in P.Empty) Disk.RemoveIfEmpty(d);
-    foreach (string d in P.Roots) if (Path.GetFileName(d) == "導演台學員版專案") Disk.RemoveIfEmpty(d);
+    foreach (string d in P.Roots) if (Path.GetFileName(d) == "導演台專案" || Path.GetFileName(d) == "導演台學員版專案") Disk.RemoveIfEmpty(d);
   }
   public void RemoveProgram() {
     foreach (string f in Names.Shortcuts) try { if (File.Exists(f)) File.Delete(f); } catch (Exception e) { Problems.Add("無法移除捷徑：" + f + "（" + e.Message + "）"); }
@@ -130,8 +130,8 @@ class Uninstaller {
 
 class UninstallWindow : Window {
   Plan plan; RadioButton keep, wipe; Label info, state; Button go, cancel; bool busy;
-  public UninstallWindow() : base("解除安裝導演台") {
-    Say("解除安裝導演台", true);
+  public UninstallWindow() : base("解除安裝" + Names.App) {
+    Say("解除安裝" + Names.App, true);
     keep = Choice("保留專案、設定資料與模型", true); Say("重新安裝後可以繼續使用。", false, true);
     wipe = Choice("刪除專案、設定資料與模型", false); info = Say("正在計算占用空間…", false, true);
     Say("兩種選擇都會清除導演台存在 Windows 認證管理員的 API KEY。這只移除這台電腦上的金鑰，不會在供應商端停用；要停用，請到供應商網站操作。");
@@ -178,8 +178,8 @@ class UninstallWindow : Window {
 }
 
 class DoneWindow : Window {
-  public DoneWindow(Uninstaller u, bool all) : base("解除安裝導演台") {
-    Say(u.Problems.Count == 0 ? "已解除安裝導演台" : "已解除安裝，但有項目需要留意", true);
+  public DoneWindow(Uninstaller u, bool all) : base("解除安裝" + Names.App) {
+    Say(u.Problems.Count == 0 ? "已解除安裝" + Names.App : "已解除安裝，但有項目需要留意", true);
     Say(u.Keys > 0 ? "已從這台電腦清除 " + u.Keys + " 組 API KEY。這不會在供應商端停用金鑰；要停用，請到供應商網站操作。" : "這台電腦沒有導演台儲存的 API KEY。");
     Say(all ? "刪除的專案與資料在資源回收筒，清空前都可以還原（你同意永久刪除的除外）。" : "專案、設定資料與模型都已保留。");
     foreach (string p in u.Problems) Say(p);

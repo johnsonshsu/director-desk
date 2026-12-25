@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { cp, mkdir, readdir, rename, rm, rmdir, stat, statfs, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { Transform } from 'node:stream';
 import { Readable } from 'node:stream';
@@ -56,6 +57,8 @@ interface Saved { models: Record<string, { path: string; linked: boolean; verifi
 interface Live { stop: AbortController; cancel: boolean; step: string; done: number; total: number; finished: Promise<void> }
 const exists = (f: string) => stat(f).then(() => true, () => false);
 const MARK = 'director-desk.json';
+/** Hugging Face 工具共用的下載位置；其他程式下載過的模型會放在這裡 */
+export const HUBS = () => [...new Set([process.env.HF_HUB_CACHE, process.env.HF_HOME && join(process.env.HF_HOME, 'hub'), join(homedir(), '.cache/huggingface/hub')].filter((x): x is string => !!x))];
 
 async function hashFile(file: string, spec: { size: number; hash: string }, signal: AbortSignal) {
   const [kind, want] = spec.hash.split(':'), h = createHash(kind === 'git' ? 'sha1' : 'sha256');
@@ -116,6 +119,30 @@ export class Models {
     return null;
   }
   ready = async (kind: Kind) => (await Promise.all(this.#cat.models.filter((m) => m.kind === kind).map((m) => this.#info(m)))).some((m) => m.ready);
+
+  /** 電腦上已經有的模型直接拿來用，不必再下載，也不必填路徑。只讀取，內容逐檔核對過才使用 */
+  async discover(hubs: string[]): Promise<boolean> {
+    let found = false;
+    const dirs = async (d: string) => (await readdir(d, { withFileTypes: true }).catch(() => [])).filter((e) => e.isDirectory()).map((e) => join(d, e.name));
+    const places = (await Promise.all((await Promise.all(hubs.map(dirs))).flat().filter((d) => /models--/.test(d)).map((d) => dirs(join(d, 'snapshots'))))).flat();
+    for (const m of this.#cat.models) {
+      if (!this.#saved.models[m.id]) for (const dir of places) {
+        if (!(await this.#complete(m, dir))) continue;
+        let same = true; for (const f of m.files) if (!(await hashFile(join(dir, f.path), f, AbortSignal.timeout(300000)).catch(() => false))) { same = false; break; }
+        if (!same || this.#saved.models[m.id] || this.#live.has(m.id)) continue;
+        this.#saved.models[m.id] = { path: dir, linked: true, verified: [] }; found = true; break;
+      }
+      // 使用者為另一種模型指定的 Python 環境，如果也有需要的套件就共用
+      const r = this.#saved.runtimes[m.kind]; if (!this.#saved.models[m.id] || (r && (await exists(r.python)))) continue;
+      for (const x of Object.values(this.#saved.runtimes)) {
+        if (!x.linked || x === r || !(await exists(x.python))) continue;
+        const t = await runPython(x.python, ['-I', '-c', this.#cat.runtimes[m.kind].check], { signal: AbortSignal.timeout(120000) }).catch(() => null);
+        if (t?.code === 0 && !this.#live.has(m.id)) { this.#saved.runtimes[m.kind] = { ...x }; found = true; break; }
+      }
+    }
+    if (found) await this.#save();
+    return found;
+  }
 
   /** 開始或繼續下載。只會由使用者按下按鈕後呼叫 */
   async download(id: string) {

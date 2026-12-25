@@ -1,4 +1,4 @@
-# 導演台
+# 教學影片製作導演台
 
 在自己的電腦上，和 AI 一起把講稿做成 YouTube 影片。從講稿、分鏡、60 秒樣片到導出成片，每一步都由你審核；AI 只提出建議，不會自動修改。
 
@@ -45,7 +45,9 @@
 
 ## AI 連線與資料
 
-- 使用你自己的 Claude API KEY（依用量計費），或電腦上的 Ollama 模型。沒有設定 AI 時，其他功能照常運作。
+- 使用你自己的 Claude API KEY（依用量計費），或電腦上的 Ollama 模型。沒有設定 AI 時，其他功能照常運作。Claude 的月租方案不能用在這裡。
+- 設計分鏡與撰寫動畫建議使用 Claude；只有本機模型時也能製作，但畫面品質較差。
+- 第一次使用 Claude API 前，會先顯示預估費用並請你同意；沒有同意就不會送出。每個人請使用自己的 API KEY，不要共用。
 - API KEY 存在 Windows 認證管理員，不會寫進專案、範本或紀錄檔。
 - 專案存在你的電腦。使用雲端 AI 或雲端 TTS 時，畫面會標示要送出的內容；專案也可以設定「素材不得上傳雲端」。
 
@@ -76,4 +78,4 @@ npm test
 
 ## 授權
 
-導演台採用 [MIT 授權](LICENSE)。隨附元件各有自己的授權：Node.js、FFmpeg（LGPL 3.0 以上）、Noto Sans TC（SIL OFL 1.1）、React、Vite。完整清單與全文在 [app/licenses](app/licenses)，也可以在程式內「設定 → 關於與授權」閱讀。
+教學影片製作導演台採用 [MIT 授權](LICENSE)。隨附元件各有自己的授權：Node.js、FFmpeg（LGPL 3.0 以上）、Noto Sans TC（SIL OFL 1.1）、React、Vite。完整清單與全文在 [app/licenses](app/licenses)，也可以在程式內「設定 → 關於與授權」閱讀。

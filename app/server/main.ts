@@ -15,7 +15,7 @@ import { Ai, type Picture } from './ai.ts';
 import { Azure, isVoice } from './azure.ts';
 import { findBrowser, launch } from './browser.ts';
 import { Credentials } from './credentials.ts';
-import { EDITION, EXPLORER, NAMES, PROGRAM, ROOT } from './edition.ts';
+import { EXPLORER, NAMES, PROGRAM, ROOT } from './place.ts';
 import { AppError, inside, readJson, safeName, stamp, writeJson } from './files.ts';
 import { grab } from './frames.ts';
 import { missingChars } from './glyphs.ts';
@@ -23,7 +23,7 @@ import { handoffMarkdown } from './handoff.ts';
 import { Jobs, type Look } from './jobs.ts';
 import { LibraryStore } from './library.ts';
 import { Media } from './media.ts';
-import { type Catalog, Models, SPEAKERS } from './models.ts';
+import { type Catalog, HUBS, Models, SPEAKERS } from './models.ts';
 import { STAGE_CSP, STAGE_HTML } from './stage.ts';
 import { checkLink } from './links.ts';
 import { probe } from './ffmpeg.ts';
@@ -39,13 +39,14 @@ const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsaf
 const FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const KINDS: LibraryKind[] = ['characters', 'styles', 'fonts', 'audio'];
 
-export interface Options { dataDir: string; apiBase?: string; speechBase?: string; credentialPrefix?: string; port?: number; catalog?: Catalog }
+export interface Options { dataDir: string; apiBase?: string; speechBase?: string; credentialPrefix?: string; port?: number; catalog?: Catalog; /** 到哪些資料夾尋找已經下載過的模型 */ hubs?: string[] }
 
 export async function start(o: Options) {
   const lib = new LibraryStore(o.dataDir);
   await lib.load();
-  const store = new ProjectStore(lib), keys = new Credentials(o.credentialPrefix), ai = new Ai(keys, () => lib.settings.ollamaUrl, o.apiBase), jobs = new Jobs(store, ai, () => lib.settings, look), models = new Models(o.dataDir, () => lib.settings.modelsRoot, o.catalog), azure = new Azure(keys, () => lib.settings.azureRegion, o.speechBase), media = new Media(store, ai, models, azure, () => lib.settings), renders = new Renderer(store), templates = new Templates(o.dataDir, lib, store);
+  const store = new ProjectStore(lib), keys = new Credentials(o.credentialPrefix), ai = new Ai(keys, () => lib.settings.ollamaUrl, o.apiBase, () => !!lib.settings.agreed?.paid), jobs = new Jobs(store, ai, () => lib.settings, look), models = new Models(o.dataDir, () => lib.settings.modelsRoot, o.catalog), azure = new Azure(keys, () => lib.settings.azureRegion, o.speechBase), media = new Media(store, ai, models, azure, () => lib.settings), renders = new Renderer(store), templates = new Templates(o.dataDir, lib, store);
   await models.load();
+  const found = models.discover(o.hubs ?? []).catch((e) => { console.error(e); return false; });
   /** 修改單要給 AI 看的畫面。畫面抓不到時只送文字，不擋下修改 */
   async function look(p: Project, l: Look, signal: AbortSignal) {
     const out: Picture[] = [], s = p.shots.find((x) => x.id === l.shotId)!;
@@ -58,7 +59,7 @@ export async function start(o: Options) {
   }
   let origin = '';
 
-  const state = async (): Promise<AppState> => ({ version: VERSION, edition: EDITION, browser: !!findBrowser(), settings: lib.settings, providers: ai.providers, library: lib.library, dataDir: o.dataDir, rootWarning: /onedrive|dropbox|google ?drive/i.test(lib.settings.projectsRoot) ? '這個位置會同步到雲端。影片檔很大，建議改放在不會同步的資料夾。' : '', models: await models.view(), cloud: { ...azure.state, region: lib.settings.azureRegion } });
+  const state = async (): Promise<AppState> => ({ version: VERSION, browser: !!findBrowser(), settings: lib.settings, providers: ai.providers, library: lib.library, dataDir: o.dataDir, rootWarning: /onedrive|dropbox|google ?drive/i.test(lib.settings.projectsRoot) ? '這個位置會同步到雲端。影片檔很大，建議改放在不會同步的資料夾。' : '', models: await models.view(), cloud: { ...azure.state, region: lib.settings.azureRegion } });
   const json = async <T>(req: IncomingMessage): Promise<T> => {
     if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new AppError('資料格式不正確', 415);
     const parts: Buffer[] = []; let size = 0;
@@ -66,8 +67,7 @@ export async function start(o: Options) {
     try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new AppError('資料格式不正確'); }
   };
   const checkChoice = (c: AiChoice): AiChoice => {
-    const p = ai.provider(c.provider);
-    if (!p.usable) throw new AppError(`${p.name} 目前不能指派工作`);
+    ai.provider(c.provider);
     if (typeof c.model !== 'string' || !/^[\w.:/@-]{1,120}$/.test(c.model)) throw new AppError('請選擇模型');
     if (!['low', 'medium', 'high', 'xhigh', 'max'].includes(c.effort)) throw new AppError('思考程度不正確');
     return { provider: c.provider, model: c.model, effort: c.effort };
@@ -105,6 +105,7 @@ export async function start(o: Options) {
     }
     if (patch.ai) s.ai = checkChoice(patch.ai);
     if (patch.tasks) s.tasks = Object.fromEntries((['script', 'storyboard', 'review', 'animation'] as const).flatMap((k) => (patch.tasks![k] ? [[k, checkChoice(patch.tasks![k]!)]] : [])));
+    if (patch.agreed) s.agreed = { ...s.agreed, ...Object.fromEntries((['paid', 'asr'] as const).flatMap((k) => (typeof patch.agreed![k] === 'boolean' ? [[k, patch.agreed![k]]] : []))) };
     if (patch.voice) s.voice = checkVoice(patch.voice);
     if (patch.modelsRoot !== undefined) {
       const dir = patch.modelsRoot.trim();
@@ -217,6 +218,9 @@ export async function start(o: Options) {
           return p;
         }
         if (b === 'media') { const { kind, ids, note, look } = await json<{ kind: TaskKind; ids: string[]; note?: string; look?: boolean }>(req); if (!['voice', 'align', 'picture', 'check'].includes(kind) || !Array.isArray(ids)) break; return media.start(a, kind, ids.map(String), { note, look: look === true }); }
+        if (b === 'auto') { const { ids, redo } = await json<{ ids: string[]; redo?: boolean }>(req); if (!Array.isArray(ids)) break; return media.auto(a, ids.map(String), redo === true); }
+        // 開啟專案時呼叫：等找完電腦上的模型，再補做還沒對齊的人聲
+        if (b === 'tidy') { await found; await media.tidy(a); return state(); }
         // 校對台：確認修改單、上傳要給 AI 看的截圖
         if (b === 'order') { const { id, fit } = await json<{ id: string; fit?: 'hold' | 'speed' }>(req); return media.accept(a, String(id), fit === 'hold' || fit === 'speed' ? fit : undefined); }
         if (b === 'screenshot') {
@@ -301,7 +305,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const lock = join(dataDir, 'running.json'), old = await readJson<{ origin: string }>(lock).catch(() => null);
   const alive = old && (await fetch(`${old.origin}/api/ping`, { headers: { 'x-director': '1' }, signal: AbortSignal.timeout(1500) }).then((r) => r.json()).then((j) => j.app === 'director-desk').catch(() => false));
   if (alive) { console.log(`導演台已在執行：${old.origin}`); open(old.origin); } else {
-    const app = await start({ dataDir, port: Number(process.env.PORT) || 47800 });
+    const app = await start({ dataDir, port: Number(process.env.PORT) || 47800, hubs: HUBS() });
     await writeJson(lock, { origin: app.origin });
     console.log(`導演台已啟動：${app.origin}\n關閉這個視窗就會結束導演台。`);
     open(app.origin);

@@ -168,13 +168,13 @@ function Audio() {
 }
 
 /* ---------- AI 連線 ---------- */
-const TASKS: [AiTask, string, string][] = [['script', '寫稿與改寫', '產生草稿、改寫單一段落'], ['storyboard', '設計分鏡', '依定稿講稿設計畫面'], ['animation', '撰寫動畫', '把已審核的分鏡寫成動畫程式'], ['review', '檢查與查證', '檢查講稿規則、尋找出處']];
+const TASKS: [AiTask, string, string][] = [['script', '寫稿與改寫', '產生草稿、改寫單一段落'], ['storyboard', '設計分鏡', '依定稿講稿設計畫面'], ['animation', '撰寫動畫', '把已審核的分鏡寫成動畫程式，最影響畫面品質'], ['review', '檢查與查證', '檢查講稿規則、尋找出處']];
 function AiPage() {
-  const { state, setState, attempt, toast } = useApp(), [busy, setBusy] = useState(''), [key, setKey] = useState(''), { settings, providers } = state, student = state.edition === 'student';
+  const { state, setState, attempt, toast } = useApp(), [busy, setBusy] = useState(''), [key, setKey] = useState(''), { settings, providers } = state;
   const run = (id: string, fn: () => Promise<AppState>, done = '') => attempt(async () => { setBusy(id); try { setState(await fn()); if (done) toast(done); return true; } finally { setBusy(''); } });
   const setTask = (t: AiTask, c: AiChoice | null) => { const tasks = { ...settings.tasks }; if (c) tasks[t] = c; else delete tasks[t]; void run('', () => api('PATCH', 'settings', { tasks })); };
   return <>
-    <Head title="AI 連線" desc={student ? '使用你自己的 Claude API KEY（依用量計費），或這台電腦上的 Ollama 模型。沒有設定時，其他功能照常運作。' : '月租方案使用你自己登入的官方程式；API KEY 則直接連到供應商，依用量計費。'}><button className="btn" disabled={!!busy} onClick={() => run('all', () => api('POST', 'check'))}>{busy === 'all' && <span className="spin" />}全部重新檢查</button></Head>
+    <Head title="AI 連線" desc="使用你自己的 Claude API KEY（依用量計費），或這台電腦上的 Ollama 模型。沒有設定時，其他功能照常運作。"><button className="btn" disabled={!!busy} onClick={() => run('all', () => api('POST', 'check'))}>{busy === 'all' && <span className="spin" />}全部重新檢查</button></Head>
     <div className="stack lg">
       <section className="panel"><h2>供應商</h2><div style={{ overflowX: 'auto' }}><table><thead><tr><th>名稱</th><th>方式</th><th>狀態</th><th>設定</th><th /></tr></thead><tbody>{providers.map((x) => (
         <tr key={x.id}><td><strong>{x.name}</strong><div className="small muted">{x.note}</div></td><td>{x.method}</td>
@@ -183,17 +183,17 @@ function AiPage() {
             {x.keyTail && <span className="small">目前的金鑰：<span className="tc">••••{x.keyTail}</span></span>}
             <div className="row" style={{ flexWrap: 'nowrap' }}><input type="password" autoComplete="off" spellCheck={false} aria-label="Claude API 金鑰" placeholder={x.keyTail ? '貼上新的金鑰' : '貼上 API KEY'} value={key} onChange={(e) => setKey(e.target.value)} /><button className="btn sm" disabled={!key.trim() || !!busy}>儲存</button></div>
             {x.keyTail && <button type="button" className="btn sm ghost" style={{ justifySelf: 'start' }} disabled={!!busy} onClick={() => run('key', () => api('DELETE', 'key'), '金鑰已刪除')}>刪除金鑰</button>}
-          </form> : x.id === 'ollama' ? <AutoText aria-label="Ollama 網址" value={settings.ollamaUrl} save={(ollamaUrl) => void run('', () => api('PATCH', 'settings', { ollamaUrl }))} /> : <span className="small muted">自動尋找電腦上的程式</span>}</td>
+            {settings.agreed?.paid && <div className="row small"><span>已同意付費使用</span><button type="button" className="btn sm ghost" disabled={!!busy} onClick={() => run('paid', () => api('PATCH', 'settings', { agreed: { paid: false } }), '已停用；下次使用前會再詢問')}>停用</button></div>}
+          </form> : x.id === 'ollama' ? <AutoText aria-label="Ollama 網址" value={settings.ollamaUrl} save={(ollamaUrl) => void run('', () => api('PATCH', 'settings', { ollamaUrl }))} /> : null}</td>
           <td><button className="btn sm" disabled={!!busy} onClick={() => run(x.id, () => api('POST', `check/${x.id}`))}>{busy === x.id && <span className="spin" />}重新檢查</button></td></tr>))}</tbody></table></div></section>
-      <section className="panel"><h2>工作分配</h2><p className="small muted">不同工作可以交給不同的 AI。「使用預設」就是畫面右上角選擇的 AI。</p><table><tbody>{TASKS.map(([k, t, d]) => {
+      <section className="panel"><h2>工作分配</h2><p className="small muted">不同工作可以交給不同的 AI。「自動」會以品質優先：設計分鏡與撰寫動畫在 Claude 可用時交給 Claude，其他工作使用畫面右上角選擇的 AI。</p><table><tbody>{TASKS.map(([k, t, d]) => {
         const c = settings.tasks[k], p = providers.find((x) => x.id === c?.provider), m = p?.models.find((x) => x.id === c?.model);
         return <tr key={k}><td><strong>{t}</strong><div className="small muted">{d}</div></td><td><div className="row" style={{ justifyContent: 'flex-end' }}>
-          <select style={{ width: 'auto' }} aria-label={`${t}使用的 AI`} value={c?.provider ?? ''} onChange={(e) => { const n = providers.find((x) => x.id === (e.target.value as ProviderId)); if (!n) return setTask(k, null); if (!n.models.length) return toast(`${n.name} 目前沒有可用的模型`); setTask(k, { provider: n.id, model: n.models[0].id, effort: settings.ai.effort }); }}><option value="">使用預設</option>{providers.filter((x) => x.usable).map((x) => <option key={x.id} value={x.id}>{x.name}（{x.method}）</option>)}</select>
+          <select style={{ width: 'auto' }} aria-label={`${t}使用的 AI`} value={c?.provider ?? ''} onChange={(e) => { const n = providers.find((x) => x.id === (e.target.value as ProviderId)); if (!n) return setTask(k, null); if (!n.models.length) return toast(`${n.name} 目前沒有可用的模型`); setTask(k, { provider: n.id, model: n.models[0].id, effort: settings.ai.effort }); }}><option value="">自動</option>{providers.map((x) => <option key={x.id} value={x.id}>{x.name}（{x.method}）</option>)}</select>
           {c && <select style={{ width: 'auto' }} aria-label={`${t}使用的模型`} value={c.model} onChange={(e) => setTask(k, { ...c, model: e.target.value })}>{!m && <option value={c.model}>{c.model}</option>}{p?.models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
           {c && !!m?.efforts.length && <select style={{ width: 'auto' }} aria-label={`${t}的思考程度`} value={effortOf(p!.method, m.efforts, c.effort)} onChange={(e) => setTask(k, { ...c, effort: e.target.value as AiChoice['effort'] })}>{m.efforts.map((x) => <option key={x} value={x}>{effortName(p!.method, x)}</option>)}</select>}</div></td></tr>;
       })}</tbody></table></section>
-      {student ? <div className="note"><strong>如何取得 API KEY</strong><p className="small">用自己的帳號登入 <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a>，建立一組 API KEY 後貼到上方。金鑰只存在這台電腦的 Windows 認證管理員，請勿和別人共用。Claude 的月租方案不能用在這裡。</p><p className="small">「AI 找出處」會使用 Claude 的網頁搜尋，除了一般用量，搜尋次數也會另外計費。</p></div>
-        : <div className="note"><strong>月租方案的使用範圍</strong><p className="small">Anthropic 規定訂閱登入供 Claude Code 與原生應用程式的一般使用。提供給學員的版本沒有月租連線，只能使用每位學員自己的 API KEY 或本機模型。</p></div>}
+      <div className="note"><strong>如何取得 API KEY</strong><p className="small">用自己的帳號登入 <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a>，建立一組 API KEY 後貼到上方。金鑰只存在這台電腦的 Windows 認證管理員，請勿和別人共用。Claude 的月租方案不能用在這裡。</p><p className="small">第一次使用前，導演台會先顯示預估費用並請你同意。想控制花費，可以在後台採預付儲值，並關閉自動加值。</p><p className="small">「AI 找出處」會使用 Claude 的網頁搜尋，除了一般用量，搜尋次數也會另外計費。</p></div>
     </div>
   </>;
 }
@@ -206,9 +206,9 @@ function About() {
   const table = (title: string, note: string, list: Item[]) => <section className="panel"><h2>{title}</h2><p className="small muted">{note}</p><div style={{ overflowX: 'auto' }}><table><thead><tr><th>名稱</th><th>用途</th><th>授權</th></tr></thead><tbody>{list.map((x) => (
     <tr key={x.name}><td><strong>{x.name}</strong>{x.version && <div className="small muted">{x.version}</div>}{x.url && <a className="small" href={x.url} target="_blank" rel="noreferrer">來源</a>}</td><td>{x.use}</td><td>{x.license}{x.files && <div className="row small">{x.files.map((f) => <a key={f} href={`/files/license/${f}`} target="_blank" rel="noreferrer">{f}</a>)}</div>}</td></tr>))}</tbody></table></div></section>;
   return <>
-    <Head title="關於與授權" desc={`導演台 ${state.version}（${state.edition === 'student' ? '學員版' : '自用版'}）`} />
+    <Head title="關於與授權" desc={`教學影片製作導演台 ${state.version}`} />
     {L && <div className="stack lg">
-      {table(state.edition === 'student' ? '隨程式附帶' : '學員版安裝檔會附帶', '點檔名可以閱讀授權全文。', L.bundled)}
+      {table('隨程式附帶', '點檔名可以閱讀授權全文。', L.bundled)}
       {table('選配，需要時才下載', '不在安裝檔內，由你在「模型管理」自行下載。', L.optional)}
       {table('使用電腦上已有的程式與字體', '導演台不附帶也不散布。', L.external)}
     </div>}

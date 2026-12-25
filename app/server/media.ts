@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { approveBlockers } from '../shared/rules.ts';
+import { claudeFor, pickAi } from '../shared/choice.ts';
+import { approveBlockers, needsPicture, needsVoice } from '../shared/rules.ts';
 import { readingsIn } from '../shared/readings.ts';
-import { checkMarks, cuesOf } from '../shared/timing.ts';
+import { alignState, checkMarks, cuesOf } from '../shared/timing.ts';
 import { voiceFor, voiceProblem, voicesOf } from '../shared/voices.ts';
 import type { ChangeOrder, MediaTask, Project, Settings, Shot, TaskItem, TaskKind, VoiceTake } from '../shared/types.ts';
 import { type Ai, AiError } from './ai.ts';
@@ -15,7 +16,7 @@ import { type Browser, launch } from './browser.ts';
 import { AppError } from './files.ts';
 import { type Models, runPython, SPEAKERS } from './models.ts';
 import { isDrawn, layoutName } from '../shared/page.ts';
-import { drawShot } from './pictures.ts';
+import { drawShot, stillGood } from './pictures.ts';
 import { orderLeft, pictureHash, type ProjectStore, renderHash } from './projects.ts';
 
 const SCRIPT = join(import.meta.dirname, '../python/speech.py');
@@ -34,7 +35,8 @@ export function wavMs(b: Buffer): number {
   throw bad();
 }
 
-type Run = { task: MediaTask; stop: AbortController };
+type Run = { task: MediaTask; stop: AbortController; done: Promise<void> };
+const STAGES = ['voice', 'align', 'picture', 'check'] as const;
 
 export class Media {
   store: ProjectStore; ai: Ai; models: Models; azure: Azure; settings: () => Settings;
@@ -57,16 +59,17 @@ export class Media {
     const lane = (k: TaskKind) => (k === 'align' ? 'voice' : k), busy = this.list(folder).filter((t) => t.state === 'running' && lane(t.kind) === lane(kind)).flatMap((t) => t.items.map((i) => i.id)), dup = shots.filter((s) => busy.includes(s.id));
     if (dup.length) throw new AppError(`${dup.map((s) => s.id).join('、')} 正在製作中`, 409);
     if (typeof note !== 'string' || (!orderId && note.length > 1000)) throw new AppError('修改要求太長，上限 1000 字');
-    if (kind === 'picture') this.#canDraw(p, shots);
-    else if (kind !== 'check') {
+    if (kind === 'picture') { this.#canDraw(p, shots); this.#pay('animation'); }
+    else if (kind === 'check') { if (look) this.#pay('review'); }
+    else {
       const silent = shots.filter((s) => !s.narration.trim()); if (silent.length) throw new AppError(`${silent.map((s) => s.id).join('、')} 沒有旁白`);
       if (kind === 'voice') await this.#canSpeak(p, shots); else await this.#canAlign(shots);
     }
-    const task: MediaTask = { id: randomUUID(), folder, kind, ...(orderId && { orderId }), items: shots.map((s) => ({ id: s.id, state: 'waiting', step: '等待中', error: '' })), state: 'running', startedAt: Date.now(), ms: 0 }, run: Run = { task, stop: new AbortController() };
+    const task: MediaTask = { id: randomUUID(), folder, kind, ...(orderId && { orderId }), items: shots.map((s) => ({ id: s.id, state: 'waiting', step: '等待中', error: '' })), state: 'running', startedAt: Date.now(), ms: 0 }, run: Run = { task, stop: new AbortController(), done: Promise.resolve() };
     this.#runs.set(task.id, run);
     for (const [id, r] of this.#runs) if (this.#runs.size > 40 && r.task.state !== 'running') this.#runs.delete(id);
     const work = kind === 'picture' ? this.#pictures(run, p, shots, note.trim()) : kind === 'check' ? this.#check(run, p, shots, look) : (this.#speech = this.#speech.catch(() => {}).then(() => (kind === 'voice' ? this.#voices(run, p, shots) : this.#align(run, shots.map((s) => ({ s, v: s.media.voice! }))))));
-    void work.catch((e) => { for (const i of task.items) if (i.state === 'waiting' || i.state === 'running') Object.assign(i, { state: 'error', step: '', error: message(e) }); }).then(async () => {
+    run.done = work.catch((e) => { for (const i of task.items) if (i.state === 'waiting' || i.state === 'running') Object.assign(i, { state: 'error', step: '', error: message(e) }); }).then(async () => {
       const off = run.stop.signal.aborted;
       if (off) for (const i of task.items) if (i.state !== 'done') Object.assign(i, { state: 'cancelled', step: '', error: '' });
       // 先接著開始修改單的下一步，再標示這一步結束，畫面才不會以為已經全部完成
@@ -74,6 +77,82 @@ export class Media {
       task.ms = Date.now() - task.startedAt; task.state = off ? 'cancelled' : 'done';
     });
     return task;
+  }
+
+  /** 會計費的 AI 要先同意過一次 */
+  #pay(task: 'animation' | 'review') { this.ai.allow(pickAi(this.settings(), this.ai.providers, task).choice); }
+  /* ---------- 一鍵製作 ---------- */
+  #tried = new Set<string>();
+  /** 補做還沒對齊的人聲；每一版只自動試一次，做不到時由畫面說明原因 */
+  async tidy(folder: string) {
+    if (this.busy(folder) || !(await this.models.ready('asr'))) return;
+    const L = (await this.store.get(folder)).shots.filter((s) => alignState(s) === 'estimate' && !this.#tried.has(`${folder}/${s.id}/${s.media.voice!.version}`)).slice(0, 60);
+    if (!L.length) return;
+    for (const s of L) this.#tried.add(`${folder}/${s.id}/${s.media.voice!.version}`);
+    await this.start(folder, 'align', L.map((s) => s.id));
+  }
+  /** 人聲、對齊、動畫、檢查一路做完；某個分鏡失敗不影響其他分鏡。redo 表示連同本機模型做的動畫一起重做 */
+  async auto(folder: string, ids: string[], redo: boolean): Promise<MediaTask> {
+    const p = await this.store.get(folder);
+    if (!ids.length || ids.some((id) => !p.shots.some((s) => s.id === id))) throw new AppError('沒有需要製作的分鏡');
+    if (!p.finalized) throw new AppError('講稿還沒定稿', 409);
+    if (!p.snapshot.style || !p.snapshot.fonts) throw new AppError('請先選取風格與字體', 409);
+    const wait = p.shots.filter((s) => ids.includes(s.id) && s.storyboardStatus !== 'approved'); if (wait.length === new Set(ids).size) throw new AppError(`${wait.slice(0, 6).map((s) => s.id).join('、')}${wait.length > 6 ? ` 等 ${wait.length} 個分鏡` : ''} 還沒審核通過`, 409);
+    if ([...this.#runs.values()].some((r) => r.task.folder === folder && r.task.kind === 'auto' && r.task.state === 'running')) throw new AppError('正在製作中', 409);
+    if (p.shots.some((s) => ids.includes(s.id) && isDrawn(s))) this.#pay('animation');
+    const task: MediaTask = { id: randomUUID(), folder, kind: 'auto', items: STAGES.map((id) => ({ id, state: 'waiting', step: '等待中', error: '' })), state: 'running', startedAt: Date.now(), ms: 0 }, run: Run = { task, stop: new AbortController(), done: Promise.resolve() };
+    this.#runs.set(task.id, run);
+    run.done = this.#auto(run, new Set(ids), redo).catch((e) => { if (!run.stop.signal.aborted) for (const i of task.items) if (i.state !== 'done') Object.assign(i, { state: 'error', step: '', error: i.state === 'running' ? message(e) : '前面的步驟沒有完成' }); }).then(() => {
+      const off = run.stop.signal.aborted; if (off) for (const i of task.items) if (i.state === 'waiting' || i.state === 'running') Object.assign(i, { state: 'cancelled', step: '', error: '' });
+      task.ms = Date.now() - task.startedAt; task.state = off ? 'cancelled' : 'done';
+    });
+    return task;
+  }
+  async #auto(run: Run, ids: Set<string>, redo: boolean) {
+    const folder = run.task.folder, signal = run.stop.signal, made = new Set<string>(), heard = new Set<string>(), shots = async () => { const p = await this.store.get(folder); return { p, L: p.shots.filter((s) => ids.has(s.id) && s.storyboardStatus === 'approved') }; };
+    // 先讓已經開始的工作做完，避免同一個分鏡重複製作
+    await Promise.all([...this.#runs.values()].filter((r) => r !== run && r.task.folder === folder && r.task.state === 'running').map((r) => r.done)); signal.throwIfAborted();
+    /** 執行一種工作並等它完成，回傳沒做成的原因 */
+    const step = async (t: TaskItem, kind: TaskKind, L: Shot[], bad: string[]) => {
+      for (let i = 0; i < L.length; i += 60) {
+        const part = L.slice(i, i + 60), task = await this.start(folder, kind, part.map((s) => s.id)), child = this.#runs.get(task.id)!, stop = () => child.stop.abort();
+        signal.addEventListener('abort', stop, { once: true }); if (signal.aborted) stop();
+        const show = () => { const now = task.items.filter((x) => x.state === 'running'); t.step = `${i + task.items.filter((x) => x.state === 'done' || x.state === 'error').length}/${L.length}${now.length ? `　${now.map((x) => `${x.id} ${x.step}`).join('、')}` : ''}`; };
+        const timer = setInterval(show, 400); show();
+        try { await child.done; } finally { clearInterval(timer); signal.removeEventListener('abort', stop); }
+        signal.throwIfAborted();
+        for (const x of task.items) if (x.state === 'error') bad.push(`${x.id} ${x.error}`);
+        this.#runs.delete(task.id); // 結果已經整理到一鍵製作，不再另外列出
+      }
+    };
+    const skip = (await shots()).p.shots.filter((s) => ids.has(s.id) && s.storyboardStatus !== 'approved');
+    for (const kind of STAGES) {
+      const t = run.task.items.find((i) => i.id === kind)!, bad: string[] = []; Object.assign(t, { state: 'running', step: '準備中' });
+      let { p, L } = await shots(), n = 0;
+      if (kind === 'voice') {
+        const can: Shot[] = [];
+        for (const s of L.filter(needsVoice)) await this.#canSpeak(p, [s]).then(() => can.push(s), (e) => bad.push(message(e)));
+        n = can.length; await step(t, kind, can, bad);
+      } else if (kind === 'align') {
+        const loose = L.filter((s) => alignState(s) === 'estimate'), ready = await this.models.ready('asr');
+        for (const s of [...loose, ...L.filter((s) => s.media.voice?.auto.length === 0)]) heard.add(s.id);
+        for (const s of loose) this.#tried.add(`${folder}/${s.id}/${s.media.voice!.version}`);
+        if (ready) { n = loose.length; await step(t, kind, loose, bad); } else if (loose.length) bad.push('還沒安裝語音辨識，字幕與動作的時間是推算的');
+      } else if (kind === 'picture') {
+        const can = L.filter((s) => isDrawn(s) && (needsPicture(s) || !!s.media.picture?.issues?.length || (redo && !/^Claude/.test(s.media.picture!.model))));
+        for (const s of skip) bad.push(`${s.id} 還沒審核通過，先略過`);
+        for (const s of L) if (!isDrawn(s) && needsPicture(s)) bad.push(`${s.id} 的圖片、錄影或版面還沒準備好`);
+        n = can.length; for (const s of can) made.add(s.id); await step(t, kind, can, bad);
+        // 新動畫可能用到先前沒對上的詞，再補一次對齊
+        const loose = (await shots()).L.filter((s) => alignState(s) === 'estimate' && !heard.has(s.id)); if (loose.length && (await this.models.ready('asr'))) await step(t, 'align', loose, bad);
+      } else {
+        await step(t, kind, L, bad); n = L.length;
+        // 檢查出文字重疊或被遮住的舊動畫，重做一次再檢查
+        ({ L } = await shots()); const { p: q } = await shots(), again = L.filter((s) => isDrawn(s) && s.media.picture && !made.has(s.id) && q.checks[s.id]?.findings.some((f) => f.kind === 'picture' && f.track === 'picture' && f.sure === '高' && !f.done));
+        if (again.length) { await step(t, 'picture', again, bad); await step(t, 'check', again, bad); }
+      }
+      Object.assign(t, { state: bad.length ? 'error' : 'done', step: n ? `完成 ${n} 個` : '不需要', error: bad.slice(0, 8).join('；') + (bad.length > 8 ? `；另外還有 ${bad.length - 8} 項` : '') });
+    }
   }
 
   /* ---------- 修改單 ---------- */
@@ -202,7 +281,7 @@ export class Media {
 
   /** 自動檢查：先一次聽完還沒比對過的人聲，再逐一檢查分鏡 */
   async #check(run: Run, p: Project, shots: Shot[], look: boolean) {
-    const signal = run.stop.signal, folder = run.task.folder, item = (id: string) => run.task.items.find((i) => i.id === id)!, s = this.settings(), choice = s.tasks.review ?? s.ai;
+    const signal = run.stop.signal, folder = run.task.folder, item = (id: string) => run.task.items.find((i) => i.id === id)!, s = this.settings(), { choice } = pickAi(s, this.ai.providers, 'review');
     const quiet = shots.filter((x) => x.media.voice && !x.media.voice.stale && !x.media.voice.check), deaf = new Map<string, string>();
     if (quiet.length) {
       const why = !(await this.models.ready('asr')) ? '還沒安裝語音辨識模型' : '';
@@ -228,7 +307,7 @@ export class Media {
   }
 
   async #pictures(run: Run, p: Project, shots: Shot[], note: string) {
-    const s = this.settings(), choice = s.tasks.animation ?? s.ai, model = this.ai.provider(choice.provider).models.find((m) => m.id === choice.model)?.name ?? choice.model, queue = [...shots], signal = run.stop.signal, folder = run.task.folder, lanes = this.ai.provider(choice.provider).method === '本機' ? 1 : 3; // 本機模型一次只能處理一個，同時送出只會互相等待
+    const s = this.settings(), { choice } = pickAi(s, this.ai.providers, 'animation'), named = (c: typeof choice) => this.ai.provider(c.provider).models.find((m) => m.id === c.model)?.name ?? c.model, queue = [...shots], signal = run.stop.signal, folder = run.task.folder, lanes = this.ai.provider(choice.provider).method === '本機' ? 1 : 3; // 本機模型一次只能處理一個，同時送出只會互相等待
     let browser: Browser | undefined;
     try {
       browser = await launch();
@@ -238,8 +317,13 @@ export class Media {
           t.state = 'running'; const began = Date.now();
           try {
             const old = note && cur ? await readFile(join(this.store.shotDir(folder, shot.id), cur.file), 'utf8').catch(() => '') : '', ref = !old && p.components.some((c) => c.id === shot!.component) ? await readFile(join(p.path, 'components', `${shot.component}.js`), 'utf8').catch(() => '') : '';
-            const r = await drawShot({ ai: this.ai, choice, browser: browser!, p, shot, note, old, ref, libDir: this.store.lib.filesDir, signal: AbortSignal.any([signal, AbortSignal.timeout(1200000)]), onStep: (x) => { t.step = x; } });
-            await this.store.addPicture(folder, shot.id, r.code, { inputHash: pictureHash(shot), model, note, cues: r.cues, ...(r.issues.length && { issues: r.issues }), took: Date.now() - began, orderId: run.task.orderId });
+            const draw = (c: typeof choice, backup: boolean) => drawShot({ ai: this.ai, choice: c, backup, browser: browser!, p, shot: shot!, note, old, ref, libDir: this.store.lib.filesDir, signal: AbortSignal.any([signal, AbortSignal.timeout(1200000)]), onStep: (x) => { t.step = x; } });
+            // 本機模型做不好時，自動改由 Claude 接手
+            const next = choice.provider === 'ollama' ? claudeFor(s, this.ai.providers) : null; let used = choice, r = await draw(choice, !!next).catch((e) => { signal.throwIfAborted(); if (!next || !(e instanceof AiError)) throw e; return null; });
+            if (next && (!r || r.issues.length)) { t.step = '改由 Claude 製作'; used = next; r = await draw(next, false); }
+            // 重做後仍有問題，就不取代原本沒有問題的畫面
+            if (r!.issues.length && cur && !cur.stale && !cur.issues?.length && (await stillGood(browser!, p, shot, join(this.store.shotDir(folder, shot.id), cur.file), this.store.lib.filesDir))) throw new AppError(`自動重做 ${r!.tries} 次，排版仍有問題，已保留原本的畫面：${r!.issues.join('；')}`);
+            await this.store.addPicture(folder, shot.id, r!.code, { inputHash: pictureHash(shot), model: named(used), note, cues: r!.cues, ...(r!.issues.length && { issues: r!.issues }), took: Date.now() - began, orderId: run.task.orderId });
             Object.assign(t, { state: 'done', step: '' });
           } catch (e) { Object.assign(t, { state: 'error', step: '', error: message(e) }); }
         }

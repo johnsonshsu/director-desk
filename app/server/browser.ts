@@ -4,19 +4,17 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { STUDENT } from './edition.ts';
 import { AppError } from './files.ts';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const at = (dirs: (string | undefined)[], file: string) => dirs.filter((d) => d !== undefined).map((d) => join(d, file)).find(existsSync);
-/** 學員版規定使用 Chrome；自用版沒有 Chrome 時改用 Edge */
-export function findBrowser(e = process.env, student = STUDENT) {
+export function findBrowser(e = process.env) {
   const pf = [e.ProgramW6432, e.ProgramFiles, e['ProgramFiles(x86)']]; // 由 32 位元的安裝程式啟動時，ProgramFiles 可能指到 x86
-  return e.DIRECTOR_BROWSER || at([...pf, e.LOCALAPPDATA], 'Google/Chrome/Application/chrome.exe') || (student ? undefined : at(pf, 'Microsoft/Edge/Application/msedge.exe'));
+  return e.DIRECTOR_BROWSER || at([...pf, e.LOCALAPPDATA], 'Google/Chrome/Application/chrome.exe');
 }
 export function browserPath() {
   const exe = findBrowser();
-  if (!exe) throw new AppError(`找不到 Google Chrome${STUDENT ? '' : ' 或 Edge'}，無法檢查動畫或輸出影片。請先安裝 Chrome`, 500);
+  if (!exe) throw new AppError('找不到 Google Chrome，無法檢查動畫或輸出影片。請先安裝 Chrome', 500);
   return exe;
 }
 

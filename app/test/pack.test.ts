@@ -14,6 +14,7 @@ let dir = '', root = '', at = '', data = '', c1: ReturnType<typeof compiler>;
 const env = (o = {}) => ({ ...process.env, DD_TEST_ROOT: root, DD_TEST_TAG: TAG, DD_TEST_AUTO: '1', DD_TEST_NOOPEN: '1', DD_TEST_ERASE: '1', ...o });
 const run = (exe: string, args: string[] = [], o = {}) => new Promise<{ code: number; err: string }>((r) => { const p = execFile(exe, args, { env: env(o), encoding: 'utf8' }, (_e, _out, err) => r({ code: p.exitCode ?? -1, err })); });
 const put = (f: string, s: string | object) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, typeof s === 'string' ? s : JSON.stringify(s)); };
+const link = (file: string, to: string) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$s = (New-Object -ComObject WScript.Shell).CreateShortcut('${file}'); $s.TargetPath = '${to}'; $s.Save()`], { stdio: 'pipe' });
 const hasReg = () => { try { execFileSync('reg.exe', ['query', REG], { stdio: 'pipe' }); return true; } catch { return false; } };
 const setup = async (version: string, extra: Record<string, string>) => {
   const w = join(dir, `v${version}`), f = join(w, 'files'); mkdirSync(f, { recursive: true }); const c = compiler(w, version, true);
@@ -40,7 +41,7 @@ test('系統檢查：只接受 Windows 11 x64，提示文字與規格一致', ()
   const exe = c1.run(join(dir, 'check/t.exe'), 'x86', ['SystemCheck.cs', join(dir, 'check/T.cs')], [], 'exe');
   const out = execFileSync(exe, ['10,0,22000,8664', '10,0,26200,8664', '10,0,21999,8664', '10,0,19045,8664', '10,0,19045,14c', '10,0,26100,aa64', '6,1,7601,8664'], { encoding: 'utf8' }).trim().split(/\r?\n/);
   assert.deepEqual(out.slice(0, 7).map((l) => l.startsWith('True')), [true, true, false, false, false, false, false]);
-  assert.equal(out[3].split('|')[1], '導演台需要 Windows 11（x64），不支援 Windows 10、ARM 電腦與 Mac。~~目前系統：Windows 10（x64），組建 19045~~如何查看系統：~設定 > 系統 > 關於~查看「Windows 規格」的版本，以及「裝置規格」的系統類型。');
+  assert.equal(out[3].split('|')[1], '教學影片製作導演台需要 Windows 11（x64），不支援 Windows 10、ARM 電腦與 Mac。~~目前系統：Windows 10（x64），組建 19045~~如何查看系統：~設定 > 系統 > 關於~查看「Windows 規格」的版本，以及「裝置規格」的系統類型。');
   assert.match(out[4], /Windows 10（32 位元）/); assert.match(out[5], /Windows 11（ARM64），組建 26100.*設定 > 系統 > 系統資訊/); assert.match(out[6], /Windows 7（x64）/);
   assert.equal(out[7], `True|${release().split('.')[2]}|x64`);
 });
@@ -52,16 +53,19 @@ test('不符合的系統：不留下任何檔案', async () => {
 
 test('安裝與更新：不清除資料與金鑰', async () => {
   assert.equal((await run(join(dir, 'v1.0.0/setup.exe'))).code, 0);
-  assert.equal(readFileSync(join(at, 'app/a.txt'), 'utf8'), 'A1'); for (const d of ['Desktop', 'StartMenu']) assert.ok(existsSync(join(root, d, '導演台.lnk'))); assert.ok(hasReg());
+  assert.equal(readFileSync(join(at, 'app/a.txt'), 'utf8'), 'A1'); for (const d of ['Desktop', 'StartMenu']) assert.ok(existsSync(join(root, d, '教學影片製作導演台.lnk'))); assert.ok(hasReg());
   put(join(data, 'settings.json'), { keep: 1 }); await keys.set('claude-api', 'sk-test-not-a-real-key');
+  // 改名前的捷徑：指向導演台的要移除，使用者自己的同名捷徑要保留
+  link(join(root, 'Desktop/導演台.lnk'), join(at, LAUNCHER)); link(join(root, 'StartMenu/導演台.lnk'), process.execPath);
   assert.equal((await run(await setup('1.1.0', { 'app/a.txt': 'A3' }))).code, 0); assert.equal(readFileSync(join(at, 'app/a.txt'), 'utf8'), 'A3'); assert.equal(existsSync(join(at, 'app/舊檔.txt')), false); assert.equal(existsSync(`${at}.old`), false);
   assert.ok(existsSync(join(data, 'settings.json'))); assert.equal(await new Credentials(`DirectorDeskStudentTest${TAG}`).get('claude-api'), 'sk-test-not-a-real-key');
+  assert.deepEqual(readdirSync(join(root, 'Desktop')), ['教學影片製作導演台.lnk']); assert.equal(readdirSync(join(root, 'StartMenu')).length, 2); assert.match(execFileSync('reg.exe', ['query', REG, '/v', 'DisplayIcon'], { encoding: 'utf8' }), /DisplayIcon/);
 });
 
 test('靜默解除安裝：保留資料，只清除導演台的金鑰', async () => {
   await other.set('claude-api', 'sk-test-other'); put(join(at, '我的筆記.txt'), 'mine');
   const r = await uninstall(['/S']); assert.match(r, /^keys=1 kept=0/); assert.match(r, /不是導演台安裝的檔案/);
-  assert.deepEqual(readdirSync(at), ['我的筆記.txt']); assert.ok(existsSync(join(data, 'settings.json'))); assert.equal(hasReg(), false); assert.equal(existsSync(join(root, 'Desktop/導演台.lnk')), false);
+  assert.deepEqual(readdirSync(at), ['我的筆記.txt']); assert.ok(existsSync(join(data, 'settings.json'))); assert.equal(hasReg(), false); assert.equal(existsSync(join(root, 'Desktop/教學影片製作導演台.lnk')), false);
   assert.equal(await new Credentials(`DirectorDeskStudentTest${TAG}`).get('claude-api'), ''); assert.equal(await new Credentials(`DirectorDeskStudentTest${TAG}X`).get('claude-api'), 'sk-test-other', '名稱相近的其他憑證不能動');
   await rm(at, { recursive: true });
 });

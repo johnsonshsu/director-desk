@@ -47,7 +47,7 @@ before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'director-測試 空格-'));
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   await mkdir(join(dir, 'data'));
-  await writeFile(join(dir, 'data', 'settings.json'), JSON.stringify({ schema: 1, projectsRoot: join(dir, '影片專案'), ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' } }));
+  await writeFile(join(dir, 'data', 'settings.json'), JSON.stringify({ schema: 1, projectsRoot: join(dir, '影片專案'), ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, agreed: { paid: true } }));
   app = await boot();
 });
 after(async () => { await app.close(); fake.close(); await new Credentials(PREFIX).delete('claude-api'); await rm(dir, { recursive: true, force: true }); });

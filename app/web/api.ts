@@ -35,6 +35,8 @@ interface ProjectContext {
   /** 人聲與動畫的製作工作 */
   tasks: MediaTask[];
   startTask(kind: TaskKind, ids: string[], note?: string, look?: boolean): Promise<boolean>;
+  /** 一鍵製作 */
+  startAuto(ids: string[], redo: boolean): Promise<boolean>;
   refreshTasks(): Promise<void>;
 }
 export const ProjectCtx = createContext<ProjectContext>(null!);

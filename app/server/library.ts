@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SCHEMA } from '../shared/types.ts';
 import type { Character, Library, LibraryKind, Settings, Style } from '../shared/types.ts';
-import { NAMES, POWERSHELL, ROOT, STUDENT } from './edition.ts';
+import { POWERSHELL, projectsHome, ROOT } from './place.ts';
 import { AppError, inside, readJson, toTrash, writeJson } from './files.ts';
 
 const exec = promisify(execFile);
@@ -46,21 +46,20 @@ export class LibraryStore {
   async load() {
     const s = await readJson<Settings>(join(this.dir, 'settings.json')), l = await readJson<Library>(join(this.dir, 'library.json'));
     if ((s?.schema ?? 0) > SCHEMA) throw new AppError('設定檔由較新版的導演台建立，請更新程式後再開啟', 409);
-    const def: Settings = { schema: SCHEMA, projectsRoot: '', reviewer: '', ollamaUrl: 'http://127.0.0.1:11434', ai: { provider: STUDENT ? 'claude-api' : 'claude-cli', model: 'claude-opus-5-6', effort: 'medium' }, tasks: {}, voice: { source: 'record', speaker: '' }, azureRegion: '', modelsRoot: '' };
+    const def: Settings = { schema: SCHEMA, projectsRoot: '', reviewer: '', ollamaUrl: 'http://127.0.0.1:11434', ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, tasks: {}, voice: { source: 'record', speaker: '' }, azureRegion: '', modelsRoot: '' };
     this.settings = { ...def, ...s };
-    if (!this.settings.projectsRoot) this.settings.projectsRoot = join(await videosFolder(), NAMES.projects);
-    if (STUDENT) { // 從自用版帶來的設定可能指定月租，改回 API KEY
-      const ok = (c?: { provider: string }) => c?.provider === 'claude-api' || c?.provider === 'ollama', S = this.settings;
-      if (!ok(S.ai)) S.ai = def.ai;
-      S.tasks = Object.fromEntries(Object.entries(S.tasks).filter(([, c]) => ok(c)));
-    }
+    if (!this.settings.projectsRoot) this.settings.projectsRoot = projectsHome(await videosFolder());
+    // 舊設定可能指定已經移除的月租連線，改回 API KEY
+    const S = this.settings, ok = (c?: { provider: string }) => c?.provider === 'claude-api' || c?.provider === 'ollama';
+    if (!ok(S.ai)) S.ai = def.ai;
+    S.tasks = Object.fromEntries(Object.entries(S.tasks).filter(([, c]) => ok(c)));
     this.library = { ...seed(), ...l };
     if ((await this.#bundledFont()) || !l) await this.saveLibrary();
   }
-  /** 學員版附上預設字體：舊一點的 Windows 11 沒有內建 Noto Sans TC */
+  /** 附上預設字體：舊一點的 Windows 11 沒有內建 Noto Sans TC */
   async #bundledFont() {
     const f = this.library.fonts.find((x) => x.id === 'noto'), from = join(ROOT, 'fonts/NotoSansTC-VF.ttf'), file = 'noto-sans-tc.ttf', to = join(this.filesDir, file), size = (p: string) => stat(p).then((s) => s.size, () => 0);
-    if (!STUDENT || !f || (f.file && f.file !== file) || !(await size(from))) return false;
+    if (!f || (f.file && f.file !== file) || !(await size(from))) return false;
     if ((await size(from)) !== (await size(to))) { await mkdir(this.filesDir, { recursive: true }); await copyFile(from, to); }
     if (f.file) return false;
     f.file = file; return true;

@@ -1,6 +1,6 @@
-// 本機模型（Ollama）：思考開關、直接回傳程式碼、一次只做一個、排版問題交給人決定；以及批次變更狀態
+// 本機模型（Ollama）：思考開關、直接回傳程式碼、一次只做一個、重做後仍有排版問題時不取代原本的畫面；以及批次變更狀態
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -36,9 +36,11 @@ const off = (n: number) => code(`  return \`<rect width="1920" height="1080"/>\$
 
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'director-本機-')); await mkdir(join(dir, 'data'));
-  await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+  // 系統隨機分到的連接埠可能是 fetch 禁用的（例如 5060、6000），所以自己從安全範圍挑
+  const port = () => 20000 + Math.floor(Math.random() * 20000);
+  for (;;) if (await new Promise<boolean>((r) => { fake.once('error', () => r(false)); fake.listen(port(), '127.0.0.1', () => r(true)); })) break;
   await writeFile(join(dir, 'data/settings.json'), JSON.stringify({ schema: 1, projectsRoot: join(dir, '專案'), ollamaUrl: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`, ai: { provider: 'ollama', model: 'deep', effort: 'medium' } }));
-  app = await start({ dataDir: join(dir, 'data'), credentialPrefix: `DirectorDeskTest-L${process.pid}`, apiBase: 'http://127.0.0.1:9' });
+  app = await start({ port: port(), dataDir: join(dir, 'data'), credentialPrefix: `DirectorDeskTest-L${process.pid}`, apiBase: 'http://127.0.0.1:9' });
   await ok('POST', 'check/ollama');
   P = `projects/${encodeURIComponent((await ok('POST', 'projects', { name: '本機', type: '專業知識教學' })).folder)}`;
   await op({ op: 'pickCharacters', ids: ['guang'], none: false }); await op({ op: 'pickStyle', id: 'flat' }); await op({ op: 'pickFonts', title: 'noto', body: 'noto', number: 'noto' });
@@ -73,10 +75,15 @@ test('動畫：直接回傳程式碼、一次只做一個、忘了取出工具�
 test('動畫：說明哪一行寫錯、停不下來就重寫；只剩排版問題時保留最好的一版', async () => {
   assert.match(syntaxError('export function draw() {\n  const a = `${1`;\n}'), /第 \d 行/); assert.equal(syntaxError('export const a = 1;\nexport function draw() { return ""; }'), '');
   seen = []; replies = [code('  return `${ms;'), { content: '```js\nexport function draw(ms) { ' + 'const a = 1; '.repeat(9), done_reason: 'length' }, off(2), off(1), off(3)];
-  const t = await draw(['S01']); assert.equal(t.items[0].state, 'done', t.items[0].error); assert.equal(seen.length, 5); assert.match(seen[1].messages[1].content, /語法錯誤/);
-  let s = (await ok('GET', P)).shots[0].media.picture!; assert.deepEqual([s.version, s.issues], [2, ['文字「太靠右的文字0」超出畫面']]);
+  let t = await draw(['S01']); assert.match(t.items[0].error, /重做 5 次.*已保留原本的畫面/); assert.equal((await ok('GET', P)).shots[0].media.picture!.version, 1); assert.equal(seen.length, 5); assert.match(seen[1].messages[1].content, /語法錯誤/);
+  // 存檔的動畫其實有問題（以前的檢查沒發現）時，換成問題較少的新版
+  const { path, shots } = await ok('GET', P), f = join(path, 'shots/S01', shots[0].media.picture!.file), keep = await readFile(f, 'utf8'); await writeFile(f, /```js\n([\s\S]*?)```/.exec(off(3).content)![1]);
+  replies = Array.from({ length: 5 }, () => off(1)); t = await draw(['S01']); assert.equal(t.items[0].state, 'done', t.items[0].error); assert.equal((await ok('GET', P)).shots[0].media.picture!.version, 2); await writeFile(f, keep);
+  // 原本的動畫已經過期時才保留問題最少的一版，影片不會因此做不完
+  await op({ op: 'shot', id: 'S01', patch: { note: '光線往右' } }); await op({ op: 'statuses', ids: ['S01'], status: 'approved' }); replies = [off(3), off(2), off(1), off(3), off(2)]; t = await draw(['S01']); assert.equal(t.items[0].state, 'done', t.items[0].error);
+  let s = (await ok('GET', P)).shots[0].media.picture!; assert.deepEqual([s.version, s.issues], [3, ['文字「太靠右的文字0」超出畫面']]);
   seen = []; replies = Array(5).fill(code('  return `${ms;')); const bad = await draw(['S01']); assert.match(bad.items[0].error, /寫了 5 次.*無法執行/); assert.match(seen[2].messages[1].content, /從頭撰寫/);
-  s = (await ok('GET', P)).shots[0].media.picture!; assert.equal(s.version, 2, '無法執行的程式不存檔');
+  s = (await ok('GET', P)).shots[0].media.picture!; assert.equal(s.version, 3, '無法執行的程式不存檔');
 });
 test('動畫元件：示範的寫法真的能執行；字太小、看不清楚、超出底框都會抓到', async () => {
   const p = await ok('GET', P), s = p.shots[0], cfg = stageConfig(p, s, 5000), b = await launch(), none = { fonts: [], images: [] };
@@ -89,7 +96,9 @@ test('動畫元件：示範的寫法真的能執行；字太小、看不清楚�
     const every = /名稱有 (.*?)。沒有/.exec(PARTS(false))![1].split('、').map((x) => x.split(' ')[0]);
     assert.equal((await run(`[${every.map((x) => `'${x}'`)}].map((x, i) => kit.icon(x, 100 + i * 120, 300)).join('')`)).error, '', '說明列出的圖示都存在');
     assert.equal((await run("kit.title('標題', 1) + kit.card('很長的卡片文字會自動換行縮小', 960, 500, { icon: 'box', fill: p.accent }) + kit.arrow(100, 800, 900, 800) + kit.plot([1, 4, 2], { show: ms / dur })")).error, '');
-    for (const [body, want] of [["kit.icon('火箭', 1, 1)", /可用的圖示/], ["kit.card('甲', 'x', 1)", /必須是數字/], ["kit.text({ x: 1 })", /kit\.text 的 x、y/], ["kit.text('小字', 300, 300, { size: 14 })", /太小/], ["kit.text('看不見', 300, 300, { size: 60, fill: p.paper })", /看不清楚/], ["'<rect x=\"300\" y=\"300\" width=\"200\" height=\"100\" fill=\"#ffcc00\"/>' + kit.text('這段文字比底框寬', 350, 370, { size: 40 })", /超出它的底框/], ["kit.text('被蓋住的文字', 300, 370, { size: 40 }) + kit.card('', 420, 360)", /被其他圖形蓋住/]] as [string, RegExp][]) assert.match((await run(body)).error, want, body);
+    assert.equal((await run(`'<path d="M300 400H700" stroke="#c8402f" stroke-width="8"/>' + kit.text('底線不算穿過文字', 300, 370, { size: 50 })`)).error, '');
+    for (const [body, want] of [["kit.icon('火箭', 1, 1)", /可用的圖示/], ["kit.card('甲', 'x', 1)", /必須是數字/], ["kit.text({ x: 1 })", /kit\.text 的 x、y/], ["kit.text('小字', 300, 300, { size: 14 })", /太小/], ["kit.text('看不見', 300, 300, { size: 60, fill: p.paper })", /看不清楚/], ["'<rect x=\"300\" y=\"300\" width=\"200\" height=\"100\" fill=\"#ffcc00\"/>' + kit.text('這段文字比底框寬', 350, 370, { size: 40 })", /超出它的底框/], ["kit.text('被蓋住的文字', 300, 370, { size: 40 }) + kit.card('', 420, 360)", /被其他圖形蓋住/],
+      [`kit.text('直條擋住一個字', 300, 370, { size: 60 }) + '<rect x="420" y="300" width="40" height="100" fill="#000000"/>'`, /被其他圖形蓋住/], [`'<path d="M200 350H900" stroke="#c8402f" stroke-width="8"/>' + kit.text('線條穿過', 300, 370, { size: 60 })`, /有線條穿過/], [`kit.text('前後兩段', 300, 370, { size: 60 }) + kit.text('只疊到一點', 520, 370, { size: 60 })`, /重疊/]] as [string, RegExp][]) assert.match((await run(body)).error, want, body);
   } finally { await b.close(); }
 });
 test('本機模型一直重複時立刻停止並重來；只要求一個分鏡就只收一筆', async () => {

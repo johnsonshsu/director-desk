@@ -111,10 +111,12 @@ export function syntaxError(code: string): string {
     const m = /^code:(\d+)\r?\n(.*)/.exec((e as Error).stack ?? ''); return `語法錯誤：${(e as Error).message}${m ? `；第 ${m[1]} 行：${m[2].trim().slice(0, 200)}` : ''}`;
   }
 }
-/** issues 是試算後仍存在的文字排版問題；程式能執行，但要由人決定修改或重做 */
+/** 用目前的檢查重新判斷已經存檔的動畫；以前通過的不一定沒有問題 */
+export const stillGood = async (browser: Browser, p: Project, s: Shot, file: string, libDir: string) => { const code = await readFile(file, 'utf8').catch(() => ''); return !!code && !(await trial(browser, code, stageConfig(p, s, durationOf(s)), await stageAssets(p, libDir))).error; };
+/** issues 是重做到上限後仍存在的文字排版問題 */
 export interface Drawn { code: string; cues: string[]; tries: number; issues: string[] }
-export async function drawShot(o: { ai: Ai; choice: AiChoice; browser: Browser; p: Project; shot: Shot; note: string; old: string; /** 範本的參考動畫 */ ref?: string; libDir: string; signal: AbortSignal; onStep(s: string): void }): Promise<Drawn> {
-  const { p, shot: s } = o, i = p.shots.indexOf(s), voice = s.media.voice?.stale ? null : s.media.voice, dur = voice ? durationOf(s) : Math.max(durationOf(s), shotMs(1000)), cfg = stageConfig(p, s, dur), local = o.ai.provider(o.choice.provider).method === '本機', most = local ? 5 : 3, assets = await stageAssets(p, o.libDir);
+export async function drawShot(o: { ai: Ai; choice: AiChoice; browser: Browser; p: Project; shot: Shot; note: string; old: string; /** 範本的參考動畫 */ ref?: string; libDir: string; /** 做不好時還有 Claude 可以接手，不必一直重試 */ backup?: boolean; signal: AbortSignal; onStep(s: string): void }): Promise<Drawn> {
+  const { p, shot: s } = o, i = p.shots.indexOf(s), voice = s.media.voice?.stale ? null : s.media.voice, dur = voice ? durationOf(s) : Math.max(durationOf(s), shotMs(1000)), cfg = stageConfig(p, s, dur), local = o.ai.provider(o.choice.provider).method === '本機', most = local && o.backup ? 2 : 5, assets = await stageAssets(p, o.libDir);
   const who = (x: Shot) => x.characters.map((c) => ({ name: p.snapshot.characters.find((y) => y.id === c.characterId)?.name, expression: c.expression }));
   const near = (x?: Shot) => (x ? `${x.id}（${layoutName(x.layout)}）：${x.summary}${x.advice?.idea ? `；${x.advice.idea.slice(0, 120)}` : ''}` : '（無）'), part = s.layout === 'text_animation';
   const base = `${context(p)}
@@ -131,7 +133,7 @@ ${o.old && o.note ? `目前的程式：\n${o.old}` : o.ref ? `範本的參考動
   let prompt = base, best: Drawn | undefined, last = '';
   for (let n = 1; ; n++) {
     o.onStep(n === 1 ? 'AI 撰寫中' : `AI 修正中（第 ${n} 次）`);
-    const a = await o.ai.ask(o.choice, { system: systemOf(part, local), prompt, schema: SCHEMA, code: true, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
+    const a = await o.ai.ask(n > 3 && !local ? { ...o.choice, effort: 'high' } : o.choice, { system: systemOf(part, local), prompt, schema: SCHEMA, code: true, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
     const code = typeof raw === 'string' ? `${raw.trim().replace(/^```\w*\n/, '').replace(/\n```$/, '')}\n` : '';
     o.onStep('檢查畫面');
     const wrong = a.cut ? '寫得太長，沒有寫完' : code.length < 40 ? '沒有回傳程式' : code.length > 200000 ? '程式太長，請簡化' : syntaxError(code), r = wrong ? { error: wrong, cues: [], issues: [] } : await trial(o.browser, code, cfg, assets);
@@ -139,12 +141,13 @@ ${o.old && o.note ? `目前的程式：\n${o.old}` : o.ref ? `範本的參考動
     if (!r.error) return { code, cues: r.cues, tries: n, issues: [] };
     if (r.issues.length && (!best || r.issues.length < best.issues.length)) best = { code, cues: r.cues, tries: n, issues: r.issues.map((x) => x.text) };
     if (/瀏覽器已關閉/.test(r.error)) throw new AppError(r.error, 500);
-    // 能播放、只剩排版問題的版本不丟掉，連同問題一起交給使用者決定
+    // 重做到上限才保留問題最少的一版，避免影片因此做不完；程式本身不能執行時，雲端只試 3 次
+    if (!local && n >= 3 && !best) throw new AiError(`AI 寫了 ${n} 次，程式仍然無法執行：${r.error}`);
     if (n >= most) { if (best) return { ...best, tries: n }; throw new AiError(`AI 寫了 ${n} 次，程式仍然無法執行：${r.error}`); }
     // 改了還是同樣的錯，表示它看不出問題在哪，換成從頭寫
     // 小模型只聽到「重疊」不知道要往哪裡移，直接說出可以放的位置
     const tip = local && /重疊|蓋住|字幕區/.test(r.error) ? `\n修正方法：${part ? '' : 'title 佔用 y 55～205，其他文字與卡片放在 y 260～930；'}上下兩段文字的 y 至少相差字級的 1.4 倍；意思重複的文字直接刪掉。` : '';
-    prompt = r.error === last || a.cut ? `${base}\n\n${a.cut ? '上一次的程式' : '前兩次的程式都'}出現的問題：${r.error}${tip}\n請換一個更簡單的寫法，從頭撰寫完整程式。` : `${base}\n\n你上一次的程式：\n${code}\n\n試算時發現問題：${r.error}${tip}\n請修正並回傳完整程式。`;
+    prompt = r.error === last || a.cut || (!local && n === 3) ? `${base}\n\n${a.cut ? '上一次的程式' : '之前的程式都'}出現的問題：${r.error}${tip}\n請換一個更簡單的寫法，從頭撰寫完整程式。` : `${base}\n\n你上一次的程式：\n${code}\n\n試算時發現問題：${r.error}${tip}\n請修正並回傳完整程式。`;
     last = r.error;
   }
 }

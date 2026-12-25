@@ -28,6 +28,14 @@ def simplified(text):
     return out.value if n == len(text) else text
 
 
+# 旁白寫「4 箱」、辨識成「四箱」，唸法相同，不能當成唸錯
+DIGITS = str.maketrans("0123456789两〇", "零一二三四五六七八九二零")
+
+
+def sound(text):
+    return simplified(text).translate(DIGITS)
+
+
 def load_wav(path, rate=16000):
     """讀取 16 位元 WAV，轉成單聲道並重新取樣。不用 faster-whisper 內建的讀檔，因為它和新版 PyAV 不相容"""
     import numpy as np
@@ -68,7 +76,7 @@ def align(job):
         emit(event="start", id=it["id"])
         text, audio = it["text"], load_wav(it["wav"])
         want = [(i, c) for i, c in enumerate(text) if c.isalnum()]
-        key = [simplified(c) for _, c in want]
+        key = [sound(c) for _, c in want]
 
         def listen(prompt):
             segs, _ = model.transcribe(audio, language="zh", word_timestamps=True, initial_prompt=prompt, condition_on_previous_text=False)
@@ -77,7 +85,7 @@ def align(job):
                 chars = [c for c in w.word if c.isalnum()]
                 heard += [(c, w.start + (w.end - w.start) * i / len(chars)) for i, c in enumerate(chars)]
             found = {}
-            for a, b, n in difflib.SequenceMatcher(None, key, [simplified(c) for c, _ in heard], autojunk=False).get_matching_blocks():
+            for a, b, n in difflib.SequenceMatcher(None, key, [sound(c) for c, _ in heard], autojunk=False).get_matching_blocks():
                 for k in range(n):
                     found[a + k] = heard[b + k][1]
             return found, heard
@@ -114,6 +122,20 @@ def align(job):
             if at > last:
                 times.append({"pos": want[i][0], "at": at})
                 last = at
+        # 其餘沒對上的字依前後的時間平均分配，每個字都有時間，動畫不論用哪個詞對時都不需要人標記
+        have, every = {t["pos"]: t["at"] for t in times}, []
+        end = (int(max(np.flatnonzero(loud), default=len(audio) // 160)) + 1) * 10
+        for pos, _ in want:
+            if pos in have:
+                every.append([pos, have[pos]])
+                continue
+            low = every[-1][1] if every else 0
+            left = [p for p, _ in want if p >= pos]
+            high = next(((n, have[p]) for n, p in enumerate(left) if p in have), (len(left), max(end, low)))
+            at = low + (high[1] - low) // (high[0] + (1 if every else 0) or 1) if every else 0
+            if (at > low and at < high[1]) or not every:
+                every.append([pos, at])
+        times = [{"pos": p, "at": a} for p, a in every]
         wrong = "".join(c if i not in plain else "·" for i, (_, c) in enumerate(want)).strip("·") if len(plain) < len(want) else ""
         emit(event="done", id=it["id"], auto=times, check={"match": round(len(plain) / len(want), 3), "wrong": wrong, "heard": said if wrong else ""})
 

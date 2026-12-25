@@ -29,18 +29,18 @@ function Root() {
     <App value={{ state, setState, toast, attempt }}>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>跳到主要內容</a>
       <Topbar settings={r[0] === 'settings'} />
-      {!state.browser && <div className="note bad small" role="alert" style={{ margin: '12px 20px 0' }}><strong>{state.edition === 'student' ? '還沒有安裝 Google Chrome' : '找不到 Chrome 或 Edge'}</strong><p>檢查動畫與輸出影片都需要 Chrome。請到 <a href="https://www.google.com/chrome/" target="_blank" rel="noreferrer">google.com/chrome</a> 下載並安裝，完成後<button className="btn sm ghost" onClick={() => attempt(async () => setState(await api('GET', 'state')))}>重新檢查</button></p></div>}
+      {!state.browser && <div className="note bad small" role="alert" style={{ margin: '12px 20px 0' }}><strong>還沒有安裝 Google Chrome</strong><p>檢查動畫與輸出影片都需要 Chrome。請到 <a href="https://www.google.com/chrome/" target="_blank" rel="noreferrer">google.com/chrome</a> 下載並安裝，完成後<button className="btn sm ghost" onClick={() => attempt(async () => setState(await api('GET', 'state')))}>重新檢查</button></p></div>}
       {r[0] === 'settings' ? <SettingsPage page={r[1] || 'general'} rest={r.slice(2)} /> : r[0] === 'p' && r[1] ? <ProjectPage key={r[1]} folder={r[1]} page={r[2] || 'overview'} focus={r[3]} /> : <Home />}
       <div id="toast" role="status" aria-live="polite" className={message ? 'on' : ''}>{message}</div>
     </App>
   );
 
   function Topbar({ settings }: { settings: boolean }) {
-    const { ai } = state!.settings, usable = state!.providers.filter((p) => p.usable), p = state!.providers.find((x) => x.id === ai.provider)!, m = p.models.find((x) => x.id === ai.model);
+    const { ai } = state!.settings, usable = state!.providers, p = state!.providers.find((x) => x.id === ai.provider)!, m = p.models.find((x) => x.id === ai.model);
     const change = (v: Partial<typeof ai>) => attempt(async () => setState(await api('PATCH', 'settings', { ai: { ...ai, ...v } })));
     return (
       <header className="top">
-        <a className="brand" href="#/"><Slate />導演台</a>
+        <a className="brand" href="#/"><Slate />教學影片製作導演台</a>
         <nav aria-label="主選單"><a href="#/" aria-current={settings ? undefined : 'page'}>專案</a><a href="#/settings/general" aria-current={settings ? 'page' : undefined}>設定</a></nav>
         <div className="ai">
           <a className="row small" href="#/settings/ai" title={p.detail}><span className={`dot ${p.state}`} />{STATE_NAMES[p.state]}</a>

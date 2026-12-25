@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clock, nextStep, sampleGate, stepDone, stepName, STEPS, totalMs } from '../shared/rules.ts';
-import type { Bounds, Job, JobInput, MediaTask, Op, Project, StepKey, TaskKind } from '../shared/types.ts';
+import type { AppState, Bounds, Job, JobInput, MediaTask, Op, Project, StepKey, TaskKind } from '../shared/types.ts';
 import { castDiff, redoCount, voicesOf } from '../shared/voices.ts';
 import { api, link, ProjectCtx, projectPath, libFile, snapFile, useApp, useProject, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, ShotFrame, StyleSample } from './figure.tsx';
@@ -52,11 +52,16 @@ export function ProjectPage({ folder, page, focus }: { folder: string; page: str
   useEffect(() => { if (!making) return; const t = setInterval(() => void refreshTasks(), 1000); return () => clearInterval(t); }, [making, refreshTasks]);
   const startTask = useCallback(async (kind: TaskKind, ids: string[], note?: string, look?: boolean) => { await queue.current; const t = await attempt(() => api<MediaTask>('POST', `${projectPath(folder)}/media`, { kind, ids, note, look })); if (t) await refreshTasks(); return !!t; }, [folder, attempt, refreshTasks]);
 
+  const startAuto = useCallback(async (ids: string[], redo: boolean) => { await queue.current; const t = await attempt(() => api<MediaTask>('POST', `${projectPath(folder)}/auto`, { ids, redo })); if (t) await refreshTasks(); return !!t; }, [folder, attempt, refreshTasks]);
+  // 開啟專案或剛裝好語音辨識時，自動補做還沒對齊的人聲
+  const { state: { models }, setState } = useApp(), asr = models.models.some((m) => m.kind === 'asr' && m.ready);
+  useEffect(() => { let on = true; void api<AppState>('POST', `${projectPath(folder)}/tidy`).then((s) => { if (on) { setState(s); void refreshTasks(); } }, () => {}); return () => { on = false; }; }, [folder, asr, setState, refreshTasks]);
+
   if (!p) return <main id="main" className="home">{error ? <Empty><p>{error}</p><a className="btn" href="#/">回到專案列表</a></Empty> : <p className="row"><span className="spin" />讀取中…</p>}</main>;
   const View = VIEWS[page] ?? Overview, cur = VIEWS[page] ? page : 'overview';
   const item = (k: string, t: string, mark: React.ReactNode, done = false) => <a key={k} href={link(folder, k)} aria-current={cur === k ? 'page' : undefined}><span className={`mk ${done ? 'done' : ''}`} aria-hidden="true">{mark}</span>{t}{done && <span className="sr">（完成）</span>}</a>;
   return (
-    <ProjectCtx value={{ p, op, reload, jobs, startJob, tasks, startTask, refreshTasks, dropJob: (id) => setJobs((l) => l.filter((j) => j.id !== id)) }}>
+    <ProjectCtx value={{ p, op, reload, jobs, startJob, tasks, startTask, startAuto, refreshTasks, dropJob: (id) => setJobs((l) => l.filter((j) => j.id !== id)) }}>
       <div className="shell">
         <aside className="side"><div className="pname"><strong className="wrap">{p.name}</strong><div className="small muted">{p.type}</div></div>
           <nav aria-label="專案步驟">{item('overview', '總覽', '·')}

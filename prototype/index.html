@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI 影片導演台｜原型</title>
+<title>教學影片製作導演台｜原型</title>
 <style>
 /* 介面採中性灰，讓影片畫面成為唯一的彩色來源，方便判斷顏色 */
 :root {
@@ -169,9 +169,7 @@ window.SEED = (function () {
 
   const EFFORT = ['low', 'medium', 'high', 'xhigh', 'max'];
   const providers = [
-    { id: 'claude-cli', name: 'Claude Code', method: '月租', state: 'ok', note: '使用你自己登入的官方 CLI，APP 不保存帳密', models: ['Claude Opus 5.6', 'Claude Sonnet 5.6', 'Claude Haiku 5.5', 'Claude Fable 5.2'], efforts: EFFORT },
-    { id: 'codex-cli', name: 'Codex CLI', method: '月租', state: 'login', note: '使用條款尚未查證，啟用前請確認', models: ['依 CLI 設定'], efforts: [] },
-    { id: 'claude-api', name: 'Claude API', method: 'API KEY', state: 'none', note: '金鑰存入 Windows 認證管理員', models: ['Claude Opus 5.6', 'Claude Sonnet 5.6', 'Claude Haiku 5.5', 'Claude Fable 5.2'], efforts: EFFORT },
+    { id: 'claude-api', name: 'Claude API', method: 'API KEY', state: 'ok', note: '金鑰存入 Windows 認證管理員', models: ['Claude Opus 5.6', 'Claude Sonnet 5.6', 'Claude Haiku 5.5', 'Claude Fable 5.2'], efforts: EFFORT },
     { id: 'ollama', name: 'Ollama', method: '本機', state: 'down', note: '文字模型，不需網路', models: ['依本機已下載模型'], efforts: [] },
   ];
 
@@ -247,7 +245,7 @@ window.SEED = (function () {
   ];
 
   const jobs = [
-    ['寫稿與改寫', 'claude-cli'], ['拆分鏡', 'claude-cli'], ['撰寫動畫程式', 'claude-cli'], ['自動檢查', 'claude-cli'],
+    ['寫稿與改寫', 'claude-api'], ['拆分鏡', 'claude-api'], ['撰寫動畫程式', 'claude-api'], ['自動檢查', 'claude-api'],
   ].map(([name, provider]) => ({ name, provider }));
 
   const voices = [
@@ -502,7 +500,7 @@ window.SEED = (function () {
   const S = {
     projects: D.projects, characters: D.characters, styles: D.styles, fonts: D.fonts, audio: D.audio,
     providers: D.providers, templates: D.templates, jobs: D.jobs, models: D.models, places: D.places, place: 0, alp: null,
-    ai: { provider: 'claude-cli', model: 'Claude Opus 5.6', effort: 'medium' },
+    ai: { provider: 'claude-api', model: 'Claude Opus 5.6', effort: 'medium' },
     q: '', ftype: '', tab: 'all', ptab: 'all', atab: 'all', proofShot: null, side: 'chat',
     pick: false, region: null, shot: null, tracks: { voice: false, picture: true, sfx: false, music: false },
     checks: {}, exp: null, chapter: null, draft: '',
@@ -653,7 +651,7 @@ window.SEED = (function () {
   /* ---------- 共用外框 ---------- */
   function topbar() {
     const r = route(), pr = by(S.providers, S.ai.provider);
-    return `<header class="top"><a class="brand" href="#/">${I.slate}導演台</a>
+    return `<header class="top"><a class="brand" href="#/">${I.slate}教學影片製作導演台</a>
       <nav aria-label="主選單"><a href="#/" ${r[0] !== 'settings' ? 'aria-current="page"' : ''}>專案</a><a href="#/settings/characters" ${r[0] === 'settings' ? 'aria-current="page"' : ''}>設定</a></nav>
       <div class="ai"><a class="row small" href="#/settings/ai" title="查看 AI 連線"><span class="dot ${pr.state}"></span>${PSTATE[pr.state]}</a>
       <select id="ai-p" data-in="aip" aria-label="AI 供應商">${S.providers.map((x) => `<option value="${x.id}" ${x.id === pr.id ? 'selected' : ''}>${x.name}（${x.method}）</option>`).join('')}</select>
@@ -702,10 +700,10 @@ window.SEED = (function () {
       audio: () => head('音效與音樂', '授權沒填的項目，導出成片前會提醒。', `<label class="btn pri">匯入音檔<input class="sr" type="file" accept="audio/*" data-in="audiofile"></label>`) +
         `<div class="tabs" role="group" aria-label="類型">${[['all', '全部'], ['music', '音樂'], ['sfx', '音效']].map(([a, t]) => `<button data-act="atab" data-v="${a}" aria-pressed="${S.atab === a}">${t}</button>`).join('')}</div>
         <div style="overflow-x:auto"><table><thead><tr><th>試聽</th><th>名稱</th><th>情緒／用途</th><th>長度</th><th>BPM</th><th>授權備註</th></tr></thead><tbody>${S.audio.filter((a) => S.atab === 'all' || a.kind === S.atab).map((a) => `<tr><td><button class="btn icon" data-act="tone" data-id="${a.id}" aria-label="試聽 ${esc(a.name)}">${I.play}</button></td><td>${esc(a.name)}</td><td>${esc(a.mood)}</td><td class="tc">${a.len}</td><td class="tc">${a.bpm || '—'}</td><td><input type="text" data-in="alic" data-id="${a.id}" value="${esc(a.license)}" placeholder="授權未填" aria-label="${esc(a.name)} 的授權備註"></td></tr>`).join('')}</tbody></table></div><p class="small muted" style="margin-top:10px">試聽為合成音，只示範操作。</p>`,
-      ai: () => head('AI 連線', '月租方案使用你自己登入的官方 CLI；API KEY 則直接連到供應商。') +
-        `<div class="stack lg"><section class="panel"><h2>供應商</h2><div style="overflow-x:auto"><table><thead><tr><th>名稱</th><th>方式</th><th>狀態</th><th>設定</th><th></th></tr></thead><tbody>${S.providers.map((x) => `<tr><td><strong>${x.name}</strong><div class="small muted">${x.note}</div></td><td>${x.method}</td><td><span class="row small"><span class="dot ${x.state}"></span>${PSTATE[x.state]}</span></td><td>${x.method === 'API KEY' ? `<input type="password" disabled placeholder="原型不接受輸入金鑰" aria-label="${x.name} 金鑰">` : `<span class="tc">${x.id === 'ollama' ? '127.0.0.1:11434' : x.id === 'claude-cli' ? 'claude' : 'codex'}</span>`}</td><td><button class="btn sm" data-act="recheck" data-id="${x.id}">重新檢查</button></td></tr>`).join('')}</tbody></table></div></section>
+      ai: () => head('AI 連線', '使用你自己的 Claude API KEY（依用量計費），或這台電腦上的 Ollama 模型。') +
+        `<div class="stack lg"><section class="panel"><h2>供應商</h2><div style="overflow-x:auto"><table><thead><tr><th>名稱</th><th>方式</th><th>狀態</th><th>設定</th><th></th></tr></thead><tbody>${S.providers.map((x) => `<tr><td><strong>${x.name}</strong><div class="small muted">${x.note}</div></td><td>${x.method}</td><td><span class="row small"><span class="dot ${x.state}"></span>${PSTATE[x.state]}</span></td><td>${x.method === 'API KEY' ? `<input type="password" disabled placeholder="原型不接受輸入金鑰" aria-label="${x.name} 金鑰">` : `<span class="tc">127.0.0.1:11434</span>`}</td><td><button class="btn sm" data-act="recheck" data-id="${x.id}">重新檢查</button></td></tr>`).join('')}</tbody></table></div></section>
         <section class="panel"><h2>工作分配</h2><p class="small muted">不同工作可以交給不同的 AI。</p><table style="table-layout:fixed"><tbody>${S.jobs.map((j, i) => `<tr><td style="width:34%">${j.name}</td><td><select data-in="job" data-id="${i}" aria-label="${j.name} 使用的 AI">${S.providers.map((x) => `<option value="${x.id}" ${x.id === j.provider ? 'selected' : ''}>${x.name}（${x.method}）</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></section>
-        <div class="note"><strong>月租方案的使用範圍</strong><p class="small">Anthropic 規定訂閱登入供 Claude Code 與原生應用程式的一般使用。日後提供給學員的版本，會改用每位學員自己的 API KEY。</p></div></div>`,
+        <div class="note"><strong>使用自己的 API KEY</strong><p class="small">每個人使用自己的 API KEY，不要共用。Claude 的月租方案不能用在這裡。</p></div></div>`,
       voice: () => (alRoute() ? vAlign() : vVoice()), models: vModels,
     };
     return `<div class="shell">${nav}<main id="main" tabindex="-1">${(V[k] || V.characters)()}</main></div>`;
@@ -1207,7 +1205,7 @@ ${p.shots.map((s) => `| ${s.id} | ${range(p, s)} | ${cell(s.summary)} | ${ST[s.s
     if (r[0] === 'settings') { body = vSettings(r[1]); title = '設定'; }
     else if (r[0] === 'p' && P()) { const p = P(), k = V[r[2]] ? r[2] : 'overview'; body = `<div class="shell">${side(p, k)}<main id="main" tabindex="-1">${V[k](p)}</main></div>`; title = p.name; }
     else body = vHome();
-    $('#app').innerHTML = topbar() + body; document.title = `${title}｜AI 影片導演台原型`;
+    $('#app').innerHTML = topbar() + body; document.title = `${title}｜教學影片製作導演台原型`;
     paint(); alPaint();
     if (!alRoute()) { alStop(); AL.key = ''; }
     if (same) { window.scrollTo(0, y); if ($('.plist2')) $('.plist2').scrollTop = ly; if (fk) { const n = $(fk); if (n) { n.focus({ preventScroll: true }); if (sel != null) try { n.setSelectionRange(sel, sel); } catch { /* 不支援游標位置的欄位 */ } } } }

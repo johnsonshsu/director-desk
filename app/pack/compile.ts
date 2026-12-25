@@ -9,7 +9,7 @@ export const LAUNCHER = '導演台.exe', UNINSTALLER = '解除安裝導演台.ex
 /** test：把安裝位置改成環境變數指定的資料夾，只供測試 */
 export function compiler(work: string, version: string, test: boolean) {
   const info = join(work, 'Build.cs');
-  writeFileSync(info, `\ufeffusing System.Reflection;\n[assembly: AssemblyTitle("導演台")] [assembly: AssemblyProduct("導演台")] [assembly: AssemblyVersion("${version}.0")] [assembly: AssemblyFileVersion("${version}.0")]\nstatic class Build { public const string Version = "${version}"; }\n`);
+  writeFileSync(info, `\ufeffusing System.Reflection;\n[assembly: AssemblyTitle("教學影片製作導演台")] [assembly: AssemblyProduct("教學影片製作導演台")] [assembly: AssemblyVersion("${version}.0")] [assembly: AssemblyFileVersion("${version}.0")]\nstatic class Build { public const string Version = "${version}"; }\n`);
   const run = (out: string, platform: string, src: string[], extra: string[] = [], target = 'winexe') => { execFileSync(CSC, ['/nologo', `/target:${target}`, '/optimize+', '/codepage:65001', '/warn:4', `/platform:${platform}`, `/win32manifest:${join(W, 'app.manifest')}`, `/win32icon:${join(W, 'app.ico')}`, '/r:System.Web.Extensions.dll', '/r:System.IO.Compression.dll', ...(test ? ['/define:TEST'] : []), ...extra, `/out:${out}`, info, ...src.map((f) => (f.includes(':') ? f : join(W, f)))], { stdio: ['ignore', 'inherit', 'inherit'] }); return out; };
   return {
     run,

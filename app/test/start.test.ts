@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { Ai } from '../server/ai.ts';
+import { findBrowser } from '../server/browser.ts';
+import type { Credentials } from '../server/credentials.ts';
+import { start } from '../server/main.ts';
+import { NAMES, projectsHome } from '../server/place.ts';
 import type { AppState, Job, Op, Project } from '../shared/types.ts';
 
-// 沒有任何設定時就是學員版：只開放 API KEY 與本機模型。版本在載入時決定，所以先清除設定再載入程式
-delete process.env.DIRECTOR_EDITION;
-const { start } = await import('../server/main.ts'), { findBrowser } = await import('../server/browser.ts'), { NAMES } = await import('../server/edition.ts');
 
 const PREFIX = `DirectorDeskTest-S${process.pid}`, KEY = `sk-test-not-a-real-key-${process.pid}`;
 let dir = '', app: Awaited<ReturnType<typeof start>>, replies: any[] = [], seen: any[] = [];
@@ -26,23 +28,26 @@ const ok = async <T>(method: string, path: string, body?: unknown): Promise<T> =
 const data = () => join(dir, 'data');
 
 before(async () => {
-  dir = await mkdtemp(join(tmpdir(), 'director-學員-')); await mkdir(data());
+  dir = await mkdtemp(join(tmpdir(), 'director-啟動-')); await mkdir(data());
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  // 從自用版帶來的設定：預設與個別工作都指定月租
+  // 舊版留下的設定：預設與個別工作都指定已經移除的月租
   await writeFile(join(data(), 'settings.json'), JSON.stringify({ schema: 1, projectsRoot: join(dir, '專案'), ai: { provider: 'claude-cli', model: 'opus', effort: '' }, tasks: { plan: { provider: 'codex-cli', model: 'x', effort: '' }, script: { provider: 'ollama', model: 'q', effort: '' } } }));
   app = await start({ dataDir: data(), credentialPrefix: PREFIX, apiBase: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` });
 });
 after(async () => { await call('DELETE', 'key'); await app.close(); fake.close(); await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); });
 
-test('學員版沒有月租連線，舊設定改回 API KEY', async () => {
+test('沒有月租連線，舊設定改回 API KEY', async () => {
   const s = await ok<AppState>('GET', 'state');
-  assert.equal(s.edition, 'student'); assert.deepEqual(s.providers.map((p) => p.id), ['claude-api', 'ollama']);
+  assert.deepEqual(s.providers.map((p) => p.id), ['claude-api', 'ollama']);
   assert.equal(s.settings.ai.provider, 'claude-api'); assert.deepEqual(Object.keys(s.settings.tasks), ['script']);
   const r = await call('PATCH', 'settings', { ai: { provider: 'claude-cli', model: 'opus', effort: '' } });
   assert.ok(r.status >= 400, '不能把月租設回來');
-  assert.deepEqual([NAMES.data, NAMES.keys], ['DirectorDeskStudent', 'DirectorDeskStudent']);
-  const as = (v: string) => execFileSync(process.execPath, ['--input-type=module', '-e', `console.log((await import(${JSON.stringify(new URL('../server/edition.ts', import.meta.url).href)})).EDITION)`], { env: { ...process.env, DIRECTOR_EDITION: v }, encoding: 'utf8' }).trim();
-  assert.deepEqual([as('personal'), as('打錯字')], ['personal', 'student'], '只有明確指定才是自用版');
+});
+
+test('更新後沿用原本的設定、金鑰與專案位置', async () => {
+  assert.deepEqual(NAMES, { data: 'DirectorDeskStudent', keys: 'DirectorDeskStudent' });
+  const v = join(dir, '影片'), old = join(v, '導演台學員版專案'); assert.equal(projectsHome(v), join(v, '導演台專案'));
+  await mkdir(old, { recursive: true }); assert.equal(projectsHome(v), old, '沒有存過設定時，也要找得到舊資料夾的專案');
 });
 
 test('附上預設字體、授權清單與專案登記', async () => {
@@ -58,10 +63,16 @@ test('附上預設字體、授權清單與專案登記', async () => {
   assert.equal((await ok<any>('GET', 'ping')).busy, false);
 });
 
-test('用 API KEY 上網找出處：暫停後接著查，次數有上限', async () => {
+test('第一次付費前要先同意；用 API KEY 上網找出處：暫停後接著查，次數有上限', async () => {
   await ok('PUT', 'key', { key: KEY }); await ok('PATCH', 'settings', { ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' } });
   let p = await ok<Project>('POST', 'projects', { name: '出處', type: '專業知識教學' }); const at = `projects/${encodeURIComponent(p.folder)}`, op = (o: Op) => ok<Project>('POST', `${at}/op`, o);
   p = await op({ op: 'pasteScript', text: '天空是藍的。' });
+  // 第一次付費前要先同意；沒有同意時，不論從哪裡開始都不會送出
+  await op({ op: 'pickCharacters', ids: ['guang'], none: false }); await op({ op: 'pickStyle', id: 'flat' }); await op({ op: 'pickFonts', title: 'noto', body: 'noto', number: 'noto' }); await op({ op: 'finalize', on: true });
+  const id = p.shots[0].id; await op({ op: 'shot', id, patch: { summary: '藍光', note: '', layout: 'animation' } }); await op({ op: 'statuses', ids: [id], status: 'approved' });
+  for (const [path, body] of [['job', { kind: 'sources', id }], ['job', { kind: 'check' }], ['media', { kind: 'picture', ids: [id] }], ['media', { kind: 'check', ids: [id], look: true }], ['auto', { ids: [id], redo: true }]] as const) { const r = await call('POST', `${at}/${path}`, body); assert.equal(r.status, 409, `${path} ${JSON.stringify(r.data)}`); assert.match(r.data.error, /依用量計費/); }
+  const keys = { get: async () => KEY } as unknown as Credentials, ask = { system: '', prompt: '', schema: {}, signal: AbortSignal.timeout(5000) }; await assert.rejects(new Ai(keys, () => '', app.origin).ask({ provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, ask), /依用量計費/);
+  assert.equal(seen.length, 0, '同意之前沒有送出任何請求'); await ok('PATCH', 'settings', { agreed: { paid: true } });
   const run = async (r: any[]) => { replies = r; seen = []; let j = await ok<Job>('POST', `${at}/job`, { kind: 'sources', id: p.shots[0].id }); while (j.state === 'running') { await new Promise((x) => setTimeout(x, 20)); j = await ok<Job>('GET', `jobs/${j.id}`); } return j; };
   const pause = { body: { stop_reason: 'pause_turn', content: [{ type: 'server_tool_use', id: 't1', name: 'web_search', input: { query: 'q' } }], usage: { output_tokens: 5 } } };
   const done = { body: { stop_reason: 'end_turn', content: [{ type: 'text', text: '查詢中' }, { type: 'text', text: JSON.stringify({ sources: [], summary: '' }) }], usage: { output_tokens: 7 } } };
@@ -73,11 +84,11 @@ test('用 API KEY 上網找出處：暫停後接著查，次數有上限', async
   assert.doesNotMatch(await readFile(join(p.path, 'project.json'), 'utf8'), /sk-test/);
 });
 
-test('學員版只找 Chrome；自用版才會改用 Edge', async () => {
+test('只使用 Chrome，不改用 Edge', async () => {
   const pf = join(dir, 'pf'), edge = join(pf, 'Microsoft/Edge/Application/msedge.exe'), chrome = join(pf, 'Google/Chrome/Application/chrome.exe'), env = { 'ProgramFiles(x86)': pf } as NodeJS.ProcessEnv;
   await mkdir(join(edge, '..'), { recursive: true }); await writeFile(edge, '');
-  assert.equal(findBrowser(env, true), undefined); assert.equal(findBrowser(env, false), edge);
-  await mkdir(join(chrome, '..'), { recursive: true }); await writeFile(chrome, ''); assert.equal(findBrowser(env, true), chrome);
+  assert.equal(findBrowser(env), undefined);
+  await mkdir(join(chrome, '..'), { recursive: true }); await writeFile(chrome, ''); assert.equal(findBrowser(env), chrome);
 });
 
 test('由「導演台.exe」啟動：回報網址，標準輸入關閉就正常結束', async () => {

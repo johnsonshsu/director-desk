@@ -1,9 +1,10 @@
 // AI 工作：送出前說明會傳什麼、進行中可取消、完成後由人選擇要不要採用
 import { useRef, useState } from 'react';
+import { claudeFor, HEAVY, pickAi, PRICE } from '../shared/choice.ts';
 import { joined } from '../shared/lines.ts';
 import { isDrawn, isWordy, layoutName } from '../shared/page.ts';
 import { charCount, effortName, effortOf, estimateMs } from '../shared/rules.ts';
-import type { AiTask, Job, JobInput, JobResult, PlanProposal } from '../shared/types.ts';
+import type { AiTask, AppState, Job, JobInput, JobResult, PlanProposal } from '../shared/types.ts';
 import { api, go, link, snapFile, useApp, useProject } from './api.ts';
 import { ShotFrame } from './figure.tsx';
 import { Dialog, Field } from './ui.tsx';
@@ -16,22 +17,33 @@ const target = (i: JobInput) => (i.kind === 'rewrite' || i.kind === 'sources' ||
 type SendKind = JobInput['kind'] | 'animation' | 'look';
 /** 這項工作會交給哪一個 AI */
 export function useAiFor(kind: SendKind) {
-  const { state } = useApp(), c = state.settings.tasks[kind === 'animation' ? 'animation' : kind === 'look' ? 'review' : TASK[kind]] ?? state.settings.ai, p = state.providers.find((x) => x.id === c.provider)!, m = p.models.find((x) => x.id === c.model);
-  return { c, p, m, local: p.method === '本機', name: `${p.name}・${m?.name ?? c.model}` };
+  const { state } = useApp(), task: AiTask = kind === 'animation' ? 'animation' : kind === 'look' ? 'review' : TASK[kind], { choice: c, auto } = pickAi(state.settings, state.providers, task), p = state.providers.find((x) => x.id === c.provider)!, m = p.models.find((x) => x.id === c.model);
+  return { c, p, m, auto, heavy: HEAVY.includes(task), next: task === 'animation' && c.provider === 'ollama' ? claudeFor(state.settings, state.providers) : null, local: p.method === '本機', /** 會計費，但還沒同意 */ unpaid: p.method === 'API KEY' && !state.settings.agreed?.paid, name: `${p.name}・${m?.name ?? c.model}` };
 }
-/** pics 說明這次會不會送出畫面 */
-export function SendNote({ kind, pics }: { kind: SendKind; pics?: string }) {
-  const { c, p, m } = useAiFor(kind);
-  return <div className="note small"><strong>交給 {p.name}・{m?.name ?? c.model}{m?.efforts.length ? `・${effortName(p.method, effortOf(p.method, m.efforts, c.effort))}` : ''}</strong><p>{p.method === '本機' ? '只在這台電腦處理' : '會送出'}：{kind === 'animation' ? '專案邊界、角色與風格的文字設定、這個分鏡的主題、說明與旁白時間、前後分鏡的摘要，以及選用的範本動畫程式' : kind === 'look' ? '分鏡的主題、說明、畫面文字與旁白' : SENDS[kind]}。{pics ?? '不會送出素材檔案'}。</p>{p.state !== 'ok' && p.state !== 'checking' && <p className="err">目前狀態：{p.detail}</p>}</div>;
+/** 第一次使用依用量計費的 Claude 之前，顯示預估費用並請使用者同意一次 */
+export function PaidAsk({ n = 0 }: { n?: number }) {
+  const { setState, attempt } = useApp();
+  return <div className="note bad small stack sm"><strong>Claude API 會依用量計費</strong><p>一個動畫估計約 US${PRICE[0]}～{PRICE[1]}{n > 1 && `，這次 ${n} 個約 US$${(n * PRICE[0]).toFixed(1)}～${(n * PRICE[1]).toFixed(1)}`}；自動重做時會更高。講稿與分鏡是文字工作，通常比動畫少。實際金額以 Claude 後台為準。</p><p>費用由你的 Claude 帳戶支付，可以到後台採預付儲值並關閉自動加值來控制花費。只需要同意一次，之後可以到「設定 → AI 連線」停用。</p>
+    <div className="row"><button type="button" className="btn sm pri" onClick={() => attempt(async () => setState(await api<AppState>('PATCH', 'settings', { agreed: { paid: true } })))}>同意付費使用</button></div></div>;
+}
+/** 影響品質的工作只有本機模型可用時，說明怎麼改用 Claude；要付費的只同意一次 */
+function BetterAi() {
+  const { state } = useApp(), ready = state.providers.find((x) => x.id === 'claude-api')?.state === 'ok' && !state.settings.agreed?.paid;
+  return <><div className="note bad small stack sm"><strong>這項工作建議交給 Claude</strong><p>本機的小模型不擅長設計畫面，常有重疊、遮住文字的情況。{ready ? '你已經設定 Claude API，同意付費後，動畫與分鏡會自動改用它；改寫等工作仍使用免費的本機模型。不同意也能用本機模型製作，但品質較差。' : <>請到 <a href="#/settings/ai">設定 → AI 連線</a> 填入你的 Claude API KEY，之後會自動使用；其他工作可以繼續使用本機模型。沒有 API KEY 也能製作，但品質較差。</>}</p></div>{ready && <PaidAsk />}</>;
+}
+/** pics 說明這次會不會送出畫面；n 是動畫的數量，用來估算費用 */
+export function SendNote({ kind, pics, n = 0 }: { kind: SendKind; pics?: string; n?: number }) {
+  const { c, p, m, auto, heavy, next, local, unpaid } = useAiFor(kind);
+  return <>{unpaid && p.state !== 'none' && <PaidAsk n={n} />}{heavy && local && !next && <BetterAi />}<div className="note small"><strong>交給 {p.name}・{m?.name ?? c.model}{m?.efforts.length ? `・${effortName(p.method, effortOf(p.method, m.efforts, c.effort))}` : ''}</strong><p>{p.method === '本機' ? '只在這台電腦處理' : '會送出'}：{kind === 'animation' ? '專案邊界、角色與風格的文字設定、這個分鏡的主題、說明與旁白時間、前後分鏡的摘要，以及選用的範本動畫程式' : kind === 'look' ? '分鏡的主題、說明、畫面文字與旁白' : SENDS[kind]}。{pics ?? '不會送出素材檔案'}。</p>{auto && <p>為了畫面品質，自動改用 Claude。</p>}{next && <p>本機模型做不好時，會自動改交給 Claude 製作，並送出相同的內容。</p>}{n > 0 && p.method !== '本機' && <p>{n} 個動畫估計約 US${(n * PRICE[0]).toFixed(1)}～{(n * PRICE[1]).toFixed(1)}，實際依用量計費。</p>}{p.state !== 'ok' && p.state !== 'checking' && <p className="err">目前狀態：{p.detail}</p>}</div></>;
 }
 
 export type AskKind = { kind: 'draft' } | { kind: 'rewrite'; id: string } | { kind: 'plan'; ids: string[]; title: string } | { kind: 'check' } | { kind: 'sources'; id: string };
 export function AskDialog({ ask, onClose }: { ask: AskKind; onClose(): void }) {
-  const { p, startJob } = useProject(), [note, setNote] = useState(''), [d, setD] = useState({ topic: p.name, audience: '', goal: '', seconds: 60, reference: '' });
+  const { p, startJob } = useProject(), { unpaid } = useAiFor(ask.kind), [note, setNote] = useState(''), [d, setD] = useState({ topic: p.name, audience: '', goal: '', seconds: 60, reference: '' });
   const input: JobInput = ask.kind === 'draft' ? { kind: 'draft', ...d } : ask.kind === 'rewrite' ? { kind: 'rewrite', id: ask.id, note } : ask.kind === 'plan' ? { kind: 'plan', ids: ask.ids, note } : ask;
   const title = { draft: 'AI 產生講稿草稿', rewrite: `AI 改寫 ${'id' in ask ? ask.id : ''}`, plan: ask.kind === 'plan' ? ask.title : '', check: 'AI 檢查講稿', sources: `AI 尋找 ${'id' in ask ? ask.id : ''} 的出處` }[ask.kind];
   return (
-    <Dialog title={title} submit="開始" onClose={onClose} disabled={ask.kind === 'draft' && !d.topic.trim()} onSubmit={() => startJob(input)}>
+    <Dialog title={title} submit="開始" onClose={onClose} disabled={unpaid || (ask.kind === 'draft' && !d.topic.trim())} onSubmit={() => startJob(input)}>
       {ask.kind === 'draft' && <>
         <Field label="主題"><input type="text" data-focus value={d.topic} onChange={(e) => setD({ ...d, topic: e.target.value })} /></Field>
         <div className="cols c2"><Field label="觀眾"><input type="text" placeholder="例：沒有物理背景的上班族" value={d.audience} onChange={(e) => setD({ ...d, audience: e.target.value })} /></Field><Field label="影片長度（秒）"><input type="number" min={15} max={1800} value={d.seconds} onChange={(e) => setD({ ...d, seconds: Number(e.target.value) })} /></Field></div>
@@ -57,9 +69,9 @@ export function JobBar() {
         <span className="grow">{j.state === 'running' ? <>AI 正在{NAMES[j.input.kind]}{target(j.input)}{j.step && `（${j.step}）`}　<span className="tc muted">{Math.round(j.ms / 1000)} 秒</span></> : j.state === 'error' ? <span className="err">{NAMES[j.input.kind]}{target(j.input)}沒有完成：{j.error}</span> : <>{NAMES[j.input.kind]}{target(j.input)}完成，等你確認　<span className="small muted">{Math.round(j.ms / 1000)} 秒</span></>}</span>
         {j.state === 'running' ? <button className="btn sm" onClick={() => attempt(() => api('DELETE', `jobs/${j.id}`))}>取消</button> : <>{j.state === 'done' && <button className="btn sm pri" onClick={() => setView(j)}>查看建議</button>}<button className="btn sm ghost" onClick={() => dropJob(j.id)}>{j.state === 'done' ? '捨棄' : '關閉'}</button></>}
       </div>))}
-    {tasks.map((t) => { const bad = t.items.filter((i) => i.state === 'error'), n = t.items.filter((i) => i.state === 'done').length, run = t.state === 'running', name = { voice: '產生人聲', align: '自動對齊', picture: '撰寫動畫', check: '自動檢查' }[t.kind], now = t.items.filter((i) => i.state === 'running'); return (run || bad.length > 0) && (
+    {tasks.filter((t) => t.kind === 'auto' || !tasks.some((x) => x.kind === 'auto' && x.state === 'running')).map((t) => { const bad = t.items.filter((i) => i.state === 'error'), n = t.items.filter((i) => i.state === 'done').length, run = t.state === 'running', name = { voice: '產生人聲', align: '自動對齊', picture: '撰寫動畫', check: '自動檢查', auto: '一鍵製作' }[t.kind], label = (id: string) => (t.kind === 'auto' ? { voice: '人聲', align: '對齊', picture: '動畫', check: '檢查' }[id] : id), now = t.items.filter((i) => i.state === 'running'); return (run || bad.length > 0) && (
       <div className="jobbar" key={t.id} role="status">{run && <span className="spin" />}
-        <span className="grow">{name}　{n}/{t.items.length}{run && <span className="small muted">　{now.map((i) => `${i.id} ${i.step}`).join('、') || t.items.find((i) => i.state === 'waiting')?.step}　<span className="tc">{Math.round(t.ms / 1000)} 秒</span></span>}{bad.map((i) => <span className="err wrap" key={i.id} style={{ display: 'block' }}>{i.id} 沒有完成：{i.error}</span>)}</span>
+        <span className="grow">{name}　{n}/{t.items.length}{run && <span className="small muted">　{now.map((i) => `${label(i.id)} ${i.step}`).join('、') || t.items.find((i) => i.state === 'waiting')?.step}　<span className="tc">{Math.round(t.ms / 1000)} 秒</span></span>}{bad.map((i) => <span className="err wrap" key={i.id} style={{ display: 'block' }}>{label(i.id)}{t.kind === 'auto' ? '有部分沒有完成' : ' 沒有完成'}：{i.error}</span>)}</span>
         <button className={`btn sm ${run ? '' : 'ghost'}`} onClick={() => attempt(async () => { await api('DELETE', `media/${t.id}${run ? '' : '/dismiss'}`); await refreshTasks(); })}>{run ? '取消' : '關閉'}</button></div>); })}
     {view && <ResultDialog job={view} onClose={() => setView(null)} />}
   </>;

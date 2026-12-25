@@ -1,5 +1,6 @@
 // AI 工作：組出請求、檢查回覆有沒有超出範圍，結果先給人看，按下接受才寫入專案
 import { randomUUID } from 'node:crypto';
+import { pickAi } from '../shared/choice.ts';
 import { AI_RULES, charCount, numbersIn, PROJECT_TYPES } from '../shared/rules.ts';
 import type { AiTask, AudioItem, Finding, Job, JobInput, JobResult, Project, Region, Settings, Shot } from '../shared/types.ts';
 import { GENDERS } from '../shared/voices.ts';
@@ -144,10 +145,11 @@ export class Jobs {
   stopAll() { for (const c of this.#stops.values()) c.abort(); }
 
   async start(folder: string, input: JobInput) {
-    const s = this.settings(), choice = s.tasks[TASK[input.kind]] ?? s.ai, who = this.ai.provider(choice.provider), p = await this.store.get(folder), plan = prepare(p, input, { audio: this.store.lib.library.audio, settings: s, model: who.models.find((m) => m.id === choice.model)?.name ?? choice.model });
+    const s = this.settings(), { choice } = pickAi(s, this.ai.providers, TASK[input.kind]), who = this.ai.provider(choice.provider), p = await this.store.get(folder), plan = prepare(p, input, { audio: this.store.lib.library.audio, settings: s, model: who.models.find((m) => m.id === choice.model)?.name ?? choice.model });
     // 專案設定素材不得上傳時，任何畫面都不送給雲端 AI
     if (p.keepAssets && who.method !== '本機') delete plan.look;
     if ([...this.#jobs.values()].some((j) => j.state === 'running' && j.folder === folder && j.input.kind === input.kind && JSON.stringify(j.input) === JSON.stringify(input))) throw new AppError('同樣的工作正在進行中', 409);
+    this.ai.allow(choice);
     if (this.running() >= 4) throw new AppError('同時進行的 AI 工作太多，請稍候', 429);
     const stop = new AbortController();
     const job: Job = { id: randomUUID(), folder, input, choice: { ...choice }, state: 'running', startedAt: Date.now(), ms: 0, step: '', outputTokens: 0, error: '', result: null, applied: false };

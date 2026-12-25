@@ -1,6 +1,6 @@
 {
   "bundled": [
-    { "name": "導演台", "use": "本程式", "license": "MIT", "url": "", "files": ["director-desk.txt"] },
+    { "name": "教學影片製作導演台", "use": "本程式", "license": "MIT", "url": "", "files": ["director-desk.txt"] },
     { "name": "Node.js", "version": "26.14.0", "use": "執行導演台的後端程式", "license": "MIT（內含元件另有各自授權）", "url": "https://github.com/nodejs/node/tree/v26.14.0", "files": ["nodejs.txt"] },
     { "name": "FFmpeg", "version": "n9.1-7-gb19b76de55（LGPL 組建）", "use": "讀取錄影、混音、輸出 MP4", "license": "LGPL 3.0 以上", "url": "https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45", "files": ["ffmpeg.txt", "lgpl-3.0.txt", "gpl-3.0.txt"] },
     { "name": "Noto Sans TC", "version": "2.04", "use": "預設字體", "license": "SIL Open Font License 1.1", "url": "https://fonts.google.com/noto/specimen/Noto+Sans+TC", "files": ["ofl-1.1.txt"] },

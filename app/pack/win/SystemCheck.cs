@@ -6,10 +6,10 @@ class Sys {
   public int Major, Minor, Build; public string Arch;
   public bool Ok { get { return Major == 10 && Build >= 22000 && Arch == "x64"; } }
   public string Name { get { return Build >= 22000 ? "Windows 11" : Build >= 10240 ? "Windows 10" : Major == 6 && Minor == 3 ? "Windows 8.1" : Major == 6 && Minor == 2 ? "Windows 8" : Major == 6 && Minor == 1 ? "Windows 7" : "Windows"; } }
-  public const string Title = "無法安裝導演台";
+  public const string Title = "無法安裝教學影片製作導演台";
   /** 規格書 §6.6 的提示文字 */
   public string Message() {
-    return "導演台需要 Windows 11（x64），不支援 Windows 10、ARM 電腦與 Mac。\n\n目前系統：" + Name + "（" + Arch + "），組建 " + Build + "\n\n如何查看系統：\n設定 > 系統 > " + (Build >= 22000 ? "系統資訊" : "關於") + "\n查看「Windows 規格」的版本，以及「裝置規格」的系統類型。";
+    return "教學影片製作導演台需要 Windows 11（x64），不支援 Windows 10、ARM 電腦與 Mac。\n\n目前系統：" + Name + "（" + Arch + "），組建 " + Build + "\n\n如何查看系統：\n設定 > 系統 > " + (Build >= 22000 ? "系統資訊" : "關於") + "\n查看「Windows 規格」的版本，以及「裝置規格」的系統類型。";
   }
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Ver { public int Size, Major, Minor, Build, Platform; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Sp; }

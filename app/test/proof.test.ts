@@ -54,7 +54,7 @@ const accept = async (o: ChangeOrder, body: object = {}) => { const p = await ok
 const approve = async () => { let p = await get(); for (const s of p.shots) p = await op({ op: 'proofStatus', id: s.id, status: 'approved' }); return p; };
 
 test('軌道版本：每次修改留一版，可以單獨切換，分鏡不必重審', async () => {
-  await ok('PUT', 'key', { key: KEY }); await ok('PATCH', 'settings', { ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' } });
+  await ok('PUT', 'key', { key: KEY }); await ok('PATCH', 'settings', { ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, agreed: { paid: true } });
   let p = await get(); assert.deepEqual([shot(p, 'S01').media.tracks.voice.active, shot(p, 'S01').media.tracks.picture.list.length, shot(p, 'S02').media.tracks.music.list[0].text], [1, 1, 'music']);
   const other = await hashes('S01');
   p = await op({ op: 'sound', id: 'S01', sound: { voice: 3, sfx: 0, sfxAt: 0, music: -6, clip: 0 } });

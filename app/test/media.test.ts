@@ -47,7 +47,7 @@ before(async () => {
   const rt = { lock: '', python: '3.12', check: 'import json', download: 1, installed: 1 };
   const catalog: Catalog = { models: [m('t1', 'tts'), m('a1', 'asr')], runtimes: { tts: rt, asr: rt }, uv: { url: `${base}/none`, size: 1, sha256: '' } };
   await mkdir(join(dir, 'data'));
-  await writeFile(join(dir, 'data/settings.json'), JSON.stringify({ schema: 1, projectsRoot: join(dir, '專案'), ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' } }));
+  await writeFile(join(dir, 'data/settings.json'), JSON.stringify({ schema: 1, projectsRoot: join(dir, '專案'), ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, agreed: { paid: true } }));
   opts = { dataDir: join(dir, 'data'), credentialPrefix: PREFIX, apiBase: base, catalog };
   app = await start(opts);
   await ok('PUT', 'key', { key: KEY });

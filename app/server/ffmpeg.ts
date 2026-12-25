@@ -5,7 +5,7 @@ import { open, stat } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { IMAGE_EXT, VIDEO_EXT } from '../shared/clip.ts';
 import type { Clip } from '../shared/types.ts';
-import { ROOT } from './edition.ts';
+import { ROOT } from './place.ts';
 import { AppError } from './files.ts';
 
 /** 隨程式附帶的 FFmpeg，放在程式資料夾旁邊 */

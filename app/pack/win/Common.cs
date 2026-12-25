@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 static class Names {
-  public const string App = "導演台", Data = "DirectorDeskStudent", Keys = "DirectorDeskStudent", ProgramDir = "DirectorDesk", LauncherExe = "導演台.exe", UninstallExe = "解除安裝導演台.exe";
+  public const string App = "教學影片製作導演台", OldApp = "導演台", Data = "DirectorDeskStudent", Keys = "DirectorDeskStudent", ProgramDir = "DirectorDesk", LauncherExe = "導演台.exe", UninstallExe = "解除安裝導演台.exe";
 #if TEST
   // 測試版才有：把所有位置與名稱指到測試資料夾，正式版不含這段程式
   static readonly string Root = Environment.GetEnvironmentVariable("DD_TEST_ROOT");
@@ -32,6 +32,8 @@ static class Names {
   public static string InstallDir { get { return Path.Combine(Local, @"Programs\" + ProgramDir); } }
   public static string DataDir { get { return Path.Combine(Local, Data); } }
   public static string[] Shortcuts { get { return new[] { Path.Combine(Desktop, App + ".lnk"), Path.Combine(StartMenu, App + ".lnk") }; } }
+  /** 改名前的捷徑，更新時要移除 */
+  public static string[] OldShortcuts { get { return new[] { Path.Combine(Desktop, OldApp + ".lnk"), Path.Combine(StartMenu, OldApp + ".lnk") }; } }
 
   public static bool Running() {
     Mutex m; if (!Mutex.TryOpenExisting(MutexName, out m)) return false;

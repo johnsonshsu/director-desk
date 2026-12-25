@@ -107,7 +107,7 @@ export function KeepAssets() {
   return <label className="check small"><input type="checkbox" checked={p.keepAssets} onChange={(e) => op({ op: 'privacy', keepAssets: e.target.checked }, e.target.checked ? '這個專案的畫面與截圖不會送給雲端 AI' : '已允許把畫面與截圖送給 AI')} />這個專案的素材不得上傳雲端</label>;
 }
 function Chat({ s, t, d, set, sel, setSel, stop, locked }: { s: Shot; t: number; d: Draft; set(x: Partial<Draft>): void; sel: boolean; setSel(v: boolean): void; stop(): void; locked: boolean }) {
-  const { p, jobs, startJob } = useProject(), { attempt, toast } = useApp(), { local } = useAiFor('revise'), L = p.orders.filter((o) => o.shotId === s.id), job = jobs.find((j) => j.input.kind === 'revise' && j.input.id === s.id && j.state === 'running'), [up, setUp] = useState(false), end = useRef<HTMLDivElement>(null), blind = p.keepAssets && !local;
+  const { p, jobs, startJob } = useProject(), { attempt, toast } = useApp(), { local, unpaid } = useAiFor('revise'), L = p.orders.filter((o) => o.shotId === s.id), job = jobs.find((j) => j.input.kind === 'revise' && j.input.id === s.id && j.state === 'running'), [up, setUp] = useState(false), end = useRef<HTMLDivElement>(null), blind = p.keepAssets && !local;
   useEffect(() => { const e = end.current; if (e) e.scrollTop = e.scrollHeight; }, [L.length, L.at(-1)?.state, !!job]);
   const attach = async (f?: File) => { if (!f) return; setUp(true); const r = await attempt(() => api<{ file: string }>('POST', `${projectPath(p.folder)}/screenshot?name=${encodeURIComponent(f.name || 'screenshot.png')}`, f)); setUp(false); if (r) { set({ file: r.file }); toast('已附上截圖'); } };
   const send = async () => { stop(); if (await startJob({ kind: 'revise', id: s.id, tracks: d.tracks, note: d.note, at: Math.round(t), region: d.region, screenshot: d.file })) { setSel(false); set({ note: '', region: null, file: '' }); } };
@@ -123,7 +123,7 @@ function Chat({ s, t, d, set, sel, setSel, stop, locked }: { s: Shot; t: number;
       {d.region && <p className="small">已圈選畫面範圍（第 {(t / 1000).toFixed(1)} 秒）</p>}{d.file && <img className="shotpic" src={proofFile(p.folder, d.file)} alt="準備送出的截圖" />}
       <Field label="要改什麼"><textarea rows={3} maxLength={1000} placeholder="例：標題往上移，箭頭加粗" value={d.note} onFocus={stop} onChange={(e) => set({ note: e.target.value })} onPaste={(e) => { const f = [...e.clipboardData.files].find((x) => x.type.startsWith('image/')); if (f) { e.preventDefault(); void attach(f); } }} /></Field>
       {eg.length > 0 && !d.note && <div className="row">{eg.map(([x, k]) => <button type="button" className="btn sm" key={x} onClick={() => set({ note: x, tracks: [k] })}>{x}</button>)}</div>}
-      <div className="row between"><span className="small muted">只改 {s.id} 的{d.tracks.map((k) => TRACKS[k]).join('、') || '（還沒勾選軌道）'}</span><button className="btn pri" disabled={!d.tracks.length || !d.note.trim() || !!job || locked || up}>產生修改單</button></div>
+      <div className="row between"><span className="small muted">只改 {s.id} 的{d.tracks.map((k) => TRACKS[k]).join('、') || '（還沒勾選軌道）'}</span><button className="btn pri" disabled={!d.tracks.length || !d.note.trim() || !!job || locked || up || unpaid}>產生修改單</button></div>
       {locked && <p className="err">這個分鏡還沒製作完成，請先完成再修改。</p>}
       <SendNote kind="revise" pics={blind ? '專案設定素材不得上傳雲端，因此不會送出畫面與截圖，AI 只看得到文字' : local ? '也會讓 AI 看目前這一格畫面與你附上的截圖' : '也會送出目前這一格畫面與你附上的截圖，不會送出原始素材檔案'} /><KeepAssets />
     </form>
@@ -149,10 +149,10 @@ function Order({ o, s }: { o: ChangeOrder; s: Shot }) {
 
 /* ---------- 自動檢查 ---------- */
 function Findings({ s, pick, seek, use }: { s: Shot; pick(id: string): void; seek(ms: number): void; use(f: ProofFinding): void }) {
-  const { p, op, tasks, startTask } = useProject(), { local, name } = useAiFor('look'), [look, setLook] = useState(false), c = p.checks[s.id], busy = tasks.some((t) => t.state === 'running' && t.kind === 'check'), blind = p.keepAssets && !local, others = p.shots.filter((x) => x !== s && open(p, x.id)), all = p.shots.slice(0, 60).map((x) => x.id);
-  const go = (ids: string[]) => startTask('check', ids, undefined, look && !blind);
+  const { p, op, tasks, startTask } = useProject(), { local, name, unpaid } = useAiFor('look'), [look, setLook] = useState(false), c = p.checks[s.id], busy = tasks.some((t) => t.state === 'running' && t.kind === 'check'), blind = p.keepAssets && !local, others = p.shots.filter((x) => x !== s && open(p, x.id)), all = p.shots.slice(0, 60).map((x) => x.id);
+  const wait = busy || (look && !blind && unpaid), go = (ids: string[]) => startTask('check', ids, undefined, look && !blind);
   return <>
-    <div className="panel stack sm"><div className="row"><button className="btn pri" disabled={busy} onClick={() => go([s.id])}>{busy && <span className="spin" />}檢查 {s.id}</button><button className="btn" disabled={busy} onClick={() => go(all)}>檢查全部（{all.length}）</button></div>
+    <div className="panel stack sm"><div className="row"><button className="btn pri" disabled={wait} onClick={() => go([s.id])}>{busy && <span className="spin" />}檢查 {s.id}</button><button className="btn" disabled={wait} onClick={() => go(all)}>檢查全部（{all.length}）</button></div>
       <label className="check"><input type="checkbox" checked={look && !blind} disabled={blind} onChange={(e) => setLook(e.target.checked)} />也請 {name} 看畫面</label>
       {blind ? <p className="small muted">專案設定素材不得上傳雲端，因此不能請雲端 AI 看畫面。</p> : look && <SendNote kind="look" pics={local ? '每個分鏡會看 3 格畫面' : '每個分鏡會送出 3 格畫面，不會送出原始素材檔案'} />}<KeepAssets />
       <p className="small muted">只列出問題，不會自動修改。</p></div>

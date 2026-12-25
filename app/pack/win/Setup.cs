@@ -55,6 +55,7 @@ static class Installer {
     try { Disk.EraseInstalled(old); } catch (IOException) { } // 舊版檔案刪不掉不影響新版
     string exe = Path.Combine(dir, Names.LauncherExe);
     foreach (string f in Names.Shortcuts) { Directory.CreateDirectory(Path.GetDirectoryName(f)); Shortcut(f, exe, dir); }
+    foreach (string f in Names.OldShortcuts) try { if (File.Exists(f) && String.Equals(Target(f), exe, StringComparison.OrdinalIgnoreCase)) File.Delete(f); } catch (Exception) { } // 舊捷徑仍可使用，移除失敗不影響安裝
     Register(dir); progress(100);
   }
   /** 讓「設定 > 應用程式」可以解除安裝；只寫入目前使用者的登錄 */
@@ -75,16 +76,20 @@ static class Installer {
     void GetHotkey(out short k); void SetHotkey(short k); void GetShowCmd(out int c); void SetShowCmd(int c); void GetIconLocation(IntPtr s, int n, out int i); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string s, int i);
     void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string s, uint r); void Resolve(IntPtr h, uint f); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s);
   }
+  static string Target(string file) {
+    IShellLinkW l = (IShellLinkW)new ShellLink(); IntPtr b = Marshal.AllocCoTaskMem(2080);
+    try { ((IPersistFile)l).Load(file, 0); l.GetPath(b, 1040, IntPtr.Zero, 0); return Marshal.PtrToStringUni(b); } finally { Marshal.FreeCoTaskMem(b); Marshal.ReleaseComObject(l); }
+  }
   static void Shortcut(string file, string exe, string dir) {
-    IShellLinkW l = (IShellLinkW)new ShellLink(); l.SetPath(exe); l.SetWorkingDirectory(dir); l.SetDescription("AI 影片導演台"); ((IPersistFile)l).Save(file, true); Marshal.ReleaseComObject(l);
+    IShellLinkW l = (IShellLinkW)new ShellLink(); l.SetPath(exe); l.SetWorkingDirectory(dir); l.SetDescription(Names.App); ((IPersistFile)l).Save(file, true); Marshal.ReleaseComObject(l);
   }
 }
 
 class SetupWindow : Window {
   ProgressBar bar; Label state; Button go; bool busy;
-  public SetupWindow() : base("安裝導演台") {
+  public SetupWindow() : base("安裝" + Names.App) {
     string v = Installer.Installed();
-    Say("安裝導演台 " + Build.Version, true);
+    Say("安裝" + Names.App + " " + Build.Version, true);
     Say(v == null ? "只安裝給你的 Windows 帳號使用，不需要系統管理員權限，也不會下載任何檔案。" : "這台電腦已經有導演台 " + v + "，會換成這個版本。專案、設定資料、模型與 API KEY 都會保留。");
     if (Chrome.Find() == null) Say("這台電腦還沒有 Google Chrome。導演台需要 Chrome 才能檢查動畫與輸出影片，請到 google.com/chrome 下載並安裝。你可以先安裝導演台。");
     bar = new ProgressBar { Width = Wide, Height = 6, Visible = false, Margin = new Padding(0, 4, 0, 10) }; Body.Controls.Add(bar);

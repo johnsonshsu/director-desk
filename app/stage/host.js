@@ -89,12 +89,19 @@ window.director = {
     const k = innerHeight / 1080, out = [], T = [...stage.querySelectorAll('text')].map((el) => ({ el, s: el.textContent.trim(), o: seen(el), r: el.getBoundingClientRect() })).filter((t) => t.s && t.o > 0.05 && t.r.width);
     const tiny = (el) => { const m = el.getScreenCTM(); return (parseFloat(getComputedStyle(el).fontSize) * Math.hypot(m.b, m.d)) / k < 23; };
     const lum = (c) => { const v = /^rgba?\((\d+), (\d+), (\d+)\)$/.exec(c); return v ? [v[1], v[2], v[3]].map((x) => x / 255).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i], 0) : null; };
-    /** 文字正後方的色塊；和文字顏色太接近，或左右超出小底框，都看不清楚 */
-    const solidShape = (x) => stage.contains(x) && ['rect', 'path', 'circle', 'ellipse', 'polygon'].includes(x.localName) && getComputedStyle(x).fill !== 'none' && seen(x) * Number(getComputedStyle(x).fillOpacity) > 0.7;
-    const at = (el, x, y) => { const L = document.elementsFromPoint(x, y), i = L.indexOf(el); return { over: i > 0 && L.slice(0, i).some(solidShape), back: L.slice(i + 1).find(solidShape) }; }, under = (...a) => at(...a).back;
+    // 直線沒有面積，就算帶有預設的填色也只看得到線條
+    const flat = (x) => { const q = x.getBBox(); return x.localName === 'line' || q.width < 1 || q.height < 1; };
+    const paint = (x, k) => { const c = getComputedStyle(x); return c[k] !== 'none' && !(k === 'fill' && flat(x)) && seen(x) * Number(c[k === 'fill' ? 'fillOpacity' : 'strokeOpacity']) > 0.35; };
+    const shape = (x) => stage.contains(x) && ['rect', 'path', 'circle', 'ellipse', 'polygon', 'polyline', 'line'].includes(x.localName);
+    const at = (el, x, y) => { const L = document.elementsFromPoint(x, y).filter((q) => q === el || shape(q) || q.localName === 'image'), i = L.indexOf(el), j = L.findIndex((q, n) => n > i && q.localName !== 'image' && paint(q, 'fill') && seen(q) > 0.7); return i < 0 ? null : { over: L.slice(0, i).some((q) => q.localName === 'image' || paint(q, 'fill') || paint(q, 'stroke')), line: L.slice(i + 1, j < 0 ? undefined : j).some((q) => !paint(q, 'fill') && paint(q, 'stroke')), back: L[j] }; };
+    const under = (el, x, y) => at(el, x, y)?.back;
+    /** 文字正後方的色塊顏色太接近、左右超出小底框，或有任何東西擋住一部分字，都看不清楚 */
     const boxed = (el, r) => {
-      const y = (r.top + r.bottom) / 2;
-      if ([0.15, 0.5, 0.85].filter((t) => at(el, r.left + r.width * t, y).over).length > 1) return '被其他圖形蓋住';
+      const y = (r.top + r.bottom) / 2, n = Math.max(5, Math.min(60, Math.round(r.width / (16 * k)))), rows = Math.max(3, Math.min(12, Math.round((r.height * 0.44) / (6 * k)))), G = [];
+      // 只取字身的範圍，不含上下留白，底線才不會被當成穿過文字
+      for (let i = 0; i < n; i++) for (let v = 0; v < rows; v++) { const q = at(el, r.left + (r.width * (i + 0.5)) / n, r.top + r.height * (0.28 + (0.44 * (v + 0.5)) / rows)); if (q) G.push({ ...q, i }); }
+      if (G.filter((q) => q.over).length > G.length * 0.05) return '被其他圖形蓋住';
+      if (new Set(G.filter((q) => q.line).map((q) => q.i)).size > n * 0.1) return '有線條穿過，看不清楚';
       const back = under(el, (r.left + r.right) / 2, y), a = lum(getComputedStyle(el).fill), b = back ? lum(getComputedStyle(back).fill) : null;
       if (a !== null && b !== null && (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 2) return '和底色太接近，看不清楚';
       return [back, under(el, r.left + 8 * k, y), under(el, r.right - 8 * k, y)].some((x) => { if (x?.localName !== 'rect') return false; const q = x.getBoundingClientRect(); return q.width < 900 * k && (r.left < q.left - 4 * k || r.right > q.right + 4 * k); }) ? '超出它的底框' : '';
@@ -105,10 +112,11 @@ window.director = {
       else if (o > 0.7 && boxed(el, r)) out.push(`文字「${s}」${boxed(el, r)}`);
       else if (o > 0.6 && r.bottom - r.height * 0.2 > (1080 - 110) * k) out.push(`文字「${s}」壓到最下方 110px 的字幕區`);
     }
-    const solid = T.filter((t) => t.o > 0.7);
+    const solid = T.filter((t) => t.o > 0.35);
     for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) {
-      const a = solid[i].r, b = solid[j].r, w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-      if (w > 0 && h > 0 && w * h > 0.25 * Math.min(a.width * a.height, b.width * b.height)) out.push(`文字「${solid[i].s}」與「${solid[j].s}」重疊`);
+      // 字框的上下各有約兩成留白，扣掉之後只要碰到就算重疊
+      const box = ({ r }) => ({ l: r.left, r: r.right, t: r.top + r.height * 0.2, b: r.bottom - r.height * 0.2 }), a = box(solid[i]), b = box(solid[j]), w = Math.min(a.r, b.r) - Math.max(a.l, b.l), h = Math.min(a.b, b.b) - Math.max(a.t, b.t), size = Math.min(a.b - a.t, b.b - b.t);
+      if (w > size * 0.15 && h > size * 0.15) out.push(`文字「${solid[i].s}」與「${solid[j].s}」重疊`);
     }
     return out;
   },

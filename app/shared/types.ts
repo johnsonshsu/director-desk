@@ -132,7 +132,8 @@ export interface TakeInfo { version: number; at: string; by: 'human' | 'ai'; tex
 export type TrackList = Record<TrackKind, { active: number; list: TakeInfo[] }>;
 export interface ShotMedia { tracks: TrackList; voice: (VoiceTake & { stale: boolean }) | null; picture: (PictureTake & { stale: boolean }) | null; clip: Clip | null; sound: Sound }
 
-export type TaskKind = 'voice' | 'align' | 'picture' | 'check';
+/** auto 是一鍵製作，依序執行其他四種；它的 items 是步驟，不是分鏡 */
+export type TaskKind = 'voice' | 'align' | 'picture' | 'check' | 'auto';
 export interface TaskItem { id: string; state: 'waiting' | 'running' | 'done' | 'error' | 'cancelled'; step: string; error: string }
 export interface MediaTask { id: string; folder: string; kind: TaskKind; /** 由哪一張修改單開始 */ orderId?: string; items: TaskItem[]; state: 'running' | 'done' | 'cancelled'; startedAt: number; ms: number }
 
@@ -269,15 +270,13 @@ export interface ProjectSummary {
 export type StepKey = 'characters' | 'style' | 'fonts' | 'script' | 'storyboard' | 'sample' | 'export' | 'chapters' | 'proof';
 
 /* ---------- AI ---------- */
-export type ProviderId = 'claude-cli' | 'codex-cli' | 'claude-api' | 'ollama';
+export type ProviderId = 'claude-api' | 'ollama';
 export type ProviderState = 'ok' | 'login' | 'none' | 'down' | 'quota' | 'checking';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface Model { id: string; name: string; /** 可選的思考程度；本機模型只有 low（不思考）與 max（深入思考） */ efforts: Effort[] }
 export interface Provider {
-  id: ProviderId; name: string; method: '月租' | 'API KEY' | '本機'; note: string;
+  id: ProviderId; name: string; method: 'API KEY' | '本機'; note: string;
   state: ProviderState; detail: string; checkedAt: string | null; models: Model[];
-  /** 這一版能不能指派工作 */
-  usable: boolean;
   /** API KEY 末四碼 */
   keyTail?: string;
 }
@@ -297,6 +296,8 @@ export interface Settings {
   azureRegion: string;
   /** 模型的存放位置 */
   modelsRoot: string;
+  /** 只問一次的事：paid 同意使用依用量計費的 Claude；asr 為 false 表示不下載語音辨識 */
+  agreed?: { paid?: boolean; asr?: boolean };
 }
 
 /** 雲端 TTS（Azure Speech）的連線狀態與可用音色 */
@@ -434,4 +435,4 @@ export interface DiffItem { name: string; before: string; after: string }
 export interface ShotDiff { id: string; state: 'added' | 'removed' | 'changed'; title: string; items: DiffItem[] }
 export interface VersionDiff { project: DiffItem[]; shots: ShotDiff[]; /** 沒有變動的分鏡數量 */ same: number }
 
-export interface AppState { version: string; edition: 'personal' | 'student'; /** 找得到算圖用的瀏覽器 */ browser: boolean; settings: Settings; providers: Provider[]; library: Library; dataDir: string; rootWarning: string; models: ModelsState; cloud: CloudState }
+export interface AppState { version: string; /** 找得到算圖用的瀏覽器 */ browser: boolean; settings: Settings; providers: Provider[]; library: Library; dataDir: string; rootWarning: string; models: ModelsState; cloud: CloudState }

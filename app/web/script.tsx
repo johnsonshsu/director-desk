@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { durationOf, estimateMs, scriptRules } from '../shared/rules.ts';
 import type { Shot } from '../shared/types.ts';
 import { useProject, when } from './api.ts';
-import { AskDialog, type AskKind, SendNote } from './jobs.tsx';
+import { AskDialog, type AskKind, SendNote, useAiFor } from './jobs.tsx';
 import { NextButton } from './project.tsx';
 import { AutoText, Dialog, Empty, Field, Head, Icon, newId } from './ui.tsx';
 
@@ -32,8 +32,8 @@ export function ScriptPage() {
 }
 
 function PasteDialog({ onClose }: { onClose(): void }) {
-  const { p, op, startJob } = useProject(), has = p.shots.some((s) => s.narration.trim()), [text, setText] = useState(''), [ai, setAi] = useState(true), [replace, setReplace] = useState(false), [note, setNote] = useState(''), long = ai && text.length > 12000;
-  return <Dialog wide title="貼上文稿" submit={ai ? '開始切分鏡' : '匯入'} disabled={!text.trim() || long} onClose={onClose} onSubmit={async () => (ai ? startJob({ kind: 'split', text, note, replace: has && replace }) : (await op({ op: 'pasteScript', text }, '已匯入')) ?? false)}>
+  const { p, op, startJob } = useProject(), { unpaid } = useAiFor('split'), has = p.shots.some((s) => s.narration.trim()), [text, setText] = useState(''), [ai, setAi] = useState(true), [replace, setReplace] = useState(false), [note, setNote] = useState(''), long = ai && text.length > 12000;
+  return <Dialog wide title="貼上文稿" submit={ai ? '開始切分鏡' : '匯入'} disabled={!text.trim() || long || (ai && unpaid)} onClose={onClose} onSubmit={async () => (ai ? startJob({ kind: 'split', text, note, replace: has && replace }) : (await op({ op: 'pasteScript', text }, '已匯入')) ?? false)}>
     <Field label="文稿內容" hint={long ? <span className="err">一次最多 12,000 字，目前 {text.length.toLocaleString()} 字。請分次貼上，後面的部分選「加在最後」。</span> : ai ? '可以連同標題、畫面指示、表格與數據一起貼上，AI 會分辨哪些要唸出來。' : undefined}><textarea rows={12} data-focus value={text} onChange={(e) => setText(e.target.value)} /></Field>
     <fieldset className="stack sm"><legend>切分方式</legend>
       <label className="check"><input type="radio" name="cut" checked={ai} onChange={() => setAi(true)} />由 AI 切成分鏡，並決定每個分鏡的呈現方式</label>

@@ -19,9 +19,12 @@ const wavHeader = (frames: number) => {
   return h;
 };
 
-/** 混出全片的聲音並寫成 WAV；分段處理，長影片也不會佔滿記憶體 */
+/**
+ * 混出全片的聲音並寫成 WAV；分段處理，長影片也不會佔滿記憶體。
+ * 讀過的聲音用完整路徑區分：每個分鏡的人聲檔名都一樣（voice.v1.wav），只看檔名會播成別的分鏡
+ */
 export async function mixTo(out: string, plan: SoundCue[], totalMs: number, pathOf: (c: SoundCue) => string, signal: AbortSignal) {
-  const frames = Math.round((totalMs / 1000) * RATE), key = (c: SoundCue) => (c.kind === 'clip' ? `${c.shotId}|clip` : c.file), have = new Map<string, { data: Float32Array; gain: number }>();
+  const frames = Math.round((totalMs / 1000) * RATE), key = (c: SoundCue) => (c.kind === 'clip' ? `${c.shotId}|clip` : pathOf(c)), have = new Map<string, { data: Float32Array; gain: number }>();
   const f: FileHandle = await open(out, 'w');
   try {
     await f.write(wavHeader(frames));

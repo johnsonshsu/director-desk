@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { camOf, cleanClip, clipProblem, enlarge, holdMs, lookAt, sourceAt, speedOf } from '../shared/clip.ts';
+import { toWav } from '../server/azure.ts';
+import { mixTo } from '../server/mix.ts';
 import { baseGain, gainAt, measure, MUSIC_ALONE, MUSIC_UNDER, SOUND, soundPlan } from '../shared/sound.ts';
 import type { AudioItem, Clip, Palette, Shot } from '../shared/types.ts';
 
@@ -41,4 +46,14 @@ test('混音：個別音量、音效時間、短分鏡的音樂', () => {
   const [m] = soundPlan([shot('S01', { durationMs: 600, music, media: talk(100) })], audio); assert.ok(m.points.every((x, i, a) => !i || x.t >= a[i - 1].t));
   const loud = measure(48000, 48000, (i) => (i < 24000 ? Math.sin(i / 5) * 0.5 : 0)); assert.ok(Math.abs(loud.level + 9) < 0.3, '安靜的部分不列入平均'); assert.equal(Math.round(loud.peak), -6);
   assert.ok(Math.abs(db(baseGain('voice', loud)) + 11) < 0.3); assert.equal(baseGain('voice', { level: -Infinity, peak: -Infinity }), 0); assert.equal(Math.round(db(baseGain('voice', { level: -80, peak: -70 }))), 24);
+});
+test('混音：各分鏡的人聲檔名相同時，仍使用自己的聲音', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'director-混音-')), rate = 48000, hz: Record<string, number> = { S01: 300, S02: 500, S03: 700, S04: 900 }, name = (id: string) => (id === 'S02' ? 'voice.v2.wav' : 'voice.v1.wav');
+  try {
+    for (const id of Object.keys(hz)) { const pcm = Buffer.alloc(rate * 3 * 2); for (let i = 0; i < rate * 3; i++) pcm.writeInt16LE(Math.round(Math.sin((2 * Math.PI * hz[id] * i) / rate) * 8000), i * 2); await mkdir(join(dir, id)); await writeFile(join(dir, id, name(id)), toWav(pcm, rate).wav); }
+    const plan = soundPlan(Object.keys(hz).map((id) => shot(id, { media: { voice: { file: name(id), ms: 3000, stale: false }, picture: null, clip: null, sound: SOUND } })), []), out = join(dir, 'mix.wav');
+    await mixTo(out, plan, 20000, (c) => join(dir, c.shotId, c.file), new AbortController().signal);
+    const b = await readFile(out), at = (i: number) => b.readFloatLE(44 + i * 8), heard = plan.map((c) => { const from = Math.round(((c.at + 1000) / 1000) * rate); let n = 0; for (let i = from; i < from + rate; i++) if (at(i) < 0 && at(i + 1) >= 0) n++; return Math.round(n / 10) * 10; });
+    assert.deepEqual(heard, Object.values(hz));
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5 }); }
 });

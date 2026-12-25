@@ -143,7 +143,7 @@ export type RenderTarget = 'sample' | 'chapter' | 'film' | 'final';
 export interface OutputSpec { height: 1080 | 2160; fps: 30 | 60; /** burn 燒入畫面、srt 另存字幕檔 */ subs: 'burn' | 'srt' | 'none' }
 /** 影片裡每一章的時間範圍；stale 表示輸出後內容又變動。樣片的 chapterId 是空字串 */
 export interface RenderPart { chapterId: string; start: number; end: number; hash: string; stale: boolean }
-export interface Render { id: string; target: RenderTarget; file: string; srt: string | null; at: string; ms: number; size: number; spec: OutputSpec; parts: RenderPart[]; stale: boolean }
+export interface Render { id: string; target: RenderTarget; file: string; srt: string | null; at: string; ms: number; size: number; spec: OutputSpec; /** 1 表示字幕選項是在預設改成燒入畫面之後選的 */ picked?: 1; parts: RenderPart[]; stale: boolean }
 /** 章節檢查的結果；stale 表示檢查後內容又變動 */
 export interface ChapterReview { status: ReviewStatus; reason: string; at: string; by: string; stale: boolean }
 export interface RenderItem { id: string; state: 'waiting' | 'running' | 'done' | 'reused' | 'error'; done: number; frames: number }

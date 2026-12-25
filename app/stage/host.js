@@ -71,8 +71,8 @@ window.director = {
       } else stage.replaceChildren(box);
     } else await paint(svg, ++latest);
     if (!caption) { caption = document.createElement('div'); document.body.append(caption); }
-    // 和導演台預覽的字幕樣式一致
-    caption.style.cssText = text ? 'position:absolute;left:50%;bottom:2.2%;transform:translateX(-50%);width:max-content;max-width:92%;box-sizing:border-box;padding:.25em .7em;font-size:2.6vw;line-height:1.4;text-align:center;background:rgb(0 0 0/.72);color:#fff;border-radius:3px' : 'display:none';
+    // 和導演台預覽的字幕樣式一致；單行字幕剛好放進最下方保留的 110px，不會壓到動畫裡的文字
+    caption.style.cssText = text ? 'position:absolute;left:50%;bottom:1.2%;transform:translateX(-50%);width:max-content;max-width:92%;box-sizing:border-box;padding:.25em .7em;font-size:2.6vw;line-height:1.4;text-align:center;background:rgb(0 0 0/.72);color:#fff;border-radius:3px' : 'display:none';
     caption.style.fontFamily = font; caption.textContent = text; last = key;
     return true;
   },

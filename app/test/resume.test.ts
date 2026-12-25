@@ -15,7 +15,7 @@ test('暫停、取消、重新啟動後接著做', async () => {
   t = await ok<RenderTask>('POST', `${P}/render`, body); t = await wait(t, (x) => x.items.some((i) => i.state === 'running' && i.done > 5)); await ok('DELETE', `render/${t.id}`); t = await wait(t); assert.equal(t.state, 'cancelled'); assert.equal(t.items.filter((i) => i.state === 'reused').length, 1, '重新啟動後沿用已完成的分鏡');
   t = await make(body); assert.ok(t.items.some((i) => i.state === 'reused') && t.items.some((i) => i.state === 'done'));
   const p = await get(), f = join(p.path, 'renders', p.renders.find((r) => r.target === 'film')!.file), v = media(f)[0]; assert.deepEqual([v.r_frame_rate, Number(v.nb_read_frames)], ['60/1', 504]);
-  near(pixel(f, 0.9, 0.5, 0.5), [255, 255, 255]); assert.ok(pixel(f, 0.9, 0.45, 0.915)[0] < 120, '字幕燒入畫面，底色是深色');
+  near(pixel(f, 0.9, 0.5, 0.5), [255, 255, 255]); assert.ok(pixel(f, 0.9, 0.45, 0.915)[0] < 120, '字幕燒入畫面，底色是深色');  near(pixel(f, 0.9, 0.45, 0.894), [255, 255, 255], '字幕只在最下方 110px 內'); assert.equal(p.renders.find((r) => r.target === 'film')!.picked, 1);
   for (const id of ['S01', 'S02', 'S03']) assert.deepEqual((await readdir(join(p.path, 'shots', id))).filter((x) => x.endsWith('.part')), [], '沒有留下寫一半的檔案');
 });
 

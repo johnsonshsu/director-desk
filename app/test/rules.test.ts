@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { approveBlockers, chineseNumbersIn, estimateMs, numberIssues, numbersIn } from '../shared/rules.ts';
+import { approveBlockers, chineseNumbersIn, estimateMs, lastSpec, numberIssues, numbersIn } from '../shared/rules.ts';
 import { SOUND } from '../shared/sound.ts';
 import type { Shot, SourceRef } from '../shared/types.ts';
 import { safeName } from '../server/files.ts';
@@ -57,4 +57,10 @@ test('網頁原文比對', () => {
   const t = pageText('<script>38</script><p>approximately&nbsp;<b>38</b> at the&#32;horizon</p>');
   assert.ok(quoteIn(t, 'Approximately 38 at the horizon'));
   assert.ok(!quoteIn(t, 'approximately 40'));
+});
+test('輸出設定：字幕預設燒入畫面，之後沿用自己的選擇', () => {
+  const r = (at: string, subs: string, o = {}) => ({ at, spec: { height: 2160, fps: 60, subs }, ...o }) as unknown as Parameters<typeof lastSpec>[0][number];
+  assert.deepEqual(lastSpec([]), { height: 1080, fps: 30, subs: 'burn' });
+  assert.deepEqual(lastSpec([r('2', 'srt'), r('1', 'none')]), { height: 2160, fps: 60, subs: 'burn' }, '早期版本預設的 .srt 改回燒入，其他設定不變');
+  assert.equal(lastSpec([r('1', 'burn'), r('2', 'srt', { picked: 1 })]).subs, 'srt'); assert.equal(lastSpec([r('1', 'none')]).subs, 'none');
 });

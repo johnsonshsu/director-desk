@@ -1,6 +1,6 @@
 // 輸出影片：設定、檢查清單、進度與結果。樣片、章節與成片共用
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { exportChecks, renderNeed, sampleShots, seconds, stepName, timeline, totalMs, type Check } from '../shared/rules.ts';
+import { exportChecks, lastSpec, renderNeed, sampleShots, seconds, stepName, timeline, totalMs, type Check } from '../shared/rules.ts';
 import type { OutputSpec, Project, Render, RenderInfo, RenderTask, Shot } from '../shared/types.ts';
 import { api, link, projectPath, renderFile, useApp, useProject, when } from './api.ts';
 import { fontAvailable } from './figure.tsx';
@@ -26,14 +26,13 @@ export function useRenders() {
 }
 
 const gb = (n: number) => (n < 1e9 ? `${Math.max(1, Math.round(n / 1e6))} MB` : `${(n / 1e9).toFixed(1)} GB`), span = (ms: number) => { const s = Math.round(ms / 1000); return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`; };
-export const lastSpec = (p: Project): OutputSpec => [...p.renders].sort((a, b) => b.at.localeCompare(a.at))[0]?.spec ?? { height: 1080, fps: 30, subs: 'srt' };
 export const nameOf = (p: Project, t: { target: string; chapterId?: string }) => (t.target === 'film' ? '成片' : t.target === 'final' ? '定版' : t.target === 'sample' ? '樣片' : `章節「${p.chapters.find((c) => c.id === t.chapterId)?.name ?? ''}」`);
 
 function SpecFields({ spec, set, workers, setWorkers, auto }: { spec: OutputSpec; set(s: OutputSpec): void; workers: number; setWorkers(n: number): void; auto: number }) {
   return <div className="cols c2">
     <Field label="解析度"><select value={spec.height} onChange={(e) => set({ ...spec, height: Number(e.target.value) as 1080 })}><option value={1080}>1080p（1920×1080）</option><option value={2160}>4K（3840×2160）</option></select></Field>
     <Field label="每秒格數"><select value={spec.fps} onChange={(e) => set({ ...spec, fps: Number(e.target.value) as 30 })}><option value={30}>30</option><option value={60}>60（較流暢，時間約兩倍）</option></select></Field>
-    <Field label="字幕"><select value={spec.subs} onChange={(e) => set({ ...spec, subs: e.target.value as 'srt' })}><option value="srt">另存 .srt 字幕檔</option><option value="burn">燒入畫面</option><option value="none">不要字幕</option></select></Field>
+    <Field label="字幕"><select value={spec.subs} onChange={(e) => set({ ...spec, subs: e.target.value as 'burn' })}><option value="burn">燒入畫面（直接看得到）</option><option value="srt">另存 .srt 字幕檔，畫面上沒有</option><option value="none">不要字幕</option></select></Field>
     <Field label="同時算幾個分鏡"><select value={workers} onChange={(e) => setWorkers(Number(e.target.value))}><option value={0}>自動（目前是 {auto}）</option>{[1, 2, 3, 4, 6, 8].map((n) => <option key={n} value={n}>{n}{n === 1 ? '（最不影響其他工作）' : ''}</option>)}</select></Field>
   </div>;
 }
@@ -68,18 +67,18 @@ export function Progress({ out }: { out: Output }) {
 
 export function OutputFile({ r, play }: { r: Render; play?: boolean }) {
   const { attempt } = useApp(), { p } = useProject();
-  return <section className="panel stack sm"><div className="row between"><div className="grow"><h2>{nameOf(p, { target: r.target, chapterId: r.parts[0]?.chapterId })}</h2><p className="small muted wrap">{r.file}　{when(r.at)}・{seconds(r.ms)}・{gb(r.size)}{r.srt && '・附 .srt 字幕'}</p></div>{r.stale && <Status s="pending">輸出後內容又有變動</Status>}<button className="btn" onClick={() => attempt(() => api('POST', `${projectPath(p.folder)}/open/renders`, {}))}>開啟資料夾</button></div>
+  return <section className="panel stack sm"><div className="row between"><div className="grow"><h2>{nameOf(p, { target: r.target, chapterId: r.parts[0]?.chapterId })}</h2><p className="small muted wrap">{r.file}　{when(r.at)}・{seconds(r.ms)}・{gb(r.size)}・{r.spec.subs === 'burn' ? '有字幕' : r.srt ? '畫面上沒有字幕，另附 .srt 字幕檔' : '沒有字幕'}</p></div>{r.stale && <Status s="pending">輸出後內容又有變動</Status>}<button className="btn" onClick={() => attempt(() => api('POST', `${projectPath(p.folder)}/open/renders`, {}))}>開啟資料夾</button></div>
     {play && <video className="fr" controls preload="metadata" src={renderFile(p.folder, r.file)} aria-label="成片" />}</section>;
 }
 
 export function RenderDialog({ title, target, out, onClose }: { title: string; target: Target; out: Output; onClose(): void }) {
-  const { p } = useProject(), [spec, setSpec] = useState(() => lastSpec(p)), [workers, setWorkers] = useState(0), shots = useMemo(() => (target.target === 'chapter' ? p.shots.filter((s) => s.chapterId === target.chapterId) : target.target === 'sample' ? sampleShots(p.shots).map((x) => x.shot) : p.shots), [p, target.target]), checks = useChecks(p, shots, spec, out.info?.free, target.target === 'final');
+  const { p } = useProject(), [spec, setSpec] = useState(() => lastSpec(p.renders)), [workers, setWorkers] = useState(0), shots = useMemo(() => (target.target === 'chapter' ? p.shots.filter((s) => s.chapterId === target.chapterId) : target.target === 'sample' ? sampleShots(p.shots).map((x) => x.shot) : p.shots), [p, target.target]), checks = useChecks(p, shots, spec, out.info?.free, target.target === 'final');
   return <Dialog title={title} submit="開始輸出" disabled={checks.some((c) => c.block)} onClose={onClose} onSubmit={() => out.start(target, spec, workers)}><SpecFields spec={spec} set={setSpec} workers={workers} setWorkers={setWorkers} auto={out.info?.autoWorkers ?? 1} />{checks.length > 0 && <Checks list={checks} here="" />}<p className="small muted">檔案會存在專案的 renders 資料夾，不會上傳。</p></Dialog>;
 }
 
 /* ---------- 導出成片 ---------- */
 export function ExportPage() {
-  const { p } = useProject(), out = useRenders(), [spec, setSpec] = useState(() => lastSpec(p)), [workers, setWorkers] = useState(0), checks = useChecks(p, p.shots, spec, out.info?.free), blocked = checks.some((c) => c.block), film = p.renders.find((r) => r.target === 'film'), [look, setLook] = useState(false), ms = totalMs(p.shots);
+  const { p } = useProject(), out = useRenders(), [spec, setSpec] = useState(() => lastSpec(p.renders)), [workers, setWorkers] = useState(0), checks = useChecks(p, p.shots, spec, out.info?.free), blocked = checks.some((c) => c.block), film = p.renders.find((r) => r.target === 'film'), [look, setLook] = useState(false), ms = totalMs(p.shots);
   if (!p.shots.length) return <><Head title="導出成片" /><Empty><p>還沒有分鏡。先寫講稿，每一段講稿就是一個分鏡。</p><a className="btn" href={link(p.folder, 'script')}>寫講稿</a></Empty></>;
   return <>
     <Head title="導出成片" desc={`${p.shots.length} 個分鏡，全長 ${span(ms)}。內容沒變的分鏡會直接沿用，中斷後可以接著做。`}><button className="btn pri" disabled={blocked || out.busy} onClick={() => out.start({ target: 'film' }, spec, workers)}>{film ? '重新導出' : '開始導出'}</button></Head>

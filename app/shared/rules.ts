@@ -2,7 +2,7 @@
 import { clipProblem, enlarge } from './clip.ts';
 import { convert, isDrawn, isPage, isWordy, LAYOUTS, oldOf, pageProblem, screenText, tooWordy } from './page.ts';
 import { shotMs } from './timing.ts';
-import type { AudioItem, Layout, OutputSpec, Project, ProjectType, Shot, StepKey } from './types.ts';
+import type { AudioItem, Layout, OutputSpec, Project, ProjectType, Render, Shot, StepKey } from './types.ts';
 
 export const CHARS_PER_SECOND = 4.5;
 export const MAX_OVERLAY = 20;
@@ -200,6 +200,8 @@ export function exportChecks(p: Project, shots: Shot[], audio: AudioItem[], spec
   return out;
 }
 /** 需要的磁碟空間（位元組）：逐分鏡的檔案加上成片，寧可高估 */
+/** 輸出設定沿用上次的選擇；早期版本預設把字幕另存成檔案，影片上看不到字幕，因此改回燒入畫面 */
+export const lastSpec = (L: Render[]): OutputSpec => { const r = [...L].sort((a, b) => b.at.localeCompare(a.at))[0]; return !r ? { height: 1080, fps: 30, subs: 'burn' } : r.spec.subs === 'srt' && !r.picked ? { ...r.spec, subs: 'burn' } : r.spec; };
 export const renderNeed = (ms: number, s: OutputSpec) => Math.round((ms / 1000) * 1.5e6 * (s.height === 2160 ? 3.5 : 1) * (s.fps === 60 ? 1.4 : 1) * 2 + 3e8);
 
 /* ---------- 影片類型 ---------- */

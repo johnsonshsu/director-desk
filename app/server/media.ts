@@ -228,7 +228,7 @@ export class Media {
   }
 
   async #pictures(run: Run, p: Project, shots: Shot[], note: string) {
-    const s = this.settings(), choice = s.tasks.animation ?? s.ai, model = this.ai.provider(choice.provider).models.find((m) => m.id === choice.model)?.name ?? choice.model, queue = [...shots], signal = run.stop.signal, folder = run.task.folder;
+    const s = this.settings(), choice = s.tasks.animation ?? s.ai, model = this.ai.provider(choice.provider).models.find((m) => m.id === choice.model)?.name ?? choice.model, queue = [...shots], signal = run.stop.signal, folder = run.task.folder, lanes = this.ai.provider(choice.provider).method === '本機' ? 1 : 3; // 本機模型一次只能處理一個，同時送出只會互相等待
     let browser: Browser | undefined;
     try {
       browser = await launch();
@@ -239,12 +239,12 @@ export class Media {
           try {
             const old = note && cur ? await readFile(join(this.store.shotDir(folder, shot.id), cur.file), 'utf8').catch(() => '') : '', ref = !old && p.components.some((c) => c.id === shot!.component) ? await readFile(join(p.path, 'components', `${shot.component}.js`), 'utf8').catch(() => '') : '';
             const r = await drawShot({ ai: this.ai, choice, browser: browser!, p, shot, note, old, ref, libDir: this.store.lib.filesDir, signal: AbortSignal.any([signal, AbortSignal.timeout(1200000)]), onStep: (x) => { t.step = x; } });
-            await this.store.addPicture(folder, shot.id, r.code, { inputHash: pictureHash(shot), model, note, cues: r.cues, took: Date.now() - began, orderId: run.task.orderId });
+            await this.store.addPicture(folder, shot.id, r.code, { inputHash: pictureHash(shot), model, note, cues: r.cues, ...(r.issues.length && { issues: r.issues }), took: Date.now() - began, orderId: run.task.orderId });
             Object.assign(t, { state: 'done', step: '' });
           } catch (e) { Object.assign(t, { state: 'error', step: '', error: message(e) }); }
         }
       };
-      await Promise.all(Array.from({ length: Math.min(3, shots.length) }, worker));
+      await Promise.all(Array.from({ length: Math.min(lanes, shots.length) }, worker));
     } finally { await browser?.close(); }
   }
 }

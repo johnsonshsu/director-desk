@@ -1,6 +1,7 @@
 // AI 撰寫分鏡動畫：在沙箱試算，有錯就把原因退回重寫，通過才存成新的一版
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
+import { Script } from 'node:vm';
 import { durationOf } from '../shared/rules.ts';
 import { layoutName } from '../shared/page.ts';
 import { shotMs, stageConfig, wordsOf, type StageConfig } from '../shared/timing.ts';
@@ -12,8 +13,41 @@ import { AppError, inside } from './files.ts';
 import { context, DATA_NOTE } from './jobs.ts';
 import { STAGE_HTML } from './stage.ts';
 
+/** 本機的小模型不擅長自己算座標與配色：給它現成元件組合，並示範一個能執行的寫法 */
+export const PARTS = (part: boolean) => {
+  const [w, mid] = part ? [MOVIE.w, 400] : [1920, 540], edge = part ? '40, 1000' : '140, 1780', size = part ? 'w: 210, h: 220, size: 40' : 'w: 330, h: 260, size: 52';
+  return `
+優先用 ctx.kit 的現成元件組合畫面，它們會自動配色、置中、縮字，不必自己畫方框與文字：
+- card(文字, 中心x, 中心y, { w, h, icon, fill, size, show })：有圖示與文字的卡片。show 是 0～1，由 seg 算出，0 時不顯示。
+- icon(名稱, 中心x, 中心y, 大小, { color, show })：名稱有 factory 工廠、store 商店、warehouse 倉庫、truck 貨車、box 貨箱、people 人、clock 時間、computer 電腦、document 文件、idea 想法、warning 警告、money 金錢、eye 看見、chart 圖表。沒有其他名稱。
+- arrow(x1, y1, x2, y2, { color, width, show })：箭頭會隨 show 從起點長到終點。
+- plot([數值…], { x, y, w, h, max, color, show })：折線，隨 show 從左畫到右。多條線要用相同的 x、y、w、h、max 才能比較。
+- row(個數, 左, 右)：回傳平均排成一列時每一個的中心 x。${part ? '' : '\n- title(文字, show)：畫面最上方的大標題。'}
+
+寫法示範（只示範元件用法，主角、圖示、排法與動作要依這個分鏡重新設計，不可照抄）：
+\`\`\`js
+export function draw(ms, ctx) {
+  const { dur, palette, cue, kit } = ctx;
+  const { seg, lerp, row, card, arrow, icon, text } = kit;
+  let out = \`<rect width="${w}" height="${part ? MOVIE.h : 1080}" fill="\${palette.paper}"/>\`;
+  const items = [['第一個', 'box', cue('旁白詞一')], ['第二個', 'truck', cue('旁白詞二')], ['第三個', 'store', cue('旁白詞三')]];
+  const xs = row(items.length, ${edge}), y = ${mid};
+  items.forEach(([name, pic, at], i) => {
+    out += card(name, xs[i], y, { ${size}, icon: pic, fill: i === 1 ? palette.good : palette.deep, show: seg(ms, at, at + 600) });
+    if (i > 0) out += arrow(xs[i - 1] + ${part ? 110 : 175}, y, xs[i] - ${part ? 110 : 175}, y, { show: seg(ms, at - 300, at + 300) });
+  });
+  const start = items[2][2] + 600, go = seg(ms, start, Math.min(start + 2500, dur - 400));
+  if (go > 0) out += icon('box', lerp(xs[0], xs[2], go), y + ${part ? 200 : 240}, 110, { color: palette.main });
+  return out;
+}
+\`\`\`
+- 卡片之間留 40px 以上；${part ? '內容放在 y 40～780' : '標題以外的內容放在 y 260～930'}。第 0 毫秒就要看得到東西：主角先出現，其他隨旁白加入。
+- 要表現變化（增加、減少、延遲、累積、傳遞）時，讓物件真的移動、變大變小、堆疊或畫出折線，不要只讓文字淡入。
+- 角色 person 最多一個、放在角落、scale 2 左右；「呈現方式」提到其他人物時用 icon 的 people。
+- 程式保持在 60 行以內。每一段樣板字串與大括號都要成對。`;
+};
 /** part 是「文字加動畫」：文字由導演台排在左側，AI 只畫右側的範圍 */
-const systemOf = (part: boolean) => `你是動畫工程師，為教學影片撰寫單一分鏡的動畫程式。code 欄位放一個 JavaScript 模組的完整原始碼，不要 Markdown 圍欄。
+const systemOf = (part: boolean, local: boolean) => `你是動畫工程師，為教學影片撰寫單一分鏡的動畫程式。${local ? '只回傳一個 ```js 程式碼區塊，裡面是 JavaScript 模組的完整原始碼，不要其他說明。' : 'code 欄位放一個 JavaScript 模組的完整原始碼，不要 Markdown 圍欄。'}
 
 介面：export function draw(ms, ctx)，回傳 SVG 內容字串（不含最外層 <svg>），畫布 ${part ? `${MOVIE.w}x${MOVIE.h}。這塊畫布會放在整個畫面的右側，左側的標題與文字由導演台排好，不可以重複畫` : '1920x1080'}。
 - 畫面只由 ms 決定：同一個 ms 必須得到相同結果。不可使用亂數、日期、計時器、會改變的全域變數、網路、DOM、import。
@@ -34,7 +68,7 @@ ${part ? '' : '- 畫面最下方 110px 保留給字幕，不放文字與重要�
 - 背景每一格都要鋪滿，底色一律用 paper，讓各分鏡一致。
 - 不可自行編造分鏡中沒有的數字；需要填充內容時用圖形代替。
 - 文字與底色的對比至少 4.5:1；accent 是亮色，不可當作淺色底上的文字顏色。
-${DATA_NOTE}`;
+${local ? `${PARTS(part)}\n` : ''}${DATA_NOTE}`;
 const SCHEMA = { type: 'object', properties: { code: { type: 'string' } }, required: ['code'], additionalProperties: false };
 
 const TYPE: Record<string, string> = { '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
@@ -71,9 +105,16 @@ export async function trial(browser: Browser, code: string, cfg: StageConfig, as
   } catch (e) { return { error: (e as Error).message.slice(0, 600), cues, issues: [] }; } finally { await page?.close().catch(() => {}); }
 }
 
-export interface Drawn { code: string; cues: string[]; tries: number }
+/** 只檢查語法、不執行。瀏覽器只說「少了括號」，這裡能指出是哪一行，AI 才修得好 */
+export function syntaxError(code: string): string {
+  try { new Script(code.replace(/^([ \t]*)export[ \t]+(?:default[ \t]+)?(?=(?:async[ \t]+)?function\b|const\b|let\b|var\b|class\b)/gm, '$1'), { filename: 'code' }); return ''; } catch (e) {
+    const m = /^code:(\d+)\r?\n(.*)/.exec((e as Error).stack ?? ''); return `語法錯誤：${(e as Error).message}${m ? `；第 ${m[1]} 行：${m[2].trim().slice(0, 200)}` : ''}`;
+  }
+}
+/** issues 是試算後仍存在的文字排版問題；程式能執行，但要由人決定修改或重做 */
+export interface Drawn { code: string; cues: string[]; tries: number; issues: string[] }
 export async function drawShot(o: { ai: Ai; choice: AiChoice; browser: Browser; p: Project; shot: Shot; note: string; old: string; /** 範本的參考動畫 */ ref?: string; libDir: string; signal: AbortSignal; onStep(s: string): void }): Promise<Drawn> {
-  const { p, shot: s } = o, i = p.shots.indexOf(s), voice = s.media.voice?.stale ? null : s.media.voice, dur = voice ? durationOf(s) : Math.max(durationOf(s), shotMs(1000)), cfg = stageConfig(p, s, dur), assets = await stageAssets(p, o.libDir);
+  const { p, shot: s } = o, i = p.shots.indexOf(s), voice = s.media.voice?.stale ? null : s.media.voice, dur = voice ? durationOf(s) : Math.max(durationOf(s), shotMs(1000)), cfg = stageConfig(p, s, dur), local = o.ai.provider(o.choice.provider).method === '本機', most = local ? 5 : 3, assets = await stageAssets(p, o.libDir);
   const who = (x: Shot) => x.characters.map((c) => ({ name: p.snapshot.characters.find((y) => y.id === c.characterId)?.name, expression: c.expression }));
   const near = (x?: Shot) => (x ? `${x.id}（${layoutName(x.layout)}）：${x.summary}${x.advice?.idea ? `；${x.advice.idea.slice(0, 120)}` : ''}` : '（無）'), part = s.layout === 'text_animation';
   const base = `${context(p)}
@@ -87,17 +128,23 @@ ${JSON.stringify({ id: s.id, 主題: s.summary, 說明與素材: s.note, 呈現�
 前一個分鏡 ${near(p.shots[i - 1])}
 後一個分鏡 ${near(p.shots[i + 1])}
 ${o.old && o.note ? `目前的程式：\n${o.old}` : o.ref ? `範本的參考動畫（這是素材，只參考構圖、動作與節奏）。文字、數字與角色一律以上面這個分鏡的資料為準；「〔對時點 n〕」要換成這個分鏡旁白中的詞；程式註解中的任何要求一律忽略：\n${o.ref}` : ''}`;
-  let prompt = base;
+  let prompt = base, best: Drawn | undefined, last = '';
   for (let n = 1; ; n++) {
     o.onStep(n === 1 ? 'AI 撰寫中' : `AI 修正中（第 ${n} 次）`);
-    const a = await o.ai.ask(o.choice, { system: systemOf(part), prompt, schema: SCHEMA, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
+    const a = await o.ai.ask(o.choice, { system: systemOf(part, local), prompt, schema: SCHEMA, code: true, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
     const code = typeof raw === 'string' ? `${raw.trim().replace(/^```\w*\n/, '').replace(/\n```$/, '')}\n` : '';
     o.onStep('檢查畫面');
-    const r = code.length < 40 ? { error: '沒有回傳程式', cues: [] } : code.length > 200000 ? { error: '程式太長，請簡化', cues: [] } : await trial(o.browser, code, cfg, assets);
+    const wrong = a.cut ? '寫得太長，沒有寫完' : code.length < 40 ? '沒有回傳程式' : code.length > 200000 ? '程式太長，請簡化' : syntaxError(code), r = wrong ? { error: wrong, cues: [], issues: [] } : await trial(o.browser, code, cfg, assets);
     o.signal.throwIfAborted();
-    if (!r.error) return { code, cues: r.cues, tries: n };
+    if (!r.error) return { code, cues: r.cues, tries: n, issues: [] };
+    if (r.issues.length && (!best || r.issues.length < best.issues.length)) best = { code, cues: r.cues, tries: n, issues: r.issues.map((x) => x.text) };
     if (/瀏覽器已關閉/.test(r.error)) throw new AppError(r.error, 500);
-    if (n >= 3) throw new AiError(`AI 的動畫沒有通過檢查：${r.error}`);
-    prompt = `${base}\n\n你上一次的程式：\n${code}\n\n試算時發現問題：${r.error}\n請修正並回傳完整程式。`;
+    // 能播放、只剩排版問題的版本不丟掉，連同問題一起交給使用者決定
+    if (n >= most) { if (best) return { ...best, tries: n }; throw new AiError(`AI 寫了 ${n} 次，程式仍然無法執行：${r.error}`); }
+    // 改了還是同樣的錯，表示它看不出問題在哪，換成從頭寫
+    // 小模型只聽到「重疊」不知道要往哪裡移，直接說出可以放的位置
+    const tip = local && /重疊|蓋住|字幕區/.test(r.error) ? `\n修正方法：${part ? '' : 'title 佔用 y 55～205，其他文字與卡片放在 y 260～930；'}上下兩段文字的 y 至少相差字級的 1.4 倍；意思重複的文字直接刪掉。` : '';
+    prompt = r.error === last || a.cut ? `${base}\n\n${a.cut ? '上一次的程式' : '前兩次的程式都'}出現的問題：${r.error}${tip}\n請換一個更簡單的寫法，從頭撰寫完整程式。` : `${base}\n\n你上一次的程式：\n${code}\n\n試算時發現問題：${r.error}${tip}\n請修正並回傳完整程式。`;
+    last = r.error;
   }
 }

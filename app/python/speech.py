@@ -89,6 +89,15 @@ def align(job):
         if not want or len(found) / len(want) < 0.6:
             emit(event="fail", id=it["id"], error=f"聲音與旁白只有 {len(found) / max(1, len(want)):.0%} 相符，請確認錄音內容。聽到的是：{said or '（沒有聲音）'}")
             continue
+        # 一兩個字聽成同音字時，由後面聽到的字往前推；每個字約 200 毫秒，不越過前一個字
+        seen, last = sorted(found), -1
+        for i in seen:
+            gap = i - last - 1
+            if 0 < gap <= 2:
+                low = found[last] if last >= 0 else 0.0
+                for k in range(1, gap + 1):
+                    found[i - k] = max(low + (found[i] - low) * (gap + 1 - k) / (gap + 1), found[i] - 0.2 * k)
+            last = i
         # 停頓後的第一個字常被辨識得太早，落在無聲處；往後移到真正開口的位置，但不越過下一個字
         frames = np.sqrt(np.square(audio[: len(audio) // 160 * 160].reshape(-1, 160)).mean(axis=1))
         loud = frames > max(0.003, 0.06 * float(frames.max(initial=0)))

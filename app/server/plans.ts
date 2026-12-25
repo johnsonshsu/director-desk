@@ -88,7 +88,8 @@ export function planShots(p: Project, input: Extract<JobInput, { kind: 'plan' }>
   return {
     system: `你是教學影片的分鏡設計師，為每個分鏡選擇呈現方式並整理畫面內容。不可改動旁白。\n${RULES}\n${DATA_NOTE}`,
     prompt: `${context(p)}\n${facts(p)}\n請設計這些分鏡：${L.map((s) => s.id).join('、')}。只回傳這些編號，每個一筆。使用者已填的主題與說明是他想要的內容，要優先依照；說明裡指定版面或動作時照著做。\n${input.note.trim() ? `額外要求：${input.note.trim()}\n` : ''}${L.filter((s) => s.storyboardStatus === 'needs_changes').map((s) => `${s.id} 需要修改的原因：${s.reason}`).join('\n')}\n\n資料：\n完整講稿：\n${scriptOf(p)}\n\n要設計的分鏡：\n${JSON.stringify(L.map(now))}\n其他分鏡的版面：${p.shots.filter((s) => !L.includes(s) && s.layout !== 'auto').map((s) => `${s.id} ${layoutName(s.layout)}`).join('、') || '（還沒決定）'}`,
-    schema: obj({ shots: arr(obj({ id: one(L.map((s) => s.id)), ...pageShape })) }),
+    // 小模型會停不下來，把整部片的分鏡都設計一遍，所以限制筆數
+    schema: obj({ shots: { ...arr(obj({ id: one(L.map((s) => s.id)), ...pageShape })), maxItems: L.length } }),
     read(d) {
       const seen = new Set<string>();
       const plans = d.shots.map((x: any): PlanProposal => {

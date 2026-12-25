@@ -78,6 +78,7 @@ main { padding: 26px 28px 72px; min-width: 0; max-width: 1560px; outline: none; 
 .strip .fr { margin-bottom: 4px; }
 
 /* 分鏡 */
+.batch { position: sticky; top: 56px; z-index: 4; justify-content: flex-end; padding: 10px 14px; margin-bottom: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); } .batch { flex-wrap: wrap; } .batch .grow { flex: 1 0 11em; } .jobbar ~ .batch { top: 120px; } .batch button:disabled { opacity: .45; cursor: default; }
 .shots { display: grid; gap: 10px; } .shot { display: grid; grid-template-columns: 210px minmax(0, 1fr) auto; gap: 18px; padding: 14px; background: var(--panel); border-radius: var(--r); align-items: start; } .shot.drag { opacity: .45; } .shot.over { box-shadow: 0 -3px 0 #fff; }
 .spec { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 2px 10px; } .spec dt { color: var(--muted); font-size: 13px; line-height: 1.85; }
 .src { font-size: 13px; } .src a { text-underline-offset: 3px; }
@@ -130,7 +131,7 @@ input[type=color] { width: 42px; height: 32px; padding: 0; border: 0; background
 .btn[aria-pressed=true] { background: var(--raised); border-color: #fff; }
 audio { height: 34px; width: 230px; max-width: 100%; }
 @media (max-width: 780px) { .side .soon { display: none; } }
-@media (max-width: 780px) { .diff { grid-template-columns: minmax(0, 1fr); } .jobbar { top: 0; } }
+@media (max-width: 780px) { .diff { grid-template-columns: minmax(0, 1fr); } .jobbar, .batch { top: 0; } .jobbar ~ .batch { top: 56px; } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 .field { align-content: start; } dialog textarea { field-sizing: content; max-height: 40vh; }
 

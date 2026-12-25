@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { castProblem, GENDERS, voiceClash, type VoiceInfo, voiceName, voicesOf } from '../shared/voices.ts';
+import { effortName, effortOf } from '../shared/rules.ts';
 import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, Gender, LibraryKind, Palette, ProviderId, Style } from '../shared/types.ts';
 import { api, libFile, useApp, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, StyleSample } from './figure.tsx';
@@ -189,7 +190,7 @@ function AiPage() {
         return <tr key={k}><td><strong>{t}</strong><div className="small muted">{d}</div></td><td><div className="row" style={{ justifyContent: 'flex-end' }}>
           <select style={{ width: 'auto' }} aria-label={`${t}使用的 AI`} value={c?.provider ?? ''} onChange={(e) => { const n = providers.find((x) => x.id === (e.target.value as ProviderId)); if (!n) return setTask(k, null); if (!n.models.length) return toast(`${n.name} 目前沒有可用的模型`); setTask(k, { provider: n.id, model: n.models[0].id, effort: settings.ai.effort }); }}><option value="">使用預設</option>{providers.filter((x) => x.usable).map((x) => <option key={x.id} value={x.id}>{x.name}（{x.method}）</option>)}</select>
           {c && <select style={{ width: 'auto' }} aria-label={`${t}使用的模型`} value={c.model} onChange={(e) => setTask(k, { ...c, model: e.target.value })}>{!m && <option value={c.model}>{c.model}</option>}{p?.models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
-          {c && !!m?.efforts.length && <select style={{ width: 'auto' }} aria-label={`${t}的思考程度`} value={c.effort} onChange={(e) => setTask(k, { ...c, effort: e.target.value as AiChoice['effort'] })}>{m.efforts.map((x) => <option key={x} value={x}>思考：{x}</option>)}</select>}</div></td></tr>;
+          {c && !!m?.efforts.length && <select style={{ width: 'auto' }} aria-label={`${t}的思考程度`} value={effortOf(p!.method, m.efforts, c.effort)} onChange={(e) => setTask(k, { ...c, effort: e.target.value as AiChoice['effort'] })}>{m.efforts.map((x) => <option key={x} value={x}>{effortName(p!.method, x)}</option>)}</select>}</div></td></tr>;
       })}</tbody></table></section>
       {student ? <div className="note"><strong>如何取得 API KEY</strong><p className="small">用自己的帳號登入 <a href="https://platform.claude.com/" target="_blank" rel="noreferrer">platform.claude.com</a>，建立一組 API KEY 後貼到上方。金鑰只存在這台電腦的 Windows 認證管理員，請勿和別人共用。Claude 的月租方案不能用在這裡。</p><p className="small">「AI 找出處」會使用 Claude 的網頁搜尋，除了一般用量，搜尋次數也會另外計費。</p></div>
         : <div className="note"><strong>月租方案的使用範圍</strong><p className="small">Anthropic 規定訂閱登入供 Claude Code 與原生應用程式的一般使用。提供給學員的版本沒有月租連線，只能使用每位學員自己的 API KEY 或本機模型。</p></div>}

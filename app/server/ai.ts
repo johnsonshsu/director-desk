@@ -10,13 +10,29 @@ import { type Edition, EDITION } from './edition.ts';
 import { AppError, now } from './files.ts';
 
 export interface Picture { type: string; /** base64 */ data: string }
-export interface Ask { system: string; prompt: string; schema: object; web?: boolean; images?: Picture[]; signal: AbortSignal }
-export interface Answer { data: unknown; outputTokens: number }
+export interface Ask { system: string; prompt: string; schema: object; web?: boolean; images?: Picture[]; /** 要的是一段程式碼：本機模型直接回傳程式碼，不包進 JSON，才不會因為跳脫字元寫壞 */ code?: boolean; signal: AbortSignal }
+export interface Answer { data: unknown; outputTokens: number; /** 程式碼還沒寫完就到了長度上限 */ cut?: boolean }
 export class AiError extends Error { state?: ProviderState; constructor(message: string, state?: ProviderState) { super(message); this.state = state; } }
 
-const ALL: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+const ALL: Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'], LOCAL_EFFORTS: Effort[] = ['low', 'max'];
 const CLAUDE: Model[] = [['claude-opus-5-6', 'Claude Opus 5.6'], ['claude-sonnet-5-6', 'Claude Sonnet 5.6'], ['claude-haiku-5-5', 'Claude Haiku 5.5'], ['claude-fable-5-2', 'Claude Fable 5.2']].map(([id, name]) => ({ id, name, efforts: ALL }));
 const API_VERSION = '2026-10-21';
+/** 本機模型一次最多寫這麼多字詞。小模型偶爾會不斷重複、停不下來；一般的動畫約 1,000～2,000，回覆很少超過 6,000 */
+const localLimit = (code: boolean, think: boolean) => (code ? 4000 : 12000) + (think ? 12000 : 0);
+/** 從回覆中取出程式碼區塊；沒有區塊時視為整段都是程式 */
+const codeIn = (s: string) => (/```[\w-]*[ \t]*\r?\n([\s\S]*?)(?:\r?\n[ \t]*```|$)/.exec(s)?.[1] ?? s).trim();
+
+/** 結尾是不是一直在重複同一段：同樣的內容至少連續 6 次，而且超過 120 字 */
+export function looping(s: string) {
+  for (let n = 1; n <= 160; n++) {
+    const need = Math.max(120, n * 6); if (s.length <= need + n) break;
+    let k = 0; while (k < need && s[s.length - 1 - k] === s[s.length - 1 - k - n]) k++;
+    if (k >= need) return true;
+  }
+  return false;
+}
+/** 筆數上限只有本機模型支援；雲端的格式不接受 */
+const cloudSchema = (s: object) => JSON.parse(JSON.stringify(s, (k, v) => (k === 'maxItems' ? undefined : v)));
 
 const find = (env: string, exe: string[]) => process.env[env] || (process.env.PATH ?? '').split(delimiter).filter(Boolean).flatMap((d) => exe.map((e) => join(d, e))).find(existsSync);
 /** 只使用使用者自己登入的 CLI，不沿用上層程式的 Claude 環境變數 */
@@ -122,23 +138,53 @@ const claudeApi = (keys: Credentials, base: string): Adapter => {
 };
 
 const ollama = (url: () => string): Adapter => {
-  const call = async (path: string, signal: AbortSignal, body?: object) => {
+  /** 會深入思考的模型預設就會思考，連改一句話都要等上一分鐘。沒有指定時一律關閉；不接受這個設定的模型不送 */
+  const noThink = new Set<string>();
+  const call = async (path: string, signal: AbortSignal) => {
     let res: Response;
-    try { res = await fetch(new URL(path, url()), { method: body ? 'POST' : 'GET', signal, body: body && JSON.stringify(body) }); } catch (e) { if (signal.aborted && (signal.reason as Error)?.name !== 'TimeoutError') throw e; throw new AiError('Ollama 沒有回應，請先啟動 Ollama', 'down'); }
+    try { res = await fetch(new URL(path, url()), { signal }); } catch (e) { if (signal.aborted && (signal.reason as Error)?.name !== 'TimeoutError') throw e; throw new AiError('Ollama 沒有回應，請先啟動 Ollama', 'down'); }
     const j = await res.json().catch(() => null);
     if (!res.ok || !j) throw new AiError(`Ollama 回應錯誤：${j?.error ?? res.status}`);
     return j;
   };
+  /** 邊收邊看：模型開始重複就立刻停止，不必等它寫到長度上限 */
+  const chat = async (signal: AbortSignal, body: object) => {
+    const stop = new AbortController(), down = () => new AiError('Ollama 沒有回應，請先啟動 Ollama', 'down'); let text = '', idea = '', buf = '', n = 0, end: any = null, failed = '';
+    const take = (l: string) => { if (!l.trim()) return; const j = JSON.parse(l); if (j.error) failed = String(j.error); text += j.message?.content ?? ''; idea += j.message?.thinking ?? ''; n++; if (j.done || j.done_reason) end = j; };
+    try {
+      const res = await fetch(new URL('/api/chat', url()), { method: 'POST', signal: AbortSignal.any([signal, stop.signal]), body: JSON.stringify({ ...body, stream: true }) });
+      if (!res.ok || !res.body) { const j: any = await res.json().catch(() => null); throw new AiError(`Ollama 回應錯誤：${j?.error ?? res.status}`); }
+      for await (const c of res.body.pipeThrough(new TextDecoderStream())) {
+        buf += c; const L = buf.split('\n'); buf = L.pop()!; L.forEach(take);
+        if (!end && looping(text || idea)) { stop.abort(); return { text, n, why: 'loop' }; }
+      }
+      take(buf);
+    } catch (e) { if (e instanceof AiError || (signal.aborted && (signal.reason as Error)?.name !== 'TimeoutError')) throw e; throw down(); }
+    if (failed) throw new AiError(`Ollama 回應錯誤：${failed}`); if (!end) throw down();
+    return { text, n: (end.eval_count ?? n) as number, why: (end.done_reason ?? 'stop') as string };
+  };
   return {
     async check(signal) {
-      const j = await call('/api/tags', signal), models: Model[] = (j.models ?? []).map((m: any) => ({ id: m.name, name: m.name, efforts: [] }));
+      const j = await call('/api/tags', signal), models: Model[] = (j.models ?? []).map((m: any) => ({ id: m.name, name: m.name, efforts: m.capabilities?.includes('thinking') ? LOCAL_EFFORTS : [] }));
       return models.length ? { state: 'ok', detail: `${models.length} 個模型`, models } : { state: 'none', detail: 'Ollama 已啟動，但還沒有下載模型', models };
     },
     async ask(c, a) {
       if (a.web) throw new AiError('「AI 找出處」需要上網搜尋，本機模型無法使用。請到「設定 → AI 連線」，把「檢查與查證」改用 Claude');
-      const send = (images?: string[]) => call('/api/chat', a.signal, { model: c.model, stream: false, format: a.schema, messages: [{ role: 'system', content: a.system }, { role: 'user', content: a.prompt, ...(images && { images }) }] });
-      const j = await send(a.images?.length ? a.images.map((i) => i.data) : undefined).catch((e) => { if (a.images?.length && /image|vision|multimodal/i.test(e.message)) throw new AiError('這個模型看不懂圖片，請換成支援圖片的模型，或不要附上畫面'); throw e; });
-      return { data: JSON.parse(j.message?.content || 'null'), outputTokens: j.eval_count ?? 0 };
+      const send = async (images?: string[]) => {
+        const body = { model: c.model, ...(!a.code && { format: a.schema }), options: { num_predict: localLimit(!!a.code, c.effort === 'max') }, messages: [{ role: 'system', content: a.system }, { role: 'user', content: a.prompt, ...(images && { images }) }] };
+        if (noThink.has(c.model)) return chat(a.signal, body);
+        try { return await chat(a.signal, { ...body, think: c.effort === 'max' }); } catch (e) { if (!(e instanceof AiError) || !/think/i.test(e.message)) throw e; noThink.add(c.model); return chat(a.signal, body); }
+      };
+      let used = 0;
+      for (let left = 2; ; left--) {
+        const r = await send(a.images?.length ? a.images.map((i) => i.data) : undefined).catch((e) => { if (a.images?.length && /image|vision|multimodal/i.test(e.message)) throw new AiError('這個模型看不懂圖片，請換成支援圖片的模型，或不要附上畫面'); throw e; });
+        used += r.n;
+        // 程式碼由呼叫的一方決定怎麼重寫；其他工作直接重來，多半一次就正常
+        if (a.code) return { data: { code: codeIn(r.text) }, outputTokens: used, ...(r.why !== 'stop' && { cut: true }) };
+        if (r.why === 'length') throw new AiError('回覆太長被截斷，請縮短內容，或換一個模型');
+        if (r.why === 'loop') { if (left) continue; throw new AiError('這個模型一直重複同樣的內容，已經停止。請再試一次，或換一個模型'); }
+        return { data: JSON.parse(r.text || 'null'), outputTokens: used };
+      }
     },
   };
 };
@@ -174,7 +220,7 @@ export class Ai {
     const p = this.provider(c.provider), ad = this.#adapters[c.provider];
     if (!ad.ask) throw new AiError(`${p.name} 目前不能指派工作，請到「設定 → AI 連線」更換`);
     const effort = p.models.find((m) => m.id === c.model)?.efforts.includes(c.effort) ? c.effort : undefined;
-    try { const r = await ad.ask({ model: c.model, effort }, a); p.state = 'ok'; p.checkedAt = now(); return r; } catch (e) {
+    try { const r = await ad.ask({ model: c.model, effort }, c.provider === 'ollama' ? a : { ...a, schema: cloudSchema(a.schema) }); p.state = 'ok'; p.checkedAt = now(); return r; } catch (e) {
       if (e instanceof AiError && e.state) Object.assign(p, { state: e.state, detail: e.message, checkedAt: now() });
       if (e instanceof SyntaxError) throw new AiError('AI 的回覆格式不完整，請再試一次');
       throw e;

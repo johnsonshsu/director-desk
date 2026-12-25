@@ -206,7 +206,7 @@ export class ProjectStore {
     x.file.updatedAt = now(); await this.#write(folder, x);
   }
   addVoice = (folder: string, id: string, wav: Uint8Array, v: Pick<VoiceTake, 'source' | 'speaker' | 'narration' | 'readings' | 'ms' | 'took' | 'orderId' | 'note'> & { auto?: Anchor[] }) => this.#addTake(folder, id, 'voice', 'wav', wav, (version, file, _s, mix) => ({ version, file, ...v, by: v.orderId ? 'ai' : 'human', db: mix.sound?.voice ?? 0, createdAt: now(), marks: [], auto: v.auto ?? [], check: null }), v.orderId);
-  addPicture = (folder: string, id: string, code: string, v: Pick<PictureTake, 'inputHash' | 'model' | 'note' | 'cues' | 'took' | 'orderId'>) => this.#addTake(folder, id, 'picture', 'js', code, (version, file, s) => ({ version, file, ...v, by: 'ai', overlayText: [...s.overlayText], durationMs: s.durationMs, createdAt: now() }), v.orderId);
+  addPicture = (folder: string, id: string, code: string, v: Pick<PictureTake, 'inputHash' | 'model' | 'note' | 'cues' | 'issues' | 'took' | 'orderId'>) => this.#addTake(folder, id, 'picture', 'js', code, (version, file, s) => ({ version, file, ...v, by: 'ai', overlayText: [...s.overlayText], durationMs: s.durationMs, createdAt: now() }), v.orderId);
   /** 寫入自動對齊結果；人工標記不受影響 */
   saveAuto = (folder: string, id: string, version: number, auto: Anchor[], check: VoiceTake['check']) => this.#lock(folder, async () => {
     const x = await this.#must(folder), s = x.shots.find((y) => y.id === id), mix = x.mixes.get(id), v = mix?.voice.versions.find((y) => y.version === version);
@@ -459,17 +459,20 @@ export class ProjectStore {
         if (op.on && (!y.claim || !y.quote)) throw new AppError('請先填寫「說法」與「原文摘句」，再標示已求證');
         y.verifiedByHuman = op.on; y.checkedAt = op.on ? now() : undefined; y.verifiedBy = op.on ? this.lib.settings.reviewer || '本機使用者' : undefined; return;
       }
-      case 'status': {
-        const s = shot(op.id);
+      case 'status': case 'statuses': {
+        if (op.op === 'statuses' && (!Array.isArray(op.ids) || !op.ids.length)) throw new AppError('請先選取分鏡');
+        const L = op.op === 'status' ? [shot(op.id)] : [...new Set(op.ids)].map(shot);
         if (!(op.status in STATUS_NAMES)) throw new AppError('狀態不正確');
-        if (op.status === 'approved') {
+        // 先全部確認過才寫入，不會只改到一半
+        if (op.status === 'approved') for (const s of L) {
           const why = approveBlockers(s);
           if (!script.finalized) why.unshift('講稿還沒定稿');
           if (why.length) throw new AppError(`${s.id} 還不能審核通過：${why.join('；')}`, 409);
         }
         const reason = text(op.reason ?? '', 500).trim();
         if (op.status === 'needs_changes' && !reason) throw new AppError('請填寫需要修改的原因');
-        s.storyboardStatus = op.status as ReviewStatus; s.reason = op.status === 'needs_changes' ? reason : ''; return;
+        for (const s of L) { s.storyboardStatus = op.status as ReviewStatus; s.reason = op.status === 'needs_changes' ? reason : ''; }
+        return;
       }
       case 'marks': {
         const s = shot(op.id), mix = x.mixes.get(s.id), v = mix?.voice.versions.find((y) => y.version === op.version);

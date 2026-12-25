@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react';
 import { joined } from '../shared/lines.ts';
 import { isDrawn, isWordy, layoutName } from '../shared/page.ts';
-import { charCount, estimateMs } from '../shared/rules.ts';
+import { charCount, effortName, effortOf, estimateMs } from '../shared/rules.ts';
 import type { AiTask, Job, JobInput, JobResult, PlanProposal } from '../shared/types.ts';
 import { api, go, link, snapFile, useApp, useProject } from './api.ts';
 import { ShotFrame } from './figure.tsx';
@@ -22,7 +22,7 @@ export function useAiFor(kind: SendKind) {
 /** pics 說明這次會不會送出畫面 */
 export function SendNote({ kind, pics }: { kind: SendKind; pics?: string }) {
   const { c, p, m } = useAiFor(kind);
-  return <div className="note small"><strong>交給 {p.name}・{m?.name ?? c.model}{m?.efforts.length ? `・思考 ${c.effort}` : ''}</strong><p>{p.method === '本機' ? '只在這台電腦處理' : '會送出'}：{kind === 'animation' ? '專案邊界、角色與風格的文字設定、這個分鏡的主題、說明與旁白時間、前後分鏡的摘要，以及選用的範本動畫程式' : kind === 'look' ? '分鏡的主題、說明、畫面文字與旁白' : SENDS[kind]}。{pics ?? '不會送出素材檔案'}。</p>{p.state !== 'ok' && p.state !== 'checking' && <p className="err">目前狀態：{p.detail}</p>}</div>;
+  return <div className="note small"><strong>交給 {p.name}・{m?.name ?? c.model}{m?.efforts.length ? `・${effortName(p.method, effortOf(p.method, m.efforts, c.effort))}` : ''}</strong><p>{p.method === '本機' ? '只在這台電腦處理' : '會送出'}：{kind === 'animation' ? '專案邊界、角色與風格的文字設定、這個分鏡的主題、說明與旁白時間、前後分鏡的摘要，以及選用的範本動畫程式' : kind === 'look' ? '分鏡的主題、說明、畫面文字與旁白' : SENDS[kind]}。{pics ?? '不會送出素材檔案'}。</p>{p.state !== 'ok' && p.state !== 'checking' && <p className="err">目前狀態：{p.detail}</p>}</div>;
 }
 
 export type AskKind = { kind: 'draft' } | { kind: 'rewrite'; id: string } | { kind: 'plan'; ids: string[]; title: string } | { kind: 'check' } | { kind: 'sources'; id: string };

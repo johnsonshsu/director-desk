@@ -67,6 +67,11 @@ export const approveBlockers = (s: Shot): string[] => {
 /** 換版面時要寫入的內容 */
 export const switchLayout = (s: Shot, to: Layout) => { const n = convert(s, to); return { layout: n.layout, chart: n.chart, overlayText: n.lines }; };
 
+/** 本機模型只能開關思考，直接說明差別 */
+export const effortName = (method: string, e: string) => (method !== '本機' ? `思考：${e}` : e === 'max' ? '深入思考（慢很多）' : '快速回答');
+/** 目前設定的程度不在這個模型的選項中時，實際使用的選項 */
+export const effortOf = (method: string, efforts: string[], e: string) => (method === '本機' && !efforts.includes(e) ? 'low' : e);
+
 /* ---------- 講稿規則 ---------- */
 export interface RuleResult { rule: string; ok: boolean | null; text: string; ids: string[] }
 export const AI_RULES = ['一個意思只講一遍', '聲音講重點，細節放畫面', '原因推得結論', '開場先點出成果'];

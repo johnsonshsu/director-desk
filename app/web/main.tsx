@@ -1,5 +1,6 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { effortName, effortOf } from '../shared/rules.ts';
 import type { AppState, ProviderState } from '../shared/types.ts';
 import { api, App, libFile } from './api.ts';
 import { Home } from './home.tsx';
@@ -45,7 +46,7 @@ function Root() {
           <a className="row small" href="#/settings/ai" title={p.detail}><span className={`dot ${p.state}`} />{STATE_NAMES[p.state]}</a>
           <select aria-label="AI 供應商" value={ai.provider} onChange={(e) => { const n = usable.find((x) => x.id === e.target.value)!; if (!n.models.length) return toast(`${n.name} 目前沒有可用的模型，請到「設定 → AI 連線」檢查`); void change({ provider: n.id, model: n.models[0].id }); }}>{usable.map((x) => <option key={x.id} value={x.id}>{x.name}（{x.method}）</option>)}</select>
           <select aria-label="AI 模型" value={ai.model} onChange={(e) => change({ model: e.target.value })}>{!m && <option value={ai.model}>{ai.model}</option>}{p.models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
-          {!!m?.efforts.length && <select aria-label="思考程度" value={ai.effort} onChange={(e) => change({ effort: e.target.value as typeof ai.effort })}>{m.efforts.map((x) => <option key={x} value={x}>思考：{x}</option>)}</select>}
+          {!!m?.efforts.length && <select aria-label="思考程度" value={effortOf(p.method, m.efforts, ai.effort)} onChange={(e) => change({ effort: e.target.value as typeof ai.effort })}>{m.efforts.map((x) => <option key={x} value={x}>{effortName(p.method, x)}</option>)}</select>}
         </div>
       </header>
     );

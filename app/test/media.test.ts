@@ -127,11 +127,11 @@ test('從已審核的分鏡做到樣片通過', async () => {
     await ok('POST', 'models/a1/remove'); await deny(m, { kind: 'align', ids: ['S01'] }, /還沒安裝/);
   }
 
-  // AI 動畫：語法錯、讀網路、卡死都會把原因退回；三次都不過就停止
-  const bad = ['export function draw({', `export function draw() { fetch('http://127.0.0.1/'); return ''; } // ${'x'.repeat(40)}`, `export function draw(ms, c) { return c.kit.text('太靠右的文字', 1800, 300, { size: 90 }); }`];
+  // AI 動畫：語法錯、讀網路、卡死都會把原因退回；三次都無法執行就停止
+  const bad = ['export function draw({', `export function draw() { fetch('http://127.0.0.1/'); return ''; } // ${'x'.repeat(40)}`, `export function draw() { while (true); } // ${'x'.repeat(40)}`];
   replies = [...bad, good]; prompts = [];
-  let t = await task(f, { kind: 'picture', ids: ['S01'] }); assert.match(t.items[0].error, /超出畫面/); assert.equal(prompts.length, 3); assert.match(prompts[2], /不可使用 fetch/);
-  assert.equal((await ok('GET', P(f))).shots[0].media.picture, null, '沒通過檢查就不存檔');
+  let t = await task(f, { kind: 'picture', ids: ['S01'] }); assert.match(t.items[0].error, /執行太久/); assert.equal(prompts.length, 3); assert.match(prompts[2], /不可使用 fetch/);
+  assert.equal((await ok('GET', P(f))).shots[0].media.picture, null, '無法執行就不存檔');
   replies = [good]; t = await task(f, { kind: 'picture', ids: ['S01'] }); assert.equal(t.items[0].state, 'done', t.items[0].error);
   p = await ok('GET', P(f)); assert.deepEqual(s1().media.picture!.cues, ['因為']); assert.equal(s1().media.picture!.model, 'Claude Opus 5.6');
   assert.match(prompts.at(-1)!, /2200:因為/, '提示詞使用手動對齊後的時間');

@@ -104,6 +104,8 @@ export interface PictureTake extends TakeFrom {
   version: number; file: string; inputHash: string; createdAt: string; model: string; note: string;
   /** 動畫用來對時的詞 */
   cues: string[];
+  /** AI 多次修正後仍存在的文字排版問題，例如重疊；要由人決定修改或重做 */
+  issues?: string[];
 }
 /** 螢幕錄影或圖片的剪輯設定；不改動原始檔。x、y、w、h 是佔 16:9 畫面的比例（0～1） */
 export interface ClipZoom { at: number; to: number | null; x: number; y: number; w: number; h: number }
@@ -270,7 +272,7 @@ export type StepKey = 'characters' | 'style' | 'fonts' | 'script' | 'storyboard'
 export type ProviderId = 'claude-cli' | 'codex-cli' | 'claude-api' | 'ollama';
 export type ProviderState = 'ok' | 'login' | 'none' | 'down' | 'quota' | 'checking';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export interface Model { id: string; name: string; efforts: Effort[] }
+export interface Model { id: string; name: string; /** 可選的思考程度；本機模型只有 low（不思考）與 max（深入思考） */ efforts: Effort[] }
 export interface Provider {
   id: ProviderId; name: string; method: '月租' | 'API KEY' | '本機'; note: string;
   state: ProviderState; detail: string; checkedAt: string | null; models: Model[];
@@ -377,6 +379,7 @@ export type Op =
   | { op: 'sources'; id: string; sources: SourceRef[] }
   | { op: 'verify'; id: string; sourceId: string; on: boolean }
   | { op: 'status'; id: string; status: ReviewStatus; reason?: string }
+  | { op: 'statuses'; ids: string[]; status: ReviewStatus; reason?: string }
   | { op: 'applyJob'; jobId: string; ids?: string[]; /** 切分鏡時改成不唸的句子：「第幾個分鏡-第幾句」，都從 0 算 */ mute?: string[] }
   | { op: 'marks'; id: string; version: number; marks: Anchor[] }
   | { op: 'note'; shotId: string; offsetMs: number; text: string }

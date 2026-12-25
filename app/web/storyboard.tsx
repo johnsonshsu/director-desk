@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CHARTS, convert, isDrawn, isPage, LAYOUTS, layoutName, pageProblem } from '../shared/page.ts';
-import { clock, durationOf, estimateMs, needsPlan, numberIssues, seconds, STATUS_NAMES, switchLayout, timeline } from '../shared/rules.ts';
+import { approveBlockers, clock, durationOf, estimateMs, needsPlan, numberIssues, seconds, STATUS_NAMES, switchLayout, timeline } from '../shared/rules.ts';
 import { speakerOf } from '../shared/voices.ts';
 import type { ChartKind, Layout, LinkCheck, ReviewStatus, Shot, SourceRef } from '../shared/types.ts';
 import { api, assetFile, link, snapFile, useApp, useProject, when } from './api.ts';
@@ -15,19 +15,28 @@ const mediaOf = (folder: string, s: Shot, layout = s.layout) => (s.media.clip &&
 type Open = { kind: 'edit' | 'clip' | 'sources' | 'reason' | 'delete'; id: string } | null;
 
 export function StoryboardPage({ focus }: { focus?: string }) {
-  const { p, op } = useProject(), [tab, setTab] = useState<'all' | ReviewStatus>('all'), [open, setOpen] = useState<Open>(null), [ask, setAsk] = useState<AskKind | null>(null), [drag, setDrag] = useState<string | null>(null), [over, setOver] = useState<string | null>(null);
-  const T = timeline(p.shots), L = T.filter((x) => tab === 'all' || x.shot.storyboardStatus === tab), blank = p.shots.filter((s) => needsPlan(s) && (s.narration + s.summary + s.note).trim()), cur = p.shots.find((s) => s.id === open?.id), close = () => setOpen(null);
+  const { p, op } = useProject(), [tab, setTab] = useState<'all' | ReviewStatus>('all'), [open, setOpen] = useState<Open>(null), [ask, setAsk] = useState<AskKind | null>(null), [drag, setDrag] = useState<string | null>(null), [over, setOver] = useState<string | null>(null), [picked, setPicked] = useState<string[]>([]), [why, setWhy] = useState(false), { toast } = useApp();
+  const T = timeline(p.shots), L = T.filter((x) => tab === 'all' || x.shot.storyboardStatus === tab), blank = p.shots.filter((s) => needsPlan(s) && (s.narration + s.summary + s.note).trim()), cur = p.shots.find((s) => s.id === open?.id), close = () => setOpen(null), sel = L.map((x) => x.shot).filter((s) => picked.includes(s.id)), can = sel.filter((s) => !approveBlockers(s).length), held = sel.filter((s) => !can.includes(s));
+  /** 批次變更：內容不完整的分鏡留在原本的狀態，並說明是哪幾個 */
+  const many = async (status: ReviewStatus, reason?: string) => {
+    const to = status === 'approved' ? can : sel; if (!to.length) { toast(`${held.map((s) => s.id).join('、')} 的內容還不完整，不能審核通過`); return false; }
+    if (!(await op({ op: 'statuses', ids: to.map((s) => s.id), status, reason }))) return false;
+    toast(`已把 ${to.length} 個分鏡改為「${STATUS_NAMES[status]}」${status === 'approved' && held.length ? `；${held.map((s) => s.id).join('、')} 內容還不完整，沒有更改` : ''}`);
+    setPicked(status === 'approved' ? held.map((s) => s.id) : []); return true;
+  };
   useEffect(() => { if (focus) document.getElementById(`shot-${focus}`)?.scrollIntoView({ block: 'center' }); }, [focus]);
   const drop = (to: string) => { if (drag && drag !== to) void op({ op: 'moveShot', id: drag, to: p.shots.findIndex((s) => s.id === to) }, '順序已改變，請檢查前後文與轉場'); setDrag(null); setOver(null); };
   return <>
     <Head title="分鏡" desc="每個分鏡就像一頁簡報：一個主題，加上說明與素材。版面可以自己選，也可以由 AI 依內容決定。">{blank.length > 0 && <button className="btn pri" onClick={() => setAsk({ kind: 'plan', ids: blank.slice(0, 40).map((s) => s.id), title: `AI 設計 ${Math.min(40, blank.length)} 個分鏡` })}>AI 設計未完成的 {blank.length} 個</button>}<button className="btn" onClick={() => op({ op: 'addShot' }, '已新增在最後')}>新增分鏡</button></Head>
     {!p.finalized && p.shots.length > 0 && <div className="note bad" style={{ marginBottom: 14 }}>講稿還沒定稿，可以先設計分鏡，但還不能審核通過。<a href={link(p.folder, 'script')}>前往講稿</a></div>}
     <div className="tabs" role="group" aria-label="分鏡狀態" style={{ marginBottom: 14 }}>{(['all', ...KEYS] as const).map((k) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{k === 'all' ? '全部' : STATUS_NAMES[k]} {k === 'all' ? p.shots.length : p.shots.filter((s) => s.storyboardStatus === k).length}</button>)}</div>
+    {L.length > 0 && <div className="row batch" role="group" aria-label="批次變更狀態"><label className="check"><input type="checkbox" checked={sel.length === L.length} ref={(el) => { if (el) el.indeterminate = sel.length > 0 && sel.length < L.length; }} onChange={() => setPicked(sel.length === L.length ? [] : L.map((x) => x.shot.id))} />全選</label><span className="grow small muted" role="status">{sel.length ? `已選 ${sel.length} 個，改為：` : '勾選分鏡，可一次變更狀態'}</span>
+      <div className="seg">{KEYS.map((k) => <button key={k} className={`st ${k}`} disabled={!sel.length || (k === 'approved' && !p.finalized)} title={k === 'approved' && !p.finalized ? '講稿定稿後才能審核通過' : undefined} onClick={() => (k === 'needs_changes' ? setWhy(true) : void many(k))}><Icon name={k} />{STATUS_NAMES[k]}</button>)}</div></div>}
     {!L.length ? <Empty><p>{p.shots.length ? '這個狀態目前沒有分鏡。' : '還沒有分鏡。到「講稿」貼上文稿，AI 會切成分鏡並建議每個分鏡的版面。'}</p>{!p.shots.length && <a className="btn" href={link(p.folder, 'script')}>前往講稿</a>}</Empty>
       : <div className="shots">{L.map(({ shot: s, start, end }) => { const i = p.shots.indexOf(s), chapter = p.chapters.find((c) => c.id === s.chapterId)!, first = tab === 'all' && p.shots[i - 1]?.chapterId !== s.chapterId; return <div key={s.id}>{first && <h2 style={{ padding: '8px 0' }}>{chapter.name}</h2>}
         <article id={`shot-${s.id}`} className={`shot ${drag === s.id ? 'drag' : ''} ${over === s.id && drag !== s.id ? 'over' : ''}`} onDragOver={(e) => { if (drag) { e.preventDefault(); setOver(s.id); } }} onDrop={(e) => { e.preventDefault(); drop(s.id); }}>
           <div className="stack sm" draggable={tab === 'all'} style={{ cursor: tab === 'all' ? 'grab' : undefined }} title={tab === 'all' ? '拖曳可調整順序' : undefined} onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; setDrag(s.id); }} onDragEnd={() => { setDrag(null); setOver(null); }}>
-            <ShotFrame shot={s} media={mediaOf(p.folder, s)} palette={p.snapshot.style?.palette} fonts={p.snapshot.fonts} characters={p.snapshot.characters} src={(f) => snapFile(p.folder, f)} /><div className="row between"><strong className="tc">{s.id}</strong><span className="tc">{clock(start)}–{clock(end)}</span></div><span className="small muted">{layoutName(s.layout)}・{seconds(durationOf(s))}{s.durationMs === null && (!s.media.voice || s.media.voice.stale) && '（估算）'}</span></div>
+            <ShotFrame shot={s} media={mediaOf(p.folder, s)} palette={p.snapshot.style?.palette} fonts={p.snapshot.fonts} characters={p.snapshot.characters} src={(f) => snapFile(p.folder, f)} /><div className="row between"><label className="check"><input type="checkbox" aria-label={`選取 ${s.id}`} checked={picked.includes(s.id)} onChange={() => setPicked(picked.includes(s.id) ? picked.filter((x) => x !== s.id) : [...picked, s.id])} /><strong className="tc">{s.id}</strong></label><span className="tc">{clock(start)}–{clock(end)}</span></div><span className="small muted">{layoutName(s.layout)}・{seconds(durationOf(s))}{s.durationMs === null && (!s.media.voice || s.media.voice.stale) && '（估算）'}</span></div>
           <Spec s={s} onSources={() => setOpen({ kind: 'sources', id: s.id })} onFind={() => setAsk({ kind: 'sources', id: s.id })} />
           <div className="stack sm"><div className="seg" role="group" aria-label={`${s.id} 狀態`}>{KEYS.map((k) => <button key={k} className={`st ${k}`} aria-pressed={s.storyboardStatus === k} onClick={() => (k === 'needs_changes' ? setOpen({ kind: 'reason', id: s.id }) : op({ op: 'status', id: s.id, status: k }))}><Icon name={k} />{STATUS_NAMES[k]}</button>)}</div>
             <div className="row"><button className="btn sm" onClick={() => setOpen({ kind: 'edit', id: s.id })}>修改內容</button><button className={`btn sm ${s.layout === 'auto' ? 'pri' : ''}`} onClick={() => setAsk({ kind: 'plan', ids: [s.id], title: `AI 設計 ${s.id}` })}>AI 建議</button></div>
@@ -39,7 +48,8 @@ export function StoryboardPage({ focus }: { focus?: string }) {
     {cur && open?.kind === 'edit' && <EditDialog s={cur} onClose={close} />}
     {cur && open?.kind === 'clip' && <ClipDialog s={cur} onClose={close} />}
     {cur && open?.kind === 'sources' && <SourcesDialog s={cur} onClose={close} />}
-    {cur && open?.kind === 'reason' && <ReasonDialog s={cur} onClose={close} />}
+    {cur && open?.kind === 'reason' && <ReasonDialog title={cur.id} was={cur.reason} onClose={close} save={async (reason) => (await op({ op: 'status', id: cur.id, status: 'needs_changes', reason })) ?? false} />}
+    {why && <ReasonDialog title={sel.length > 1 ? `這 ${sel.length} 個分鏡` : sel[0]?.id ?? ''} was="" onClose={() => setWhy(false)} save={(reason) => many('needs_changes', reason)} />}
     {cur && open?.kind === 'delete' && <Dialog title={`刪除 ${cur.id}？`} submit="刪除" onClose={close} onSubmit={async () => (await op({ op: 'deleteShot', id: cur.id }, `已刪除 ${cur.id}`)) ?? false}><p>內容會備份到專案的 trash 資料夾。編號不會重複使用，其他分鏡的編號不變。</p></Dialog>}
   </>;
 }
@@ -59,9 +69,9 @@ function Spec({ s, onSources, onFind }: { s: Shot; onSources(): void; onFind(): 
   );
 }
 
-function ReasonDialog({ s, onClose }: { s: Shot; onClose(): void }) {
-  const { op } = useProject(), [t, setT] = useState(s.reason);
-  return <Dialog title={`${s.id} 需要修改什麼？`} submit="標示待修改" disabled={!t.trim()} onClose={onClose} onSubmit={async () => (await op({ op: 'status', id: s.id, status: 'needs_changes', reason: t })) ?? false}><Field label="原因" hint="請 AI 重新設計這個分鏡時，會依這段原因修改。"><textarea rows={3} data-focus maxLength={500} value={t} onChange={(e) => setT(e.target.value)} /></Field></Dialog>;
+function ReasonDialog({ title, was, save, onClose }: { title: string; was: string; save(reason: string): Promise<unknown>; onClose(): void }) {
+  const [t, setT] = useState(was);
+  return <Dialog title={`${title} 需要修改什麼？`} submit="標示待修改" disabled={!t.trim()} onClose={onClose} onSubmit={() => save(t)}><Field label="原因" hint="請 AI 重新設計時，會依這段原因修改。"><textarea rows={3} data-focus maxLength={500} value={t} onChange={(e) => setT(e.target.value)} /></Field></Dialog>;
 }
 
 /** 每個版面的畫面文字怎麼寫 */

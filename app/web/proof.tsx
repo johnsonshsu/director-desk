@@ -2,7 +2,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { needsPicture, needsVoice, STATUS_NAMES, timeline } from '../shared/rules.ts';
 import { layoutName } from '../shared/page.ts';
-import { ALIGN_NAMES, alignState, voiceFor } from '../shared/timing.ts';
+import { ALIGN_NAMES, alignState } from '../shared/timing.ts';
+import { voiceFor } from '../shared/voices.ts';
 import type { ChangeOrder, Clip, ProofFinding, Project, Region, ReviewStatus, Shot, TrackKind } from '../shared/types.ts';
 import { api, link, projectPath, snapFile, useApp, useProject, when } from './api.ts';
 import { ClipDialog } from './clip.tsx';

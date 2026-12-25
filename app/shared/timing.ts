@@ -2,7 +2,7 @@
 import { drawPage, PHOTO, type Box, type PageView } from '../stage/page.js';
 import { beatTimes, isDrawn, pageOf } from './page.ts';
 import type { Palette } from './types.ts';
-import type { Anchor, Project, Settings, Shot, VoiceChoice, VoiceTake } from './types.ts';
+import type { Anchor, Project, Shot, VoiceTake } from './types.ts';
 
 /** 分鏡開頭與結尾各留一點安靜 */
 export const LEAD = 400, TAIL = 500, FPS = 30;
@@ -89,10 +89,6 @@ export function captionsOf(text: string, times: number[], lead = LEAD): Caption[
 }
 
 /** 旁白由誰唸：分鏡中第一個有指定人聲的角色，否則用預設 */
-export function voiceFor(p: Pick<Project, 'snapshot'>, s: Shot, settings: Pick<Settings, 'voice'>): VoiceChoice {
-  for (const c of s.characters) { const v = p.snapshot.characters.find((x) => x.id === c.characterId)?.voice; if (v) return v; }
-  return settings.voice;
-}
 
 /** 動畫程式需要的資料；試算與播放使用同一份 */
 export interface StageConfig {

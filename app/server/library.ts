@@ -10,7 +10,7 @@ import { AppError, inside, readJson, toTrash, writeJson } from './files.ts';
 
 const exec = promisify(execFile);
 const EXPR = ['平常', '微笑', '驚訝', '思考', '嚴肅'].map((name) => ({ name, base: name }));
-const person = (id: string, name: string, role: string, desc: string, forbid: string, look: Character['look']): Character => ({ id, name, role, desc, forbid, look, expressions: structuredClone(EXPR) });
+const person = (id: string, name: string, gender: Character['gender'], role: string, desc: string, forbid: string, look: Character['look']): Character => ({ id, name, gender, role, desc, forbid, look, expressions: structuredClone(EXPR) });
 const style = (id: string, name: string, use: string, colors: string[], text: string[]): Style => {
   const [main, light, deep, paper, accent, ink, good, bad] = colors, [look, l, camera, transition, rhythm, forbid] = text;
   return { id, name, use, palette: { main, light, deep, paper, accent, ink, good, bad }, look, light: l, camera, transition, rhythm, forbid };
@@ -18,9 +18,9 @@ const style = (id: string, name: string, use: string, colors: string[], text: st
 /** 第一次使用時的內容，之後都可以修改 */
 const seed = (): Library => ({
   characters: [
-    person('guang', '阿光', '講解員', '短黑髮、藍綠色外套、米白內搭，親切但不浮誇。', '不可更換外套顏色', { skin: '#f1c7a3', hair: '#2f2a28', coat: '#2f7f86', shirt: '#f4efe4', long: false }),
-    person('bo', '小波', '提問者', '棕色長髮、芥末黃外套，負責替觀眾發問。', '不可出現專業術語', { skin: '#e9b48d', hair: '#6b3f2a', coat: '#d99a2b', shirt: '#fff7e6', long: true }),
-    person('dun', '阿盾', '資安同事', '灰短髮、靛藍外套，語氣冷靜。', '不可表現恐嚇語氣', { skin: '#f3cfb0', hair: '#4b4f57', coat: '#4d5b8c', shirt: '#eef1f8', long: false }),
+    person('guang', '阿光', 'male', '講解員', '短黑髮、藍綠色外套、米白內搭，親切但不浮誇。', '不可更換外套顏色', { skin: '#f1c7a3', hair: '#2f2a28', coat: '#2f7f86', shirt: '#f4efe4', long: false }),
+    person('bo', '小波', 'female', '提問者', '棕色長髮、芥末黃外套，負責替觀眾發問。', '不可出現專業術語', { skin: '#e9b48d', hair: '#6b3f2a', coat: '#d99a2b', shirt: '#fff7e6', long: true }),
+    person('dun', '阿盾', 'male', '資安同事', '灰短髮、靛藍外套，語氣冷靜。', '不可表現恐嚇語氣', { skin: '#f3cfb0', hair: '#4b4f57', coat: '#4d5b8c', shirt: '#eef1f8', long: false }),
   ],
   styles: [
     style('flat', '晴空扁平', '專業知識教學', ['#3f97e8', '#bfe3fb', '#1d3f73', '#f3efe4', '#ffd76a', '#1b2530', '#2f9e5b', '#c8402f'], ['扁平向量、乾淨色塊、少量紋理', '明亮均勻，陰影少', '平視，緩慢推近', '同方向滑動', '每個動作 0.4～0.8 秒，緩入緩出', '寫實人臉']),

@@ -4,12 +4,12 @@ import type { ChartKind, Layout, Motion, PageText, Shot, VisualType } from './ty
 
 export const LAYOUTS: Record<Layout, { name: string; use: string }> = {
   title: { name: '重點大字', use: '開場、結論、一句話或一個關鍵數字' },
-  list: { name: '文字列表', use: '並列的重點、注意事項' },
+  list: { name: '文字列表', use: '沒有動作可演的清單、注意事項' },
   text_animation: { name: '文字加動畫', use: '一邊講重點，一邊示範' },
-  animation: { name: '純動畫', use: '原理、過程、因果' },
+  animation: { name: '純動畫', use: '原理、過程、因果、規則、關係、比喻' },
   table: { name: '表格', use: '規格或方案比較' },
   chart: { name: '圖表', use: '趨勢、比例、排名' },
-  steps: { name: '步驟流程', use: '有先後順序的操作' },
+  steps: { name: '步驟流程', use: '要照著做的檢查順序' },
   image: { name: '圖片加說明', use: '實物、截圖' },
   screen: { name: '螢幕錄影', use: '實際的系統操作' },
 };
@@ -22,6 +22,16 @@ type Look = Pick<Shot, 'layout'>;
 export const isPage = (s: Look) => ['title', 'list', 'table', 'chart', 'steps'].includes(s.layout);
 /** 需要 AI 撰寫動畫 */
 export const isDrawn = (s: Look) => s.layout === 'animation' || s.layout === 'text_animation';
+/** 畫面上只有文字：重點大字、列表與步驟。表格與圖表是呈現資料，不算 */
+export const isWordy = (s: Look) => ['title', 'list', 'steps'].includes(s.layout);
+/** 整部片可以有幾個只用文字的分鏡；開頭與結尾的重點大字另計 */
+export const wordyLimit = (n: number) => Math.max(1, Math.floor(n / 4));
+/** 找出文字用得太多的分鏡（回傳位置）：超過上限，或接連出現。keep 是使用者指定要用文字的分鏡 */
+export function tooWordy(L: Look[], keep: (i: number) => boolean = () => false): number[] {
+  const free = (i: number) => keep(i) || (L[i].layout === 'title' && (i === 0 || i === L.length - 1)), text = L.map((s, i) => isWordy(s) && !free(i)), max = wordyLimit(L.length), out: number[] = []; let n = 0, last = -2;
+  text.forEach((x, i) => { if (!x) return; if (n < max && last !== i - 1) { n++; last = i; } else out.push(i); });
+  return out;
+}
 /** 主題會不會顯示在畫面上 */
 const titled = (s: Pick<Shot, 'layout' | 'overlayText'>) => (s.layout === 'title' || s.layout === 'image' ? s.layout === 'image' && s.overlayText.length > 0 || s.layout === 'title' && !s.overlayText.length : isPage(s) || s.layout === 'text_animation');
 /** 觀眾在畫面上看得到的文字；用來檢查數字與字體 */

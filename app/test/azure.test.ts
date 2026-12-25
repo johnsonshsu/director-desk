@@ -14,13 +14,13 @@ import { alignState } from '../shared/timing.ts';
 import type { AppState, MediaTask, Op, Project } from '../shared/types.ts';
 
 // 全部連到這裡的假 Azure，不會連到真正的服務
-const KEY = `NotARealKey${process.pid}`.padEnd(32, '0'), PREFIX = `DirectorDeskTest-Z${process.pid}`, HSIAO = 'zh-TW-HsiaoChenNeural', HD = 'zh-TW-HsiaoChen:DragonLatestNeural';
+const KEY = `NotARealKey${process.pid}`.padEnd(32, '0'), PREFIX = `DirectorDeskTest-Z${process.pid}`, HSIAO = 'zh-TW-HsiaoChenNeural', HD = 'zh-TW-HsiaoChen:DragonLatestNeural', YUN = 'zh-TW-YunJheNeural';
 type Mode = 'ok' | 'bad' | 'drop' | 'quota' | 'silent' | 'half' | 'hang';
 let dir = '', app: Awaited<ReturnType<typeof start>>, modes: Mode[] = [], ssml: string[] = [], tries = 0, down = false;
 const fake = createServer((req, res) => {
   if (down) { res.writeHead(503).end(); return; }
   if (req.headers['ocp-apim-subscription-key'] !== KEY) { res.writeHead(401).end(); return; }
-  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([{ ShortName: HSIAO, LocalName: '曉臻', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: HD, LocalName: '曉臻 HD', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: 'en-US-JennyNeural', LocalName: 'Jenny', Gender: 'Female', Locale: 'en-US' }]));
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify([{ ShortName: HSIAO, LocalName: '曉臻', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: HD, LocalName: '曉臻 HD', Gender: 'Female', Locale: 'zh-TW' }, { ShortName: YUN, LocalName: '雲哲', Gender: 'Male', Locale: 'zh-TW' }, { ShortName: 'en-US-JennyNeural', LocalName: 'Jenny', Gender: 'Female', Locale: 'en-US' }]));
 });
 const frame = (op: number, b: Buffer) => { const h = b.length < 126 ? Buffer.from([0x80 | op, b.length]) : b.length < 65536 ? Buffer.from([0x80 | op, 126, b.length >> 8, b.length & 255]) : (() => { const x = Buffer.alloc(10); x[0] = 0x80 | op; x[1] = 127; x.writeUInt32BE(b.length, 6); return x; })(); return Buffer.concat([h, b]); };
 /** 前 200 毫秒安靜，接著一個字 250 毫秒的聲音，最後 800 毫秒安靜 */
@@ -81,11 +81,39 @@ test('Azure 金鑰：格式、區域、存放位置', async () => {
   assert.equal((await put('', 'eastasia')).status, 400, '第一次一定要有金鑰'); assert.equal((await put('有中文的金鑰有中文的金鑰有中文的金鑰', 'eastasia')).status, 400);
   assert.equal((await call('PATCH', 'settings', { voice: { source: 'cloud', speaker: '"><x' } })).status, 400);
   let s = (await put('W'.repeat(32), 'eastasia')).data as AppState; assert.equal(s.cloud.state, 'login'); assert.match(s.cloud.detail, /金鑰無效/);
-  s = (await put(KEY, 'East Asia')).data; assert.equal(s.cloud.state, 'ok'); assert.equal(s.cloud.region, 'eastasia'); assert.equal(s.cloud.keyTail, KEY.slice(-4)); assert.deepEqual(s.cloud.voices.map((v) => v.id), [HSIAO, HD], '只列出台灣國語音色');
+  s = (await put(KEY, 'East Asia')).data; assert.equal(s.cloud.state, 'ok'); assert.equal(s.cloud.region, 'eastasia'); assert.equal(s.cloud.keyTail, KEY.slice(-4)); assert.deepEqual(s.cloud.voices.map((v) => v.id), [HSIAO, HD, YUN], '只列出台灣國語音色');
   assert.ok(!JSON.stringify(s).includes(KEY));
   s = (await put('', 'japaneast')).data; assert.equal(s.cloud.region, 'japaneast', '可以只改區域');
   for (const f of await readdir(join(dir, 'data'), { recursive: true })) { const p = join(dir, 'data', f); if ((await stat(p)).isFile()) assert.ok(!(await readFile(p, 'utf8')).includes(KEY), f); }
   tries = 0; const a = await ok<{ wav: string }>('POST', 'cloud/preview', { voice: HD }); await ok('POST', 'cloud/preview', { voice: HD }); assert.equal(Buffer.from(a.wav, 'base64').toString('latin1', 0, 4), 'RIFF'); assert.equal(tries, 1, '重複試聽不再計費');
+});
+test('角色的性別與聲音要相符，沒指定時不會改用預設人聲', async () => {
+  const lib = async () => (await ok<AppState>('GET', 'state')).library.characters, put = (id: string, o: object) => lib().then((L) => call('PUT', 'library/characters', { ...L.find((c) => c.id === id)!, ...o }));
+  assert.deepEqual((await lib()).slice(0, 3).map((c) => [c.gender, c.voice]), [['male', undefined], ['female', undefined], ['male', undefined]]);
+  const he = { source: 'cloud', speaker: YUN }, she = { source: 'cloud', speaker: HSIAO };
+  assert.match((await put('guang', { voice: she })).data.error, /「阿光」是男性，但「曉臻」是女聲/); assert.match((await put('guang', { voice: { source: 'local', speaker: 'Serena' } })).data.error, /「Serena」是女聲/); assert.match((await put('bo', { voice: he })).data.error, /「小波」是女性，但「雲哲」是男聲/);
+  assert.equal((await put('guang', { gender: '男' })).status, 400); assert.equal((await put('guang', { voice: { source: 'cloud', speaker: '"><x' } })).status, 400); assert.equal((await lib())[0].voice, undefined, '沒通過就不會儲存');
+  for (const o of [{ gender: 'any', voice: she }, { gender: 'male', voice: { source: 'record', speaker: '' } }]) assert.equal((await put('dun', o)).status, 200);
+
+  // 預設人聲是女聲；男性角色還沒指定聲音時要擋下，不能用女聲唸
+  await ok('PATCH', 'settings', { voice: she }); let p = await ok('POST', 'projects', { name: '角色聲音', type: '專業知識教學' }); const f = p.folder, gen = (ids: string[]) => call('POST', `${P(f)}/media`, { kind: 'voice', ids });
+  await op(f, { op: 'pickCharacters', ids: ['guang', 'bo'], none: false }); await op(f, { op: 'pasteScript', text: '第一段。\n\n第二段。\n\n第三段。' }); const say = (id: string, ...L: string[]) => op(f, { op: 'shot', id, patch: { characters: L.map((characterId) => ({ characterId, expression: '微笑' })) } });
+  await say('S01', 'guang', 'bo'); await say('S02', 'bo'); await op(f, { op: 'finalize', on: true });
+  let r = await gen(['S01']); assert.equal(r.status, 409); assert.match(r.data.error, /S01 不能產生人聲：「阿光」還沒指定聲音來源/);
+  assert.equal((await put('bo', { voice: she })).status, 200); assert.deepEqual((await op(f, { op: 'refreshSnapshot' })).snapshot.characters.map((c) => c.voice?.speaker), [undefined, HSIAO]);
+  assert.match((await gen(['S01'])).data.error, /「阿光」/, '同一個分鏡有其他角色時，也不會借用別人的聲音');
+  assert.equal((await put('guang', { voice: he })).status, 200); p = await op(f, { op: 'refreshSnapshot' });
+  ssml = []; const t = await make(f, ['S01', 'S02', 'S03']); for (const i of t.items) assert.equal(i.state, 'done', i.error);
+  p = await ok('GET', P(f)); assert.deepEqual(p.shots.map((s) => s.media.voice!.speaker), [YUN, HSIAO, YUN], '第一個角色說話；沒有角色出場時由專案第一個選取的角色旁白');
+
+  // 換聲音之後，只有這個角色的人聲要重做；不能切換回舊聲音
+  const stale = (q: Project) => q.shots.filter((x) => x.media.voice!.stale).map((x) => x.id); assert.deepEqual(stale(p), []);
+  await put('bo', { voice: { source: 'cloud', speaker: HD } }); p = await op(f, { op: 'refreshSnapshot' }); assert.deepEqual(stale(p), ['S02']);
+  assert.match(p.shots[1].media.tracks.voice.list[0].bad, /和角色指定的聲音不同/); assert.equal((await make(f, ['S02'])).items[0].state, 'done'); assert.deepEqual(stale(await ok('GET', P(f))), []); assert.equal((await call('POST', `${P(f)}/op`, { op: 'take', id: 'S02', track: 'voice', version: 1 })).status, 409);
+
+  // 以前的專案：角色沒有性別、聲音不符的資料也讀得進來，產生時才擋下
+  const at = join(p.path, 'snapshot/characters.json'), old = JSON.parse(await readFile(at, 'utf8')); old[0].voice = she; await writeFile(at, JSON.stringify(old)); r = await gen(['S01']); assert.equal(r.status, 409); assert.match(r.data.error, /「阿光」是男性，但「曉臻」是女聲/);
+  delete old[0].gender; await writeFile(at, JSON.stringify(old)); assert.equal((await ok('GET', P(f))).snapshot.characters[0].gender, undefined); assert.equal((await gen(['S01'])).status, 200);
 });
 test('Azure 人聲：逐字時間直接可用，失敗原因說得清楚', async () => {
   let p = await ok('POST', 'projects', { name: '雲端', type: '專業知識教學' }); const f = p.folder;

@@ -1,6 +1,6 @@
 // 講稿、數字、審核與關卡規則。前端用來顯示，後端用來強制執行，兩邊是同一份
 import { clipProblem, enlarge } from './clip.ts';
-import { convert, isDrawn, isPage, LAYOUTS, oldOf, pageProblem, screenText } from './page.ts';
+import { convert, isDrawn, isPage, isWordy, LAYOUTS, oldOf, pageProblem, screenText, tooWordy } from './page.ts';
 import { shotMs } from './timing.ts';
 import type { AudioItem, Layout, OutputSpec, Project, ProjectType, Shot, StepKey } from './types.ts';
 
@@ -101,7 +101,9 @@ export function scriptRules(p: Pick<Project, 'shots' | 'aiCheck' | 'textHash'>):
       : { rule, ok: fresh ? true : null, ids: [], text: fresh ? ok : p.aiCheck ? '講稿改過了，請重新用 AI 檢查' : '需要由 AI 檢查' });
   }
   const wordy = p.shots.filter((s) => s.layout !== 'table' && screenText(s).slice(s.overlayText.length ? 0 : 1).some((o) => charCount(o) > MAX_OVERLAY));
-  out.push({ rule: '使用動畫代替文字解說', ok: !wordy.length, ids: wordy.map((s) => s.id), text: wordy.length ? `${names(wordy)} 的畫面文字超過 ${MAX_OVERLAY} 字，建議縮短或改用動畫` : '畫面文字都夠短' });
+  const text = p.shots.filter(isWordy), over = tooWordy(p.shots).map((i) => p.shots[i]), drawn = p.shots.filter((s) => isDrawn(s) || s.layout === 'screen').length, known = p.shots.some((s) => s.layout !== 'auto');
+  out.push({ rule: '使用動畫代替文字解說', ok: over.length || wordy.length ? false : known ? true : null, ids: [...new Set([...over, ...wordy].map((s) => s.id))],
+    text: [over.length ? `${p.shots.length} 個分鏡中有 ${text.length} 個只用文字。${names(over)} 建議改用動畫，可以在「分鏡」按「AI 建議」` : '', wordy.length ? `${names(wordy)} 的畫面文字超過 ${MAX_OVERLAY} 字，建議縮短或改用動畫` : ''].filter(Boolean).join('\n') || (known ? `${drawn} 個分鏡用動畫或錄影解說，文字分鏡沒有過多` : '還沒有決定版面') });
   return L.length ? out : out.map((x) => ({ ...x, ok: null, text: '還沒有講稿' }));
 }
 

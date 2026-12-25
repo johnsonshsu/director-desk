@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { AI_RULES, charCount, numbersIn, PROJECT_TYPES } from '../shared/rules.ts';
 import type { AiTask, AudioItem, Finding, Job, JobInput, JobResult, Project, Region, Settings, Shot } from '../shared/types.ts';
+import { GENDERS } from '../shared/voices.ts';
 import { type Ai, AiError, type Picture } from './ai.ts';
 import { AppError } from './files.ts';
 import { checkLink } from './links.ts';
@@ -34,7 +35,7 @@ ${p.bounds.free.map((x) => `- ${x}`).join('\n') || '- （無）'}
 已確認規則：
 ${p.bounds.rules.map((x) => `- ${x}`).join('\n') || '- （無）'}
 ${s ? `影片風格：${s.name}；畫風 ${s.look}；光線 ${s.light}；鏡頭 ${s.camera}；轉場 ${s.transition}；節奏 ${s.rhythm}；禁止 ${s.forbid}` : ''}
-角色：${p.noCharacters || !p.snapshot.characters.length ? '不使用角色' : p.snapshot.characters.map((c) => `${c.name}（${c.role}；${c.desc}；禁止：${c.forbid || '無'}；可用表情：${c.expressions.map((e) => e.name).join('、')}）`).join('\n')}`;
+角色：${p.noCharacters || !p.snapshot.characters.length ? '不使用角色' : p.snapshot.characters.map((c) => `${c.name}（${c.gender && c.gender !== 'any' ? `${GENDERS[c.gender]}；` : ''}${c.role}；${c.desc}；禁止：${c.forbid || '無'}；可用表情：${c.expressions.map((e) => e.name).join('、')}）`).join('\n')}`;
 }
 export const scriptOf = (p: Project) => p.chapters.map((c) => `【${c.name}】\n${p.shots.filter((s) => s.chapterId === c.id).map((s) => `${s.id}：${s.narration || '（沒有旁白）'}`).join('\n')}`).join('\n');
 const need = (v: unknown, what: string) => { if (typeof v !== 'string' || !v.trim()) throw new Rejected(`${what}不可空白`); return v.trim(); };

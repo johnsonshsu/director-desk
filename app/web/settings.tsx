@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, LibraryKind, Palette, ProviderId, Style } from '../shared/types.ts';
+import { castProblem, GENDERS, voiceClash, type VoiceInfo, voiceName, voicesOf } from '../shared/voices.ts';
+import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, Gender, LibraryKind, Palette, ProviderId, Style } from '../shared/types.ts';
 import { api, libFile, useApp, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, StyleSample } from './figure.tsx';
 import { STATE_NAMES } from './main.tsx';
@@ -55,30 +56,39 @@ function General() {
 
 /* ---------- 角色 ---------- */
 function Characters() {
-  const { library, put } = useLibrary(), [edit, setEdit] = useState<Character | null>(null);
-  const blank = (): Character => ({ ...structuredClone(library.characters[0]), id: newId(), name: '', role: '', desc: '', forbid: '', expressions: BASES.map((name) => ({ name, base: name })) });
+  const { state } = useApp(), { library, put } = useLibrary(), [edit, setEdit] = useState<Character | null>(null), voices = voicesOf(state.models.speakers, state.cloud.voices);
+  const blank = (): Character => ({ ...structuredClone(library.characters[0]), id: newId(), name: '', role: '', desc: '', forbid: '', gender: undefined, voice: undefined, expressions: BASES.map((name) => ({ name, base: name })) });
   return <>
-    <Head title="角色" desc="同一個角色可以有多種表情。專案選用後會複製一份，日後修改這裡不影響舊專案。"><button className="btn pri" onClick={() => setEdit(blank())}>新增角色</button></Head>
+    <Head title="角色" desc="每個角色要先指定性別與聲音來源，出場的分鏡就用這個聲音唸旁白。同一個角色可以有多種表情。專案選用後會複製一份，日後修改這裡不影響舊專案。"><button className="btn pri" onClick={() => setEdit(blank())}>新增角色</button></Head>
     <div className="stack lg">{library.characters.map((c) => (
       <section className="panel stack" key={c.id}>
         <div className="row between"><div className="grow"><h2>{c.name}<span className="muted">　{c.role}</span></h2><p className="small muted">{c.desc}</p></div><div className="row"><button className="btn sm" onClick={() => setEdit(structuredClone(c))}>修改角色</button><RemoveButton kind="characters" id={c.id} name={c.name} /></div></div>
         <div className="exp">{c.expressions.map((e) => <figure key={e.name}><Portrait c={c} expr={e} src={libFile} /><figcaption className="small" style={{ textAlign: 'center', paddingTop: 4 }}>{e.name}</figcaption></figure>)}</div>
-        <p className="small muted">禁止事項：{c.forbid || '無'}</p>
+        <CastVoice c={c} voices={voices} /><p className="small muted">禁止事項：{c.forbid || '無'}</p>
       </section>))}</div>
     {edit && <CharacterDialog value={edit} onClose={() => setEdit(null)} save={(c) => put('characters', c)} />}
   </>;
 }
+/** 角色的性別與聲音；還沒指定或不相符時說明原因 */
+export function CastVoice({ c, voices }: { c: Character; voices: VoiceInfo[] }) {
+  const bad = castProblem(c, voices);
+  return <span className="small">{c.gender ? GENDERS[c.gender] : '性別未指定'}・聲音：{c.voice ? voiceName(c.voice, voices) : '未指定'}{bad && <span className="warn">　{bad}</span>}</span>;
+}
 function CharacterDialog({ value, save, onClose }: { value: Character; save(c: Character): Promise<unknown>; onClose(): void }) {
-  const { attempt } = useApp(), [c, setC] = useState(value), [bad, setBad] = useState('');
+  const { state, attempt } = useApp(), [c, setC] = useState(value), [bad, setBad] = useState(''), voices = voicesOf(state.models.speakers, state.cloud.voices), [note, setNote] = useState(() => (value.voice ? voiceClash(value, value.voice, voices) : ''));
+  /** 換性別後聲音不相符時，要重新選擇 */
+  const pickGender = (gender: Gender) => { const clash = voiceClash({ name: c.name.trim() || '這個角色', gender }, c.voice, voices); setC({ ...c, gender, ...(clash && { voice: undefined }) }); setNote(clash && `${clash}，請重新選擇聲音`); setBad(''); };
   const set = (v: Partial<Character>) => setC({ ...c, ...v }), look = (v: Partial<Character['look']>) => set({ look: { ...c.look, ...v } }), expr = (i: number, v: object) => set({ expressions: c.expressions.map((e, k) => (k === i ? { ...e, ...v } : e)) });
   return (
     <Dialog wide title={value.name ? `修改角色：${value.name}` : '新增角色'} submit="儲存" onClose={onClose} onSubmit={async () => {
       const n = c.expressions.map((e) => e.name.trim());
+      const lack = castProblem(c, voices); if (lack) { setBad(lack.startsWith('還沒') ? `${lack}，請先選擇` : `${lack}，請重新選擇聲音`); return false; }
       if (n.some((x) => !x) || new Set(n).size !== n.length) { setBad('表情名稱不能空白或重複'); return false; }
       return (await save({ ...c, name: c.name.trim(), expressions: c.expressions.map((e, i) => ({ ...e, name: n[i] })) })) ?? false;
     }} disabled={!c.name.trim()}>
       <div className="cols c2"><Field label="名稱"><input type="text" value={c.name} onChange={(e) => set({ name: e.target.value })} /></Field><Field label="定位"><input type="text" placeholder="例：講解員" value={c.role} onChange={(e) => set({ role: e.target.value })} /></Field></div>
-      <Field label="人聲" hint="這個角色出場的分鏡，會用這個聲音唸旁白。"><VoiceSelect inherit value={c.voice} onChange={(voice) => set({ voice })} /></Field>
+      <div className="cols c2"><fieldset><legend>性別</legend><div className="row" style={{ gap: 20 }}>{(Object.keys(GENDERS) as Gender[]).map((g) => <label key={g} className="check"><input type="radio" name="gender" checked={c.gender === g} onChange={() => pickGender(g)} />{GENDERS[g]}</label>)}</div><p className="small muted">吉祥物、機器人等可以選「不分性別」，所有聲音都能用。</p></fieldset>
+        <Field label="聲音來源" hint={note ? <span className="err" role="status">{note}</span> : !c.gender ? '請先選擇性別，才會列出相符的聲音。' : c.voice?.source === 'record' ? '自己錄音時，請由聲音符合這個角色的人錄製。' : '只列出和性別相符的聲音。這個角色說話的分鏡，會用這個聲音唸旁白。'}><VoiceSelect gender={c.gender ?? 'any'} value={c.voice} onChange={(voice) => { set({ voice }); setNote(''); setBad(''); }} /></Field></div>
       <Field label="外觀與個性描述"><textarea rows={2} value={c.desc} onChange={(e) => set({ desc: e.target.value })} /></Field>
       <Field label="禁止事項"><input type="text" placeholder="例：不可更換外套顏色" value={c.forbid} onChange={(e) => set({ forbid: e.target.value })} /></Field>
       <fieldset><legend>內建造型的顏色（有匯入圖片的表情不使用）</legend><div className="row" style={{ gap: 16 }}>{([['skin', '膚色'], ['hair', '頭髮'], ['coat', '外套'], ['shirt', '內搭']] as const).map(([k, t]) => <label key={k} className="row small"><input type="color" value={c.look[k]} onChange={(e) => look({ [k]: e.target.value })} />{t}</label>)}<label className="check"><input type="checkbox" checked={c.look.long} onChange={(e) => look({ long: e.target.checked })} />長髮</label></div></fieldset>

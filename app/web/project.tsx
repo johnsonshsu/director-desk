@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { clock, nextStep, sampleGate, stepDone, stepName, STEPS, totalMs } from '../shared/rules.ts';
 import type { Bounds, Job, JobInput, MediaTask, Op, Project, StepKey, TaskKind } from '../shared/types.ts';
+import { voicesOf } from '../shared/voices.ts';
 import { api, link, ProjectCtx, projectPath, libFile, snapFile, useApp, useProject, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, ShotFrame, StyleSample } from './figure.tsx';
 import { JobBar } from './jobs.tsx';
 import { SamplePage } from './sample.tsx';
+import { CastVoice } from './settings.tsx';
 import { ScriptPage } from './script.tsx';
 import { ChaptersPage } from './chapters.tsx';
 import { ExportPage } from './output.tsx';
@@ -95,10 +97,11 @@ function Overview() {
 
 /* ---------- 準備：角色、風格、字體 ---------- */
 function PickCharacters() {
-  const { state } = useApp(), { p, op } = useProject(), ids = p.snapshot.characters.map((c) => c.id);
+  const { state } = useApp(), { p, op } = useProject(), ids = p.snapshot.characters.map((c) => c.id), voices = voicesOf(state.models.speakers, state.cloud.voices);
   return <>
-    <Head title="選取角色" desc="選擇這支影片會出場的角色。選用後會複製一份到專案。"><button className="btn" aria-pressed={p.noCharacters} onClick={() => op({ op: 'pickCharacters', ids: [], none: !p.noCharacters })}>這支影片不使用角色</button><a className="btn" href="#/settings/characters">管理角色</a></Head>
-    <div className="cols c3">{state.library.characters.map((c) => { const on = ids.includes(c.id), view = p.snapshot.characters.find((x) => x.id === c.id) ?? c; return <button key={c.id} className="card" aria-pressed={on} onClick={() => op({ op: 'pickCharacters', ids: on ? ids.filter((x) => x !== c.id) : [...ids, c.id], none: false })}><div className="row" style={{ flexWrap: 'nowrap' }}>{view.expressions.slice(0, 3).map((e) => <Portrait key={e.name} c={view} expr={e} src={on ? (f) => snapFile(p.folder, f) : libFile} />)}</div><strong>{view.name}　<span className="muted">{view.role}</span></strong><span className="small muted">{view.desc}</span><span className="small">{on ? '已選取' : '點一下選取'}</span></button>; })}</div>
+    <Head title="選取角色" desc="選擇這支影片會出場的角色。選用後會複製一份到專案。角色說話的分鏡，會用角色指定的聲音唸旁白。"><button className="btn" aria-pressed={p.noCharacters} onClick={() => op({ op: 'pickCharacters', ids: [], none: !p.noCharacters })}>這支影片不使用角色</button><a className="btn" href="#/settings/characters">管理角色</a></Head>
+    <div className="cols c3">{state.library.characters.map((c) => { const on = ids.includes(c.id), view = p.snapshot.characters.find((x) => x.id === c.id) ?? c; return <button key={c.id} className="card" aria-pressed={on} onClick={() => op({ op: 'pickCharacters', ids: on ? ids.filter((x) => x !== c.id) : [...ids, c.id], none: false })}><div className="row" style={{ flexWrap: 'nowrap' }}>{view.expressions.slice(0, 3).map((e) => <Portrait key={e.name} c={view} expr={e} src={on ? (f) => snapFile(p.folder, f) : libFile} />)}</div><strong>{view.name}　<span className="muted">{view.role}</span></strong><span className="small muted">{view.desc}</span><CastVoice c={view} voices={voices} /><span className="small">{on ? '已選取' : '點一下選取'}</span></button>; })}</div>
+    {ids.length > 0 && <p className="small muted" style={{ marginTop: 14 }}>沒有角色出場的分鏡，由第一個選取的角色「{p.snapshot.characters[0].name}」旁白。想換人時，先取消選取，再把要旁白的角色排第一個選。</p>}
     <NextButton to="style" />
   </>;
 }

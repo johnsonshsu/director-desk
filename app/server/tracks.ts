@@ -5,7 +5,8 @@ import { readingsIn } from '../shared/readings.ts';
 import { isDrawn, isPage, layoutName, oldOf } from '../shared/page.ts';
 import { SOUND } from '../shared/sound.ts';
 import { SCHEMA } from '../shared/types.ts';
-import type { AudioPick, Clip, ClipTake, Mix, MusicTake, PageTake, Reading, SfxTake, Shot, TakeFrom, TakeInfo, Track, TrackKind, TrackList, VoiceTake } from '../shared/types.ts';
+import { speakerOf } from '../shared/voices.ts';
+import type { AudioPick, Character, Clip, ClipTake, Mix, MusicTake, PageTake, Reading, SfxTake, Shot, TakeFrom, TakeInfo, Track, TrackKind, TrackList, VoiceTake } from '../shared/types.ts';
 import { AppError, now } from './files.ts';
 
 export const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
@@ -82,16 +83,18 @@ export const pageText = (x: PageState) => join([layoutName(x.layout), x.overlayT
 export const sfxText = (x: SfxState) => (x.pick ? join([x.pick.name, `第 ${(x.at / 1000).toFixed(1)} 秒`, dB(x.db)]) : '沒有音效');
 export const musicText = (x: MusicState) => (x.pick ? join([x.pick.name, dB(x.db)]) : '沒有音樂');
 
-export const voiceStale = (v: VoiceTake, s: Shot, readings: Reading[]) => (v.narration !== s.narration ? '旁白已改過' : v.source === 'cloud' && JSON.stringify(v.readings ?? []) !== JSON.stringify(readingsIn(s.narration, readings)) ? '指定讀音已改過' : '');
+/** 說話的角色換了聲音時，用舊聲音做的人聲要重做；自己錄的由使用者決定，不判斷 */
+const otherVoice = (v: VoiceTake, s: Shot, cast: Character[]) => { const now = speakerOf(cast, s)?.voice; return !!now && (v.source === 'local' || v.source === 'cloud') && (now.source !== v.source || now.speaker !== v.speaker); };
+export const voiceStale = (v: VoiceTake, s: Shot, readings: Reading[], cast: Character[]) => (v.narration !== s.narration ? '旁白已改過' : v.source === 'cloud' && JSON.stringify(v.readings ?? []) !== JSON.stringify(readingsIn(s.narration, readings)) ? '指定讀音已改過' : otherVoice(v, s, cast) ? '和角色指定的聲音不同' : '');
 /** 目前的動畫是不是要重做 */
 const pictureOld = (s: Shot, m: Mix) => { const c = activeOf(m.picture); return !!c && c.inputHash !== pictureHash(s); };
 
 /** 每個軌道的版本清單，給畫面顯示。bad 是不能切換的原因 */
-export function trackList(s: Shot, m: Mix, readings: Reading[]): TrackList {
+export function trackList(s: Shot, m: Mix, readings: Reading[], cast: Character[]): TrackList {
   const st = stateOf(s, m), info = (v: { version: number; createdAt: string; note?: string } & TakeFrom, text: string, bad = ''): TakeInfo => ({ version: v.version, at: v.createdAt, by: v.by ?? 'human', text, note: v.note ?? '', bad });
   const of = <T extends SfxTake | MusicTake | ClipTake | PageTake>(t: Track<T> | undefined, now: string, text: (v: T) => string, bad: (v: T) => string = () => '') => (t?.versions.length ? { active: t.active, list: t.versions.map((v) => info(v, text(v), bad(v))) } : { active: 1, list: [{ version: 1, at: '', by: 'human' as const, text: now, note: '', bad: '' }] });
   return {
-    voice: { active: m.voice.active, list: m.voice.versions.map((v) => info(v, voiceText(v, v.version === m.voice.active ? st.voice : v.db ?? st.voice), voiceStale(v, s, readings))) },
+    voice: { active: m.voice.active, list: m.voice.versions.map((v) => info(v, voiceText(v, v.version === m.voice.active ? st.voice : v.db ?? st.voice), voiceStale(v, s, readings, cast))) },
     picture: st.page ? of(m.pages, pageText(st.page), pageText) : s.visualType === 'animation'
       // 內容改過、還沒重做時沒有「目前版本」，這時可以選回任何一版
       ? { active: pictureOld(s, m) ? 0 : m.picture.active, list: m.picture.versions.map((v) => info(v, join([v.model || '動畫', v.durationMs ? `指定 ${seconds(v.durationMs)}` : '']), pictureHash({ ...s, overlayText: v.overlayText ?? s.overlayText }) !== v.inputHash ? '分鏡內容已改過' : '')) }
@@ -114,8 +117,8 @@ export function mergeMix(s: Shot, old: Mix | undefined, cur: Mix | null): Mix | 
 }
 
 /** 切換到某一版；直接修改 s 與 m */
-export function switchTake(s: Shot, m: Mix, track: TrackKind, version: number, readings: Reading[]) {
-  const row = trackList(s, m, readings)[track]?.list.find((v) => v.version === version);
+export function switchTake(s: Shot, m: Mix, track: TrackKind, version: number, readings: Reading[], cast: Character[]) {
+  const row = trackList(s, m, readings, cast)[track]?.list.find((v) => v.version === version);
   if (!row) throw new AppError('找不到這個版本', 404);
   if (row.bad) throw new AppError(`不能切換到第 ${version} 版：${row.bad}`, 409);
   const snd = { ...(m.sound ?? SOUND) }, find = <T extends { version: number }>(t?: Track<T>) => { const v = t?.versions.find((y) => y.version === version); if (t && v) t.active = version; return v && structuredClone(v); };

@@ -1,5 +1,6 @@
 // 分鏡設計：把文稿切成分鏡，並為每個分鏡選擇呈現方式。結果都先給人看，採用後仍是待審核
-import { CHARTS, isLayout, LAYOUTS, layoutName, pageProblem, screenText } from '../shared/page.ts';
+import { CHARTS, isLayout, isWordy, LAYOUTS, layoutName, pageProblem, screenText, tooWordy, wordyLimit } from '../shared/page.ts';
+import { headingsOf, joined, type Line } from '../shared/lines.ts';
 import { charCount, estimateMs, MAX_OVERLAY, needsPlan, numbersIn, PROJECT_TYPES } from '../shared/rules.ts';
 import type { Advice, JobInput, Layout, PageText, PlanProposal, Project, Shot, SplitShot } from '../shared/types.ts';
 import { cells, itemOf } from '../stage/page.js';
@@ -10,14 +11,16 @@ const str = { type: 'string' }, int = { type: 'integer' }, arr = (items: object)
 const obj = (properties: Record<string, object>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const KEYS = Object.keys(LAYOUTS) as Layout[], CHART = Object.keys(CHARTS);
 
-const RULES = `每個分鏡就是一頁簡報：只講一件事。先看旁白、說明與素材在講什麼，再選最容易看懂的版面。
+const RULES = `這是動畫解說影片，不是投影片：用動畫代替文字解說。每個分鏡只講一件事，先想「這件事能不能演出來」，能演就用動畫。
 版面（layout）：
 ${KEYS.map((k) => `- ${k}：${LAYOUTS[k].name}。${LAYOUTS[k].use}`).join('\n')}
 選擇原則：
-- 有兩筆以上可比較的數字用 chart；多個項目有多個欄位可比較用 table；有先後順序用 steps；並列的重點用 list；只有一句重點或一個關鍵數字用 title。
-- 要看過程、原理或因果才用 animation；要一邊列重點一邊示範用 text_animation。能用文字、表格或圖表講清楚的，不要做成動畫。
-- 要看實物或截圖用 image；要看實際系統操作用 screen。這兩種由使用者提供檔案。
-- 依內容選擇，不要整部片都用同一種版面，也不要為了變化而硬換。
+- 預設用 animation。流程、規則、角色與分工、關係、傳遞、因果、變化、延遲、比喻、情境、歷史經過都能演，不可只把名詞或重點列成文字。
+- 旁白列出好幾個項目，不代表要用 list。先想這些項目之間發生什麼事：例如「三個部門的分工」，演一份文件依序送過三個部門，各自做一件事；「每回合先抽牌再出牌」，直接演一個回合。
+- 一邊示範、一邊需要留住 2～5 個關鍵詞時用 text_animation。
+- 有兩筆以上可比較的數字用 chart；多個項目有多個欄位可比較用 table。
+- title、list、steps 是只有文字的版面，只在沒有動作可演時才用。整部片合計不超過四分之一，也不可接連出現。title 適合開場的一句話與結尾的結論；steps 只用在觀眾要照著做的檢查清單。
+- image 只在需要看實物或截圖，而且「專案素材」有那個圖片檔，或文稿明確指定要放照片、截圖時才用；沒有圖片就用動畫畫出來。screen 只用在實際的系統操作。
 欄位：
 - summary：主題，這一頁要講的一件事，20 字內，會當作標題。
 - lines：畫面文字，一行一項，不加編號或項目符號，不要照抄旁白整句。每一格最多 ${MAX_OVERLAY} 字：
@@ -31,18 +34,24 @@ ${KEYS.map((k) => `- ${k}：${LAYOUTS[k].name}。${LAYOUTS[k].use}`).join('\n')}
   - screen：一律空陣列。
 - chart：圖表種類。${CHART.map((k) => `${k}＝${CHARTS[k as 'bar']}`).join('、')}。不是圖表時填 bar。
 - why：一句話說明為什麼選這個版面，30 字內。
-- idea：animation 與 text_animation 必填，具體寫出動畫要畫什麼、怎麼變化、先後順序；image 與 screen 寫需要什麼樣的圖片或錄影；其餘給空字串。
+- idea：animation、text_animation、title、list、steps 都必填，具體寫出動畫要畫什麼物件、怎麼移動或變化、先後順序，要對得上旁白；title、list、steps 寫的是「如果改用動畫要怎麼演」。image 與 screen 寫需要什麼樣的圖片或錄影；table、chart 給空字串。
 - lack：還缺哪些資料才能做得更好，例如缺少可比較的數字；沒有就給空字串。不可自己編造數字來補。
 - other：另一個也適合的版面與它的 lines；沒有就把 layout 填 none、lines 給空陣列。
 - file：說明中有指定、而且在「專案素材」清單裡的檔名；沒有就給空字串。
-- characters：需要角色時才放，表情只能用清單中的。
+- characters：需要角色時才放，表情只能用清單中的。旁白會用第一個角色的聲音唸出來，所以說話的角色要放第一個。
 數字一律照旁白、說明或求證資料的寫法，不可加入其中沒有的數字，也不可自行換算。使用繁體中文（台灣用語）。`;
 const pageShape = { summary: str, layout: one(KEYS), chart: one(CHART), lines: arr(str), why: str, idea: str, lack: str, other: obj({ layout: one([...KEYS, 'none']), chart: one(CHART), lines: arr(str) }), file: str, characters: arr(obj({ name: str, expression: str })) };
 const facts = (p: Project) => `專案素材：${p.assets.map((a) => a.name).join('、') || '（沒有）'}\n${p.type === '系統操作教學片' ? '這是系統操作教學片，旁白在講實際操作時優先用 screen。\n' : ''}`;
 
 const said = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
-/** 檢查一個分鏡的設計；known 是可以使用的數字，who 用在錯誤訊息 */
-function readPage(p: Project, x: any, known: string[], who: string): Omit<PlanProposal, 'id'> {
+type Page = Omit<PlanProposal, 'id'>;
+/** 使用者明確要求用文字呈現 */
+const wantsText = (s: string) => /(?:不要|不用|少用|別用)動畫/.test(s) || (/文字|列表|條列|清單|大字/.test(s) && !/不要|不用|少|別|避免|代替/.test(s));
+/** 改用動畫呈現，原本的版面留作備選 */
+const drawn = <T extends Page>(x: T, why: string, idea = x.advice.idea): T => ({ ...x, layout: 'animation', chart: 'bar', overlayText: x.overlayText.length > 3 ? [] : x.overlayText.map((l) => itemOf(l)[0]).filter(Boolean), advice: { ...x.advice, why, idea: idea || `依旁白的內容，用動畫演出「${x.summary}」`, other: { layout: x.layout, chart: x.chart, lines: x.overlayText } } });
+const INSTEAD = (x: Page) => `用動畫代替文字解說（原本建議${layoutName(x.layout)}）`;
+/** 檢查一個分鏡的設計；known 是可以使用的數字，who 用在錯誤訊息，hint 是使用者寫的內容，has 表示已經選好圖片或錄影 */
+function readPage(p: Project, x: any, known: string[], who: string, hint: string, has = false): Page {
   const summary = said(x.summary, 200); if (!summary) throw new Rejected(`${who} 的主題不可空白`);
   const page = (y: any): PageText => ({ layout: y.layout, chart: CHART.includes(y.chart) ? y.chart : 'bar', lines: y.layout === 'screen' ? [] : y.lines.map((t: string) => t.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean) });
   if (!isLayout(x.layout)) throw new Rejected(`${who} 的版面不正確`);
@@ -63,7 +72,11 @@ function readPage(p: Project, x: any, known: string[], who: string): Omit<PlanPr
   // 備選只是參考，不合規則就不提供
   let other: Advice['other'] = null; if (isLayout(x.other?.layout) && x.other.layout !== now.layout) { const o = page(x.other); if (!problem(o)) other = o; }
   const file = p.assets.some((a) => a.name === x.file) ? x.file : '';
-  return { summary, layout: now.layout, chart: now.chart, overlayText: now.lines, advice: { why: said(x.why, 200), idea, lack: said(x.lack, 300), other }, file, characters };
+  const r: Page = { summary, layout: now.layout, chart: now.chart, overlayText: now.lines, advice: { why: said(x.why, 200), idea, lack: said(x.lack, 300), other }, file, characters };
+  // 沒有檔案、使用者也沒說要放圖片或錄影，選了也只會是空的框
+  const asked = r.layout === 'image' ? /照片|圖片|截圖|實物|\.(?:png|jpe?g|webp|gif|bmp)\b/i : /錄影|螢幕|操作畫面|\.(?:mp4|mov|webm|mkv)\b/i;
+  if ((r.layout === 'image' || (r.layout === 'screen' && p.type !== '系統操作教學片')) && !file && !has && !asked.test(hint)) return { ...drawn(r, `沒有${r.layout === 'image' ? '圖片' : '錄影'}檔，改用動畫畫出來`, idea && `畫出：${idea}`), overlayText: [] };
+  return r;
 }
 
 /* ---------- 設計指定的分鏡 ---------- */
@@ -81,9 +94,15 @@ export function planShots(p: Project, input: Extract<JobInput, { kind: 'plan' }>
       const plans = d.shots.map((x: any): PlanProposal => {
         const s = L.find((y) => y.id === x.id); if (!s || seen.has(x.id)) throw new Rejected(`編號 ${x.id} 不在這次的範圍內或重複`);
         seen.add(x.id);
-        return { id: s.id, ...readPage(p, x, numbersIn([s.narration, s.summary, s.note, ...s.overlayText, ...s.sources.flatMap((y) => [y.claim, y.quote, y.calc])].join('\n')), s.id) };
+        return { id: s.id, ...readPage(p, x, numbersIn([s.narration, s.summary, s.note, ...s.overlayText, ...s.sources.flatMap((y) => [y.claim, y.quote, y.calc])].join('\n')), s.id, `${s.narration}\n${s.note}\n${input.note}`, !!s.media.clip) };
       });
       const lack = L.filter((s) => !seen.has(s.id)); if (lack.length) throw new Rejected(`缺少分鏡 ${lack.map((s) => s.id).join('、')}`);
+      // 整部片只用文字的分鏡太多時，這次建議的就改用動畫
+      const all = p.shots.map((s) => plans.find((x: PlanProposal) => x.id === s.id) ?? s), last = all.length - 1, plain = (i: number) => !!all[i] && isWordy(all[i]) && !(all[i].layout === 'title' && (!i || i === last));
+      all.forEach((x, i) => {
+        const k = plans.findIndex((y: PlanProposal) => y.id === x.id); if (k < 0 || !plain(i) || wantsText(`${p.shots[i].note}\n${input.note}`)) return;
+        if (plain(i - 1) || plain(i + 1) || all.filter((_, j) => j !== i && plain(j)).length >= wordyLimit(all.length)) all[i] = plans[k] = drawn(plans[k], INSTEAD(plans[k]));
+      });
       return { kind: 'plan', plans };
     },
   };
@@ -93,7 +112,6 @@ export function planShots(p: Project, input: Extract<JobInput, { kind: 'plan' }>
 export const MAX_SCRIPT = 12000;
 /** 一次交給 AI 的字數；太長會超過回覆上限，因此分段處理再接起來 */
 const PART = 1200;
-export interface Line { text: string; /** 在原文的第幾行；同一行的句子接在一起時不加空格 */ row: number }
 /** 把文稿拆成有編號的句子。AI 只回傳編號，旁白由這裡照原文組合，因此不會被改寫 */
 export function sentencesOf(raw: string): Line[] {
   return raw.split(/\r?\n/).flatMap((l, row) => {
@@ -106,9 +124,6 @@ export function sentencesOf(raw: string): Line[] {
     }).map((s) => ({ text: s.trim(), row })).filter((x) => x.text);
   });
 }
-/** 唸出來的文字不含標題記號與項目符號 */
-const spoken = (s: string) => s.replace(/^(?:#{1,6}\s+|[-*•・●■]\s+|\d{1,2}[.、)）]\s*(?=\D))/, '').replace(/\*\*/g, '').trim();
-const joined = (L: Line[]) => L.reduce((a, x, i) => { const t = i && x.row === L[i - 1].row ? x.text : spoken(x.text); return a + (/[A-Za-z0-9,.]$/.test(a) && /^[A-Za-z0-9]/.test(t) ? ' ' : '') + t; }, '');
 /** 依段落分批；同一段盡量不拆開 */
 export function partsFor(L: Line[]): [number, number][] {
   const out: [number, number][] = []; let from = 0, n = 0;
@@ -117,12 +132,12 @@ export function partsFor(L: Line[]): [number, number][] {
   return out;
 }
 
-type Split = { chapters: { name: string; shots: SplitShot[] }[]; skipped: string[]; notes: string[] };
+type Split = { chapters: { name: string; shots: SplitShot[] }[]; skipped: string[]; notes: { at: number; text: string }[] };
 export function splitScript(p: Project, input: Extract<JobInput, { kind: 'split' }>): Plan {
   if (p.finalized) throw new AppError('講稿已定稿，請先解除定稿', 409);
   const raw = String(input.text ?? ''); if (!raw.trim()) throw new AppError('請先貼上文稿');
   if (raw.length > MAX_SCRIPT) throw new AppError(`文稿太長，一次最多 ${MAX_SCRIPT} 字。請分次貼上，後面的部分選「加在最後」`);
-  const S = sentencesOf(raw), parts = partsFor(S), all: Split = { chapters: [], skipped: [], notes: [] }, frame = p.shots.length && !p.shots.some((s) => s.narration.trim()) ? p.shots : [];
+  const S = sentencesOf(raw), H = headingsOf(S), range = new Map<SplitShot, [number, number]>(), parts = partsFor(S), all: Split = { chapters: [], skipped: [], notes: [] }, frame = p.shots.length && !p.shots.some((s) => s.narration.trim()) ? p.shots : [];
   const plan = (k: number): Plan => {
     const [from, to] = parts[k], num = (i: number) => i + 1, last = all.chapters.at(-1);
     return {
@@ -131,19 +146,19 @@ export function splitScript(p: Project, input: Extract<JobInput, { kind: 'split'
 文稿已拆成有編號的句子，你只用編號指定每個分鏡的範圍，不能改寫、刪減或調換順序。
 切分規則：
 - 一個分鏡只講一件事；話題、比較對象或畫面需要改變時就換下一個分鏡。
-- 一個分鏡約 15～50 字（4～11 秒）。同一件事的多個並列項目、步驟或比較放在同一個分鏡，可以長到 90 字，才能用列表、步驟、表格或圖表呈現。
+- 一個分鏡約 15～50 字（4～11 秒）。同一件事的多個並列項目、步驟或比較放在同一個分鏡，可以長到 90 字，才能在同一段動畫、表格或圖表裡講完。
 - 開場、結論與轉折各自成為一個分鏡。
 - 依內容分章節，章節名稱 12 字內；文稿有標題時優先用原本的標題。
 每個分鏡：
 - from、to：這個分鏡的第一句與最後一句編號。
 - cues：from～to 之中，或緊接在旁邊、屬於這個分鏡但不該唸出來的句子編號，例如畫面指示、表格、數據清單、圖片檔名。這些會放進「說明與素材」。沒有就給空陣列。
-- skip（整份一個清單）：不唸也不屬於任何分鏡的句子編號，例如標題、章節名稱、日期、作者。一般內容不可放進 skip。
+- skip（整份一個清單）：不唸也不屬於任何分鏡的句子編號，例如標題、小標題、章節名稱、日期、作者。小標題只用來命名章節，不可以自成一個分鏡，也不唸出來。一般內容不可放進 skip。
 每一句都必須剛好出現一次：在某個分鏡的 from～to、cues，或 skip。
 ${RULES}
-notes：切分時最需要使用者確認的地方，一到兩句；沒有就給空字串。使用者看不到句子編號，要用內容說明是哪一段。
+notes：切分時最需要使用者確認的地方，最多 3 則；沒有就給空陣列。at 是相關內容的第一句編號，text 用內容說明要確認什麼，文字裡不要寫編號，使用者看不到。使用者無法回覆你，只能在預覽裡把某一句改成不唸，或採用後自己修改，因此寫清楚要檢查什麼、怎麼改，不要寫「請告訴我」。
 ${DATA_NOTE}`,
-      prompt: `${context(p)}\n${facts(p)}慣用的章節：${PROJECT_TYPES[p.type].structure.join('、')}（只供參考，依文稿內容決定）\n${frame.length ? `套用的範本結構（盡量沿用章節與版面）：${p.chapters.map((c) => `${c.name}：${frame.filter((s) => s.chapterId === c.id).map((s) => `${s.summary || '未命名'}（${layoutName(s.layout)}）`).join('、')}`).join('；')}\n` : ''}${input.note.trim() ? `額外要求：${input.note.trim()}\n` : ''}${k ? `\n這是文稿的第 ${k + 1} 部分。前面已經切好；上一章是「${last!.name}」，仍在講同一章時沿用相同的章節名稱。上一個分鏡：${last!.shots.at(-1)!.summary}（${layoutName(last!.shots.at(-1)!.layout)}）。\n` : ''}\n請切分第 ${num(from)}～${to} 句，只能使用這些編號。\n\n資料：\n${S.slice(from, to).map((x, i) => `${i && x.row !== S[from + i - 1].row ? '\n' : ''}[${num(from + i)}] ${x.text}`).join('\n')}${k + 1 < parts.length ? `\n\n（後面還有內容，不在這次範圍：${S.slice(to, to + 3).map((x) => x.text).join('').slice(0, 120)}…）` : ''}`,
-      schema: obj({ chapters: arr(obj({ name: str, shots: arr(obj({ from: int, to: int, cues: arr(int), ...pageShape })) })), skip: arr(int), notes: str }),
+      prompt: `${context(p)}\n${facts(p)}慣用的章節：${PROJECT_TYPES[p.type].structure.join('、')}（只供參考，依文稿內容決定）\n${frame.length ? `套用的範本結構（盡量沿用章節與版面）：${p.chapters.map((c) => `${c.name}：${frame.filter((s) => s.chapterId === c.id).map((s) => `${s.summary || '未命名'}（${layoutName(s.layout)}）`).join('、')}`).join('；')}\n` : ''}${input.note.trim() ? `額外要求：${input.note.trim()}\n` : ''}${k ? `\n這是文稿的第 ${k + 1} 部分。前面已經切好；上一章是「${last!.name}」，仍在講同一章時沿用相同的章節名稱。上一個分鏡：${last!.shots.at(-1)!.summary}（${layoutName(last!.shots.at(-1)!.layout)}）。\n` : ''}\n請切分第 ${num(from)}～${to} 句，只能使用這些編號。\n\n資料：\n${S.slice(from, to).map((x, i) => `${i && x.row !== S[from + i - 1].row ? '\n' : ''}[${num(from + i)}]${H.has(from + i) ? '（小標題，放進 skip）' : ''} ${x.text}`).join('\n')}${k + 1 < parts.length ? `\n\n（後面還有內容，不在這次範圍：${S.slice(to, to + 3).map((x) => x.text).join('').slice(0, 120)}…）` : ''}`,
+      schema: obj({ chapters: arr(obj({ name: str, shots: arr(obj({ from: int, to: int, cues: arr(int), ...pageShape })) })), skip: arr(int), notes: arr(obj({ at: int, text: str })) }),
       read(d) {
         const used = new Map<number, string>(), take = (n: number, who: string) => { if (!Number.isInteger(n) || n <= from || n > to) throw new Rejected(`第 ${n} 句不在這次的範圍內`); if (used.has(n)) throw new Rejected(`第 ${n} 句重複出現在${used.get(n)}與${who}`); used.set(n, who); };
         for (const n of new Set<number>(d.skip)) take(n, ' skip ');
@@ -152,21 +167,30 @@ ${DATA_NOTE}`,
         const cued = new Set(used.keys()); let at = from;
         const chapters = d.chapters.map((c: any) => ({
           name: said(c.name, 60) || '未命名章節',
-          shots: c.shots.map((x: any): SplitShot => {
+          shots: c.shots.flatMap((x: any): SplitShot[] => {
             const i = shots.indexOf(x), who = `第 ${i + 1} 個分鏡（第 ${x.from}～${x.to} 句）`; if (x.from <= at || x.to < x.from) throw new Rejected(`${who}的順序不正確，要依原文順序且不可重疊`);
-            const own: Line[] = []; for (let n = x.from; n <= x.to; n++) if (!cued.has(n)) { take(n, who); own.push(S[n - 1]); } at = x.to;
+            const own: Line[] = []; for (let n = x.from; n <= x.to; n++) if (!cued.has(n)) { take(n, who); if (H.has(n - 1)) used.set(n, ' skip '); else own.push(S[n - 1]); } at = x.to;
+            // 只有小標題的分鏡不需要；附在上面的素材移到下一個分鏡
+            if (!own.length && x.to - x.from + 1 > x.cues.filter((n: number) => n >= x.from && n <= x.to).length) { const next = shots[i + 1]; if (next) next.cues = [...x.cues, ...next.cues]; else for (const n of new Set<number>(x.cues)) used.set(n, ' skip '); return []; }
             const narration = joined(own); if (!narration) throw new Rejected(`${who}沒有旁白；只有素材的句子請放進相鄰分鏡的 cues`);
             if (own.length > 1 && charCount(narration) > 110) throw new Rejected(`${who}有 ${charCount(narration)} 字，太長，請再拆開`);
             const note = [...new Set<number>(x.cues)].filter((n) => used.get(n) !== ' skip ').sort((a, b) => a - b).map((n) => S[n - 1].text).join('\n');
-            return { narration, note, ...readPage(p, x, numbersIn(`${narration}\n${note}`), who) };
+            const s: SplitShot = { narration, note, lines: own, ...readPage(p, x, numbersIn(`${S.slice(x.from - 1, x.to).map((y) => y.text).join('\n')}\n${note}`), who, `${narration}\n${note}\n${input.note}`) }; range.set(s, [Math.min(x.from, ...x.cues), Math.max(x.to, ...x.cues)]); return [s];
           }),
         })).filter((c: any) => c.shots.length);
         const lost: number[] = []; for (let n = from + 1; n <= to; n++) if (!used.has(n)) lost.push(n);
         if (lost.length) throw new Rejected(`第 ${lost.slice(0, 20).join('、')} 句沒有安排到任何分鏡或 skip`);
         for (const c of chapters) { const end = all.chapters.at(-1); if (end?.name === c.name) end!.shots.push(...c.shots); else all.chapters.push(c); }
         for (let n = from + 1; n <= to; n++) if (used.get(n) === ' skip ') all.skipped.push(S[n - 1].text);
-        const say = said(d.notes, 400); if (say) all.notes.push(say);
-        return { kind: 'split', replace: input.replace === true, chapters: all.chapters, skipped: all.skipped, notes: all.notes.join('\n') };
+        for (const x of d.notes.slice(0, 3)) { const t = said(x.text, 300); if (t) all.notes.push({ at: x.at, text: t }); }
+        if (k + 1 < parts.length) return { kind: 'split', replace: input.replace === true, chapters: all.chapters, skipped: all.skipped, notes: [] };
+        // 全部切好後，只用文字的分鏡太多就改用動畫；加在最後時連同原有的分鏡一起算
+        const flat = all.chapters.flatMap((c) => c.shots), where = flat.map((s) => range.get(s)!), before = input.replace !== true && p.shots.some((s) => s.narration.trim()) ? p.shots : [], over = new Set(tooWordy([...before, ...flat], (i) => i >= before.length && wantsText(`${flat[i - before.length].note}\n${input.note}`))); let i = before.length;
+        const made = all.chapters.map((c) => ({ name: c.name, shots: c.shots.map((s) => (over.has(i++) ? drawn(s, INSTEAD(s)) : s)) }));
+        // 使用者看不到句子編號，換成第幾個分鏡
+        const find = (n: number) => { const j = where.findIndex(([, b]) => n <= b); return j < 0 ? where.length - 1 : j; };
+        const notes = all.notes.map(({ at, text }) => { const shots = new Set([find(at)]); return { text: text.replace(/(?:第|編號)\s*(\d+)\s*(?:句?\s*[~～到至、–—-]\s*第?\s*(\d+)\s*)?句/g, (_, a, b) => { const x = find(+a), y = b ? find(+b) : x; for (let j = x; j <= y; j++) shots.add(j); return `第 ${x + 1}${y > x ? `～${y + 1}` : ''} 個分鏡`; }), shots: [...shots].sort((a, b) => a - b) }; });
+        return { kind: 'split', replace: input.replace === true, chapters: made, skipped: all.skipped, notes };
       },
       ...(k + 1 < parts.length && { next: () => plan(k + 1) }),
     };

@@ -1,8 +1,9 @@
 // AI 工作：送出前說明會傳什麼、進行中可取消、完成後由人選擇要不要採用
-import { useState } from 'react';
-import { layoutName } from '../shared/page.ts';
+import { useRef, useState } from 'react';
+import { joined } from '../shared/lines.ts';
+import { isDrawn, isWordy, layoutName } from '../shared/page.ts';
 import { charCount, estimateMs } from '../shared/rules.ts';
-import type { AiTask, Job, JobInput, PlanProposal } from '../shared/types.ts';
+import type { AiTask, Job, JobInput, JobResult, PlanProposal } from '../shared/types.ts';
 import { api, go, link, snapFile, useApp, useProject } from './api.ts';
 import { ShotFrame } from './figure.tsx';
 import { Dialog, Field } from './ui.tsx';
@@ -65,11 +66,30 @@ export function JobBar() {
 }
 
 /** AI 建議的一個分鏡：預覽、版面與理由 */
-function Proposal({ x, head, narration, note, was }: { x: Omit<PlanProposal, 'id'>; head: React.ReactNode; narration: string; note?: string; was?: string }) {
-  const { p } = useProject(), { why, idea, lack, other } = x.advice;
+function Proposal({ x, head, narration, note, was, ready }: { x: Omit<PlanProposal, 'id'>; head: React.ReactNode; narration: React.ReactNode; note?: string; was?: string; /** 已經選好圖片或錄影 */ ready?: boolean }) {
+  const { p } = useProject(), { why, idea, lack, other } = x.advice, empty = !x.file && !ready && (x.layout === 'image' ? '缺圖片' : x.layout === 'screen' ? '缺錄影' : '');
   return <div className="srcbox prop"><ShotFrame shot={x} palette={p.snapshot.style?.palette} fonts={p.snapshot.fonts} characters={p.snapshot.characters} src={(f) => snapFile(p.folder, f)} />
-    <div className="stack sm">{head}<p className="small"><span className="chip">{layoutName(x.layout)}</span>　{why}{other && <span className="muted">　也可以用{layoutName(other.layout)}</span>}</p><p className="small muted wrap">旁白：{narration || '（無）'}</p>
-      {note && <p className="small muted wrap line2">素材：{note}</p>}{idea && <p className="small wrap">{x.layout === 'image' || x.layout === 'screen' ? '需要的素材' : '動畫'}：{idea}</p>}{x.file && <p className="small">使用素材：{x.file}</p>}{lack && <p className="small wrap warn">建議補充：{lack}</p>}{was && <p className="small muted wrap">會取代目前的內容。{was}</p>}</div></div>;
+    <div className="stack sm">{head}<p className="small"><span className="chip">{layoutName(x.layout)}</span>{empty && <span className="warn">　{empty}，採用後要自己選檔案</span>}　{why}{other && <span className="muted">　也可以用{layoutName(other.layout)}</span>}</p>{typeof narration === 'string' ? <p className="small muted wrap">旁白：{narration || '（無）'}</p> : narration}
+      {note && <p className="small muted wrap line2">素材：{note}</p>}{idea && (isDrawn(x) || x.layout === 'image' || x.layout === 'screen') && <p className="small wrap">{x.layout === 'image' || x.layout === 'screen' ? '需要的素材' : '動畫'}：{idea}</p>}{x.file && <p className="small">使用素材：{x.file}</p>}{lack && <p className="small wrap warn">建議補充：{lack}</p>}{was && <p className="small muted wrap">會取代目前的內容。{was}</p>}</div></div>;
+}
+
+/** 切分鏡的結果：可以把某一句改成不唸，也可以從 AI 的提醒跳到那個分鏡 */
+function SplitResult({ job, r, onClose }: { job: Job; r: Extract<JobResult, { kind: 'split' }>; onClose(): void }) {
+  const { p, op, dropJob } = useProject(), [mute, setMute] = useState<string[]>([]), box = useRef<HTMLDivElement>(null);
+  const L = r.chapters.flatMap((c) => c.shots), left = L.map((x, i) => x.lines.filter((_, k) => !mute.includes(`${i}-${k}`))), use = L.filter((_, i) => left[i].length), lack = use.filter((x) => x.advice.lack).length, drawn = use.filter(isDrawn).length, wordy = use.filter(isWordy).length;
+  const jump = (i: number) => { const el = box.current?.querySelector<HTMLElement>(`[data-cut="${i}"]`); el?.scrollIntoView({ block: 'center' }); el?.focus({ preventScroll: true }); };
+  let n = 0;
+  return (
+    <Dialog wide title="AI 切好的分鏡" submit={r.replace && p.shots.length ? `採用並取代目前的 ${p.shots.length} 個分鏡` : `採用這 ${use.length} 個分鏡`} disabled={!use.length} onClose={onClose} onSubmit={async () => { if (!(await op({ op: 'applyJob', jobId: job.id, mute }, '已採用'))) return false; dropJob(job.id); go(link(p.folder, 'storyboard')); }}>
+      <div className="stack" ref={box}>
+        <p className="muted">共 {r.chapters.length} 章、{use.length} 個分鏡，約 {Math.round(left.reduce((a, x) => a + (x.length ? estimateMs(joined(x)) : 0), 0) / 1000)} 秒：{drawn} 個用動畫、{wordy} 個只有文字、{use.length - drawn - wordy} 個用圖表、表格或素材。旁白是你的原文，沒有改字。採用後會到「分鏡」逐一檢查，全部都是「待審核」。</p>
+        {r.notes.length > 0 && <div className="note small"><strong>AI 提醒</strong>{r.notes.map((x, i) => <p key={i} className="wrap">{x.text}　{x.shots.slice(0, 6).map((s) => <button type="button" key={s} className="btn sm" onClick={() => jump(s)}>看第 {s + 1} 個</button>)}</p>)}</div>}
+        {lack > 0 && <div className="note small">有 {lack} 個分鏡建議補充資料，已標在下方。</div>}
+        {r.skipped.length > 0 && <details className="more"><summary>不會唸出來的文字（{r.skipped.length} 句）</summary><ul className="small">{r.skipped.map((x, i) => <li key={i} className="wrap">{x}</li>)}</ul></details>}
+        {r.chapters.map((c, i) => <section key={i} className="stack sm"><h3>{c.name}</h3>{c.shots.map((x) => { const at = n++, off = !left[at].length; return (
+          <div key={at} data-cut={at} tabIndex={-1} className={off ? 'cut off' : 'cut'}><Proposal x={x} head={<strong>{at + 1}.　{x.summary}</strong>} note={x.note} narration={<div className="say small"><strong>旁白</strong>{off && <p className="warn">整段都不唸，採用時不會建立這個分鏡。</p>}{x.lines.map((l, k) => { const id = `${at}-${k}`, no = mute.includes(id); return <p key={k}><span className={no ? 'muted' : ''}>{no ? <s>{l.text}</s> : l.text}</span><button type="button" className="btn sm ghost" aria-label={`${no ? '恢復唸出' : '不唸'}：${l.text}`} onClick={() => setMute(no ? mute.filter((m) => m !== id) : [...mute, id])}>{no ? '恢復' : '不唸'}</button></p>; })}</div>} /></div>); })}</section>)}
+      </div>
+    </Dialog>);
 }
 
 function ResultDialog({ job, onClose }: { job: Job; onClose(): void }) {
@@ -86,17 +106,11 @@ function ResultDialog({ job, onClose }: { job: Job; onClose(): void }) {
       <Dialog wide title={`${r.id} 的改寫建議`} submit="接受" onClose={onClose} onSubmit={() => accept()}>
         <div className="diff"><div><span className="small muted">原文（{charCount(r.before)} 字）</span><p>{r.before}</p></div><div><span className="small muted">建議（{charCount(r.after)} 字）</span><p>{r.after}</p></div></div><p className="small muted">{r.why}</p>
       </Dialog>);
-    case 'split': { const L = r.chapters.flatMap((c) => c.shots), lack = L.filter((x) => x.advice.lack).length; let n = 0; return (
-      <Dialog wide title="AI 切好的分鏡" submit={r.replace && p.shots.length ? `採用並取代目前的 ${p.shots.length} 個分鏡` : `採用這 ${L.length} 個分鏡`} onClose={onClose} onSubmit={async () => { if ((await accept()) === false) return false; go(link(p.folder, 'storyboard')); }}>
-        <p className="muted">共 {r.chapters.length} 章、{L.length} 個分鏡，約 {Math.round(L.reduce((a, x) => a + estimateMs(x.narration), 0) / 1000)} 秒。旁白是你的原文，沒有改字。採用後會到「分鏡」逐一檢查，可以換版面、改內容、調整順序或刪除，全部都是「待審核」。</p>
-        {r.notes && <div className="note small wrap">AI 提醒：{r.notes}</div>}{lack > 0 && <div className="note small">有 {lack} 個分鏡建議補充資料，已標在下方。</div>}
-        {r.skipped.length > 0 && <details className="more"><summary>不會唸出來的文字（{r.skipped.length} 句）</summary><ul className="small">{r.skipped.map((x, i) => <li key={i} className="wrap">{x}</li>)}</ul></details>}
-        {r.chapters.map((c, i) => <section key={i} className="stack sm"><h3>{c.name}</h3>{c.shots.map((x, k) => <Proposal key={k} x={x} head={<strong>{++n}.　{x.summary}</strong>} narration={x.narration} note={x.note} />)}</section>)}
-      </Dialog>); }
+    case 'split': return <SplitResult job={job} r={r} onClose={onClose} />;
     case 'plan': return (
       <Dialog wide title="分鏡建議" submit={`採用勾選的 ${on.length} 個`} disabled={!on.length} onClose={onClose} onSubmit={() => accept(on)}>
         <p className="muted">採用後狀態是「待審核」，仍要由你逐一確認。沒有勾選的分鏡不會變動；採用後也可以直接換成其他版面。</p>
-        {r.plans.map((x) => { const s = p.shots.find((y) => y.id === x.id); return <Proposal key={x.id} x={x} head={box(x.id, `${x.id}　${x.summary}`)} narration={s?.narration ?? ''} was={s && s.layout !== 'auto' ? `${layoutName(s.layout)}：${s.summary || '（沒有主題）'}` : ''} />; })}
+        {r.plans.map((x) => { const s = p.shots.find((y) => y.id === x.id); return <Proposal key={x.id} x={x} head={box(x.id, `${x.id}　${x.summary}`)} narration={s?.narration ?? ''} ready={!!s?.media.clip} was={s && s.layout !== 'auto' ? `${layoutName(s.layout)}：${s.summary || '（沒有主題）'}` : ''} />; })}
       </Dialog>);
     case 'sources': return (
       <Dialog wide title={`${r.id} 的出處建議`} submit={r.sources.length ? `加入勾選的 ${on.length} 筆` : undefined} disabled={!on.length} onClose={onClose} onSubmit={() => accept(on)}>

@@ -9,7 +9,8 @@ import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IMAGE_EXT, VIDEO_EXT } from '../shared/clip.ts';
 import { needsPicture } from '../shared/rules.ts';
-import type { AiChoice, AppState, ExportRequest, Job, JobInput, LibraryKind, Op, Project, ProviderId, Settings, TaskKind, TemplatePart } from '../shared/types.ts';
+import { isGender, voiceClash, voicesOf } from '../shared/voices.ts';
+import type { AiChoice, AppState, Character, ExportRequest, Job, JobInput, LibraryKind, Op, Project, ProviderId, Settings, TaskKind, TemplatePart } from '../shared/types.ts';
 import { Ai, type Picture } from './ai.ts';
 import { Azure, isVoice } from './azure.ts';
 import { findBrowser, launch } from './browser.ts';
@@ -22,7 +23,7 @@ import { handoffMarkdown } from './handoff.ts';
 import { Jobs, type Look } from './jobs.ts';
 import { LibraryStore } from './library.ts';
 import { Media } from './media.ts';
-import { type Catalog, Models } from './models.ts';
+import { type Catalog, Models, SPEAKERS } from './models.ts';
 import { STAGE_CSP, STAGE_HTML } from './stage.ts';
 import { checkLink } from './links.ts';
 import { probe } from './ffmpeg.ts';
@@ -75,6 +76,13 @@ export async function start(o: Options) {
   const checkVoice = (v: Settings['voice']): Settings['voice'] => {
     if (!['record', 'local', 'cloud'].includes(v.source) || (v.source === 'cloud' ? !isVoice(v.speaker) : !/^\w{0,40}$/.test(v.speaker))) throw new AppError('人聲來源不正確');
     return { source: v.source, speaker: v.source === 'record' ? '' : v.speaker };
+  };
+
+  /** 性別和聲音不符時不能儲存 */
+  const checkCharacter = (c: Character): Character => {
+    if (c.gender !== undefined && !isGender(c.gender)) throw new AppError('請選擇角色的性別');
+    const x = { ...c, voice: c.voice && checkVoice(c.voice) }, bad = voiceClash(x, x.voice, voicesOf(SPEAKERS, azure.state.voices)); if (bad) throw new AppError(`${bad}，請改用相符的聲音`);
+    return x;
   };
 
   const inProgram = (dir: string) => `${resolve(dir)}\\`.toLowerCase().startsWith(`${PROGRAM}\\`.toLowerCase());
@@ -157,7 +165,7 @@ export async function start(o: Options) {
         if (!isVoice(String(voice))) throw new AppError('人聲來源不正確');
         return { wav: (await azure.preview(voice)).toString('base64') };
       }
-      case 'PUT library': if (!KINDS.includes(a as LibraryKind)) break; await lib.put(a as LibraryKind, await json(req)); return state();
+      case 'PUT library': if (!KINDS.includes(a as LibraryKind)) break; { const item = await json<Character>(req); await lib.put(a as LibraryKind, a === 'characters' ? checkCharacter(item) : item); } return state();
       case 'DELETE library': if (!KINDS.includes(a as LibraryKind)) break; await lib.remove(a as LibraryKind, b); return state();
       case 'POST upload': {
         if (a !== 'image' && a !== 'font' && a !== 'audio') break;

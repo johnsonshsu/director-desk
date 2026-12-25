@@ -177,3 +177,4 @@ select.mini { width: auto; min-height: 30px; padding: 2px 8px; font-size: 13px; 
 .prop { grid-template-columns: 260px minmax(0, 1fr); gap: 14px; align-items: start; } .warn { color: var(--pending); }
 .photo { position: absolute; inset: 0; } .photo > svg { position: absolute; inset: 0; width: 100%; height: 100%; } .photo > div { position: absolute; overflow: hidden; }
 @media (max-width: 780px) { .prop { grid-template-columns: minmax(0, 1fr); } }
+.cut:focus { outline: 2px solid var(--pending); outline-offset: 2px; } .cut.off .fr { opacity: .35; } .say { display: grid; gap: 2px; } .say p { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; color: var(--muted); } .say p.warn { color: var(--pending); } .say p > span { min-width: 0; overflow-wrap: anywhere; } .say .btn { flex: none; }

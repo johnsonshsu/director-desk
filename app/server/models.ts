@@ -48,8 +48,8 @@ export const CATALOG: Catalog = {
   },
   uv: { url: 'https://github.com/astral-sh/uv/releases/download/0.13.16/uv-x86_64-pc-windows-msvc.zip', size: 16127513, sha256: '340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351' },
 };
-export const SPEAKERS = [
-  { id: 'Serena', note: '女聲，溫和' }, { id: 'Vivian', note: '女聲，明亮' }, { id: 'Uncle_Fu', note: '男聲，低沉' }, { id: 'Dylan', note: '男聲，北京口音' }, { id: 'Eric', note: '男聲，四川口音' },
+export const SPEAKERS: ModelsState['speakers'] = [
+  { id: 'Serena', gender: 'female', note: '女聲，溫和' }, { id: 'Vivian', gender: 'female', note: '女聲，明亮' }, { id: 'Uncle_Fu', gender: 'male', note: '男聲，低沉' }, { id: 'Dylan', gender: 'male', note: '男聲，北京口音' }, { id: 'Eric', gender: 'male', note: '男聲，四川口音' },
 ];
 
 interface Saved { models: Record<string, { path: string; linked: boolean; verified: string[]; paused?: boolean }>; runtimes: Partial<Record<Kind, { python: string; linked: boolean; dir: string }>> }

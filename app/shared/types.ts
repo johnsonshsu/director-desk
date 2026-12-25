@@ -1,4 +1,5 @@
 // 前後端共用的資料型別。PROJECT_SCHEMA 是專案、版本與範本檔的格式，有變動時要在 shared/page.ts 加上升級步驟
+import type { Line } from './lines.ts';
 export const SCHEMA = 1, PROJECT_SCHEMA = 2;
 
 export type ReviewStatus = 'pending' | 'needs_changes' | 'approved';
@@ -190,11 +191,14 @@ export interface Sample { passed: { at: string; by: string } | null; /** 通過�
 export interface Bounds { never: string[]; free: string[]; rules: string[] }
 
 export type Expression = { name: string; base: string; image?: string };
+/** any：吉祥物、機器人等不分性別的角色 */
+export type Gender = 'male' | 'female' | 'any';
 export interface Character {
   id: string; name: string; role: string; desc: string; forbid: string;
   look: { skin: string; hair: string; coat: string; shirt: string; long: boolean };
   expressions: Expression[];
-  /** 沒有指定時使用預設人聲 */
+  /** 以前建立的角色可能還沒指定；沒有指定聲音時不能由程式產生人聲 */
+  gender?: Gender;
   voice?: VoiceChoice;
 }
 export interface Palette { main: string; light: string; deep: string; paper: string; accent: string; ink: string; good: string; bad: string }
@@ -294,7 +298,7 @@ export interface Settings {
 }
 
 /** 雲端 TTS（Azure Speech）的連線狀態與可用音色 */
-export interface CloudState { state: ProviderState; detail: string; checkedAt: string | null; region: string; keyTail?: string; voices: { id: string; name: string; note: string }[] }
+export interface CloudState { state: ProviderState; detail: string; checkedAt: string | null; region: string; keyTail?: string; voices: { id: string; name: string; note: string; gender: 'male' | 'female' }[] }
 
 /* ---------- 模型管理 ---------- */
 export type ModelState = 'none' | 'down' | 'paused' | 'broken' | 'ok';
@@ -313,7 +317,7 @@ export interface ModelInfo {
   /** 移除時會釋出的空間 */
   frees: number;
 }
-export interface ModelsState { root: string; free: number; models: ModelInfo[]; speakers: { id: string; note: string }[] }
+export interface ModelsState { root: string; free: number; models: ModelInfo[]; speakers: { id: string; note: string; gender: 'male' | 'female' }[] }
 
 export type JobInput =
   | { kind: 'draft'; topic: string; audience: string; goal: string; seconds: number; reference: string }
@@ -332,13 +336,13 @@ export interface PlanProposal {
   characters: { characterId: string; expression: string }[];
 }
 /** 從文稿切出的一個分鏡；narration 是原文，note 是文稿中不唸出來的素材 */
-export type SplitShot = Omit<PlanProposal, 'id'> & { narration: string; note: string };
+export type SplitShot = Omit<PlanProposal, 'id'> & { narration: string; note: string; /** 組成旁白的句子；預覽時可以把其中幾句改成不唸 */ lines: Line[] };
 export interface SourceProposal { claim: string; url: string; quote: string; link: LinkCheck }
 export type JobResult =
   | { kind: 'draft'; chapters: { name: string; paragraphs: { text: string; claims: string[] }[] }[]; notes: string }
   | { kind: 'rewrite'; id: string; before: string; after: string; why: string }
   | { kind: 'plan'; plans: PlanProposal[] }
-  | { kind: 'split'; replace: boolean; chapters: { name: string; shots: SplitShot[] }[]; /** 判斷為標題等不唸出來的文字 */ skipped: string[]; notes: string }
+  | { kind: 'split'; replace: boolean; chapters: { name: string; shots: SplitShot[] }[]; /** 判斷為標題等不唸出來的文字 */ skipped: string[]; /** 提醒，以及它說的是第幾個分鏡（從 0 算） */ notes: { text: string; shots: number[] }[] }
   | { kind: 'check'; findings: Finding[] }
   | { kind: 'sources'; id: string; sources: SourceProposal[]; note: string }
   | { kind: 'revise'; order: ChangeOrder };
@@ -372,7 +376,7 @@ export type Op =
   | { op: 'sources'; id: string; sources: SourceRef[] }
   | { op: 'verify'; id: string; sourceId: string; on: boolean }
   | { op: 'status'; id: string; status: ReviewStatus; reason?: string }
-  | { op: 'applyJob'; jobId: string; ids?: string[] }
+  | { op: 'applyJob'; jobId: string; ids?: string[]; /** 切分鏡時改成不唸的句子：「第幾個分鏡-第幾句」，都從 0 算 */ mute?: string[] }
   | { op: 'marks'; id: string; version: number; marks: Anchor[] }
   | { op: 'note'; shotId: string; offsetMs: number; text: string }
   | { op: 'noteDone'; id: string; on: boolean }

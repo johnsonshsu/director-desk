@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { cp, mkdir, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
+import { joined } from '../shared/lines.ts';
 import { approveBlockers, durationOf, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
 import { cleanReading } from '../shared/readings.ts';
 import { SOUND } from '../shared/sound.ts';
@@ -56,9 +57,9 @@ export function partsOf(p: { chapters: Chapter[]; shots: Shot[]; snapshot: Snaps
   if (target === 'sample') { const L = sampleShots(p.shots); return L.length ? [part('', L)] : []; }
   return usedChapters(p).filter((c) => target === 'film' || target === 'final' || c.id === chapterId).map((c) => part(c.id, T.filter((x) => x.shot.chapterId === c.id)));
 }
-function mediaOf(s: Shot, m: Mix, readings: Reading[]): Shot['media'] {
+function mediaOf(s: Shot, m: Mix, readings: Reading[], cast: Character[]): Shot['media'] {
   const v = activeOf(m.voice), c = activeOf(m.picture);
-  return { tracks: trackList(s, m, readings), voice: v && { ...v, stale: !!voiceStale(v, s, readings) }, picture: c && { ...c, stale: c.inputHash !== pictureHash(s) }, clip: m.clip ?? null, sound: m.sound ?? SOUND };
+  return { tracks: trackList(s, m, readings, cast), voice: v && { ...v, stale: !!voiceStale(v, s, readings, cast) }, picture: c && { ...c, stale: c.inputHash !== pictureHash(s) }, clip: m.clip ?? null, sound: m.sound ?? SOUND };
 }
 export const textHashOf = (shots: Shot[]) => hash(shots.map((s) => [s.id, s.narration]));
 const text = (v: unknown, max = 5000) => { if (typeof v !== 'string') throw new AppError('資料格式不正確'); if (v.length > max) throw new AppError(`文字太長，上限 ${max} 字`); return v; };
@@ -154,7 +155,7 @@ export class ProjectStore {
   /** 依最新的旁白與分鏡內容，重新判斷人聲與動畫是否還能用 */
   #link(x: Loaded) {
     for (const s of x.shots) {
-      s.media = mediaOf(s, x.mixes.get(s.id) ?? emptyMix(), x.file.readings ?? []);
+      s.media = mediaOf(s, x.mixes.get(s.id) ?? emptyMix(), x.file.readings ?? [], x.snapshot.characters);
       // 校對通過後，畫面、聲音、風格或角色有任何變動，都要重新校對
       if (s.proofStatus === 'approved' && s.proofHash !== renderHash([s], x.snapshot)) s.proofStatus = 'pending';
       if (s.proofStatus !== 'approved') delete s.proofHash;
@@ -523,7 +524,7 @@ export class ProjectStore {
       case 'component': { const s = shot(op.id); if (op.component && !file.components?.some((c) => c.id === op.component)) throw new AppError('找不到這個範本動畫', 404); if (op.component) s.component = op.component; else delete s.component; return; }
       case 'take': {
         const s = shot(op.id), mix = x.mixes.get(s.id); if (!mix || !['voice', 'picture', 'sfx', 'music'].includes(op.track)) throw new AppError('找不到這個版本', 404);
-        switchTake(s, mix, op.track, op.version, file.readings ?? []); return this.#touch(x, s, mix);
+        switchTake(s, mix, op.track, op.version, file.readings ?? [], snapshot.characters); return this.#touch(x, s, mix);
       }
       case 'proofStatus': {
         const s = shot(op.id), reason = text(op.reason ?? '', 500).trim();
@@ -538,7 +539,7 @@ export class ProjectStore {
       }
       case 'dropOrder': { const o = this.#order(x, op.id); if (o.state === 'draft' || o.state === 'accepted') { o.state = 'rejected'; o.error = ''; } return; }
       case 'finding': (x.proof.checks[op.shotId]?.findings.find((f) => f.id === op.id) ?? fail('找不到這筆檢查結果')).done = !!op.done; return;
-      case 'applyJob': return this.#applyJob(folder, x, job ?? fail('找不到這筆 AI 建議，請重新產生'), op.ids);
+      case 'applyJob': return this.#applyJob(folder, x, job ?? fail('找不到這筆 AI 建議，請重新產生'), op.ids, op.mute);
       case 'handoff': {
         x.handoff = { at: now(), step: nextStep(this.#status(x)) ?? 'proof', next: text(op.next, 1000).trim(), unresolved: text(op.unresolved, 3000).trim() };
         const dir = this.dir(folder);
@@ -550,7 +551,7 @@ export class ProjectStore {
   }
 
   /** 套用 AI 建議；只能動到請求範圍內的內容，不能改狀態、不能標示已求證 */
-  async #applyJob(folder: string, x: Loaded, job: Job, ids?: string[]) {
+  async #applyJob(folder: string, x: Loaded, job: Job, ids?: string[], mute: string[] = []) {
     const r = job.result, { script, shots, file } = x;
     if (job.folder !== folder || job.state !== 'done' || !r) throw new AppError('這筆 AI 建議無法套用', 409);
     if (r.kind === 'revise') throw new AppError('修改單請到校對台確認');
@@ -576,8 +577,11 @@ export class ProjectStore {
     };
     switch (r.kind) {
       case 'split': {
+        // 使用者在預覽改成不唸的句子；旁白仍照原文，整個分鏡都不唸就不建立
+        let n = 0; const chapters = r.chapters.map((c) => ({ ...c, shots: c.shots.flatMap(({ lines, ...s }) => { const at = n++, L = lines.filter((_, i) => !mute.includes(`${at}-${i}`)); return L.length ? [{ ...s, narration: joined(L) }] : []; }) })).filter((c) => c.shots.length);
+        if (!chapters.length) throw new AppError('所有句子都設成不唸了，沒有分鏡可以採用');
         const old = r.replace || !shots.some((s) => s.narration.trim()) ? await clear() : () => undefined;
-        for (const c of r.chapters) {
+        for (const c of chapters) {
           const id = `c-${randomUUID().slice(0, 8)}`; script.chapters.push({ id, name: c.name });
           for (const [k, { narration, note, ...plan }] of c.shots.entries()) {
             const s = newShot(file.nextShot++, id), from = old(c.name, k); shots.push(s);

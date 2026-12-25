@@ -79,9 +79,9 @@ export function drawPage(page, ms, env) {
   let out = `<rect width="1920" height="1080" fill="${P.paper}"/>`, top = TOP;
   const heading = (w, max = 76, h = 190) => { if (!title) return; const r = big([title], w, h, max, 40, '主題'); out += lay(r.all[0], LEFT, TOP, r.size); top = TOP + r.all[0].length * r.size * 1.3 + 44; };
   /** 列表：重點在上、補充在下 */
-  const list = (x, y0, w, y1, max) => {
+  const list = (x, y0, w, y1, max, tall = 200) => {
     if (!lines.length) return;
-    const I = lines.map(itemOf), notes = I.some((i) => i[1]), row = Math.min(200, (y1 - y0) / I.length), pad = max * 0.9, a = big(I.map((i) => i[0]), w - pad, row * (notes ? 0.5 : 0.88), max, 32, '項目'), b = notes && big(I.map((i) => i[1]), w - pad, row * 0.42, max * 0.68, 28, '補充說明'), start = y0 + Math.max(0, (y1 - y0 - row * I.length) * 0.35);
+    const I = lines.map(itemOf), notes = I.some((i) => i[1]), row = Math.min(tall, (y1 - y0) / I.length), pad = max * 0.9, a = big(I.map((i) => i[0]), w - pad, row * (notes ? 0.5 : 0.88), max, 32, '項目'), b = notes && big(I.map((i) => i[1]), w - pad, row * 0.42, max * 0.68, 28, '補充說明'), start = y0 + Math.max(0, (y1 - y0 - row * I.length) * 0.35);
     I.forEach(([, note], i) => {
       const o = k(i), A = a.all[i], high = A.length * a.size * 1.3 + (b && note ? b.all[i].length * b.size * 1.3 : 0), y = start + row * i + (row - high) / 2, q = a.size * 0.36;
       if (o > 0) out += `<g transform="translate(${f((1 - o) * -28)} 0)" opacity="${f(o * 100) / 100}"><rect x="${f(x)}" y="${f(y + a.size * 0.65 - q / 2)}" width="${f(q)}" height="${f(q)}" fill="${P.main}"/>${lay(A, x + pad, y, a.size)}${b && note ? lay(b.all[i], x + pad, y + A.length * a.size * 1.3, b.size, { weight: 400, font: 'body' }) : ''}</g>`;
@@ -99,7 +99,7 @@ export function drawPage(page, ms, env) {
   }
   if (layout === 'list') { heading(wide); if (!lines.length) warn('還沒有列表項目'); if (lines.length > 8) warn('列表最多 8 項'); list(LEFT, top, wide, BOTTOM, 64); }
   if (layout === 'text_animation') { heading(640, 68, 280); if (lines.length > 6) warn('文字最多 6 項'); list(LEFT, top, 650, BOTTOM, 50); }
-  if (layout === 'image') { heading(RIGHT - LEFT, 68, 150); if (lines.length > 6) warn('說明最多 6 項'); list(PHOTO.x + PHOTO.w + 50, PHOTO.y, RIGHT - PHOTO.x - PHOTO.w - 50, PHOTO.y + PHOTO.h, 48); }
+  if (layout === 'image') { heading(RIGHT - LEFT, 68, 150); if (lines.length > 6) warn('說明最多 6 項'); list(PHOTO.x + PHOTO.w + 50, PHOTO.y, RIGHT - PHOTO.x - PHOTO.w - 50, PHOTO.y + PHOTO.h, 60, 300); }
 
   if (layout === 'steps') {
     heading(wide); const I = lines.map(itemOf), n = I.length;

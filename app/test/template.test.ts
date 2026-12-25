@@ -27,7 +27,7 @@ test('內建三種標準範本，能直接新增專案', async () => {
 test('匯出的範本能在另一台電腦的新專案套用', async () => {
   // 有圖片的角色、上傳的字體，以及一個取用旁白對時的動畫
   const img = (await ok<{ file: string }>('POST', 'upload/image?name=a.png', await readFile(join(dir, 'pic.png')))).file, lib0 = await library(), face = await readFile(join(process.env.SystemRoot!, 'Fonts/symbol.ttf')), font = (await ok<{ file: string }>('POST', 'upload/font?name=a.ttf', face)).file;
-  await ok('PUT', 'library/characters', { ...lib0.characters[0], id: 'mei', name: '小美', role: '主持', expressions: [{ name: '招手', base: '微笑', image: img }] });
+  await ok('PUT', 'library/characters', { ...lib0.characters[0], id: 'mei', name: '小美', gender: 'female', voice: { source: 'local', speaker: 'Vivian' }, role: '主持', expressions: [{ name: '招手', base: '微笑', image: img }] });
   await ok('PUT', 'library/fonts', { id: 'myfont', name: '自備字體', family: 'DD-myfont', license: '', file: font });
   await op({ op: 'pickCharacters', ids: ['mei'], none: false }); await op({ op: 'pickFonts', title: 'myfont', body: 'jhenghei', number: 'jhenghei' }); for (const [key, items] of [['never', ['不可提到薪資']], ['free', ['轉場']], ['rules', ['口吻親切']]] as const) await op({ op: 'bounds', key, items: [...items] });
   await op({ op: 'finalize', on: false }); let p = await op({ op: 'narration', id: 'S01', text: '機密旁白只在講稿裡。' }); await op({ op: 'sources', id: 'S01', sources: [{ id: 'a', claim: '機密出處', url: 'https://example.com/secret', quote: '', calc: '', verifiedByHuman: false }] });
@@ -52,6 +52,7 @@ test('匯出的範本能在另一台電腦的新專案套用', async () => {
   const got = await ok<TemplateInfo>('POST', 'templates/import', b), lib1 = await library(); assert.equal(got.name, '我的範本'); assert.ok(!lib1.characters.some((c) => c.name === '小美'), '匯入只加入清單，不會動到素材庫');
   const { project: q, notes } = await ok<Applied>('POST', `templates/${got.id}/new`, { name: '第二支影片', parts: ALL }), lib2 = await library(); assert.deepEqual(notes, []);
   assert.deepEqual([q.type, q.snapshot.style!.name, q.snapshot.characters[0].name, q.snapshot.fonts!.title.name], ['專業知識教學', p.snapshot.style!.name, '小美', '自備字體']); assert.deepEqual(q.bounds, { never: ['不可提到薪資'], free: ['轉場'], rules: ['口吻親切'] });
+  assert.deepEqual([q.snapshot.characters[0].gender, q.snapshot.characters[0].voice], ['female', { source: 'local', speaker: 'Vivian' }], '性別與聲音一起帶過來');
   assert.deepEqual(q.chapters.map((c) => c.name), p.chapters.map((c) => c.name)); assert.deepEqual(q.shots.map((s) => [s.visualType, s.layout, s.narration, s.note, s.sources.length, s.overlayText.length, s.storyboardStatus]), [['animation', 'animation'], ['screen_recording', 'screen'], ['image', 'image']].map((v) => [...v, '', '', 0, 0, 'pending']));
   assert.equal(q.shots[0].characters[0].characterId, q.snapshot.characters[0].id); assert.equal(q.shots[0].music!.id, lib2.audio.find((a) => a.name === 'music')!.id, '音樂對應到新的素材庫'); assert.equal(q.components.length, 1); assert.equal(q.shots[0].component, q.components[0].id);
   assert.deepEqual(await readFile(join(dir, 'data/files', lib2.fonts.find((x) => x.name === '自備字體')!.file!)), face); assert.ok((await readdir(join(q.path, 'snapshot'))).some((n) => n.endsWith('.png')), '角色圖片已放進專案');

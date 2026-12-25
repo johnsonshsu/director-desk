@@ -8,9 +8,9 @@ import { AppError, now } from './files.ts';
 const KEY = 'azure-speech', RATE = 48000, HEADER = 'Ocp-Apim-Subscription-Key';
 /** 還沒連線時先列出的標準音色；連線後改用這個區域實際提供的清單 */
 const STANDARD: CloudState['voices'] = [
-  { id: 'zh-TW-HsiaoChenNeural', name: '曉臻', note: '女聲' },
-  { id: 'zh-TW-HsiaoYuNeural', name: '曉雨', note: '女聲' },
-  { id: 'zh-TW-YunJheNeural', name: '雲哲', note: '男聲' },
+  { id: 'zh-TW-HsiaoChenNeural', name: '曉臻', note: '女聲', gender: 'female' },
+  { id: 'zh-TW-HsiaoYuNeural', name: '曉雨', note: '女聲', gender: 'female' },
+  { id: 'zh-TW-YunJheNeural', name: '雲哲', note: '男聲', gender: 'male' },
 ];
 export const isVoice = (id: string) => /^zh-TW-[\w:-]{1,60}$/.test(id);
 const PREVIEW = '你好，這是導演台的旁白試聽。我們會用 AI 把複雜的觀念，變成容易看懂的影片。';
@@ -71,7 +71,7 @@ export class Azure {
       else if (r.status === 429) set('quota', '已達用量上限，請稍後再試');
       else if (!r.ok) set('down', `Azure 回應錯誤（${r.status}），請稍後再試`);
       else {
-        const L = ((await r.json()) as any[]).filter((v) => v.Locale === 'zh-TW' && isVoice(v.ShortName)).map((v) => ({ id: String(v.ShortName), name: String(v.LocalName || v.DisplayName).slice(0, 40), note: `${v.Gender === 'Male' ? '男聲' : '女聲'}${/:/.test(v.ShortName) ? '・HD，單價較高' : ''}` }));
+        const L = ((await r.json()) as any[]).filter((v) => v.Locale === 'zh-TW' && isVoice(v.ShortName)).map((v) => ({ id: String(v.ShortName), name: String(v.LocalName || v.DisplayName).slice(0, 40), gender: v.Gender === 'Male' ? 'male' as const : 'female' as const, note: `${v.Gender === 'Male' ? '男聲' : '女聲'}${/:/.test(v.ShortName) ? '・HD，單價較高' : ''}` }));
         set('ok', L.length ? `${L.length} 個台灣國語音色` : '這個區域沒有台灣國語音色，請改用其他區域', L.length ? L : STANDARD);
       }
     } catch { set('down', '無法連線到 Azure，請檢查網路與區域名稱'); }

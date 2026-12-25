@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { cleanClip } from '../shared/clip.ts';
 import { charCount, durationOf, hasPicture, MAX_OVERLAY, numberIssues, numbersIn, seconds, VISUAL_NAMES } from '../shared/rules.ts';
 import { CHARTS, isLayout, isPage, layoutName, LAYOUTS, pageOf, pageProblem, screenText } from '../shared/page.ts';
-import { voiceFor } from '../shared/timing.ts';
+import { voiceFor } from '../shared/voices.ts';
 import type { AudioItem, ChangeOrder, ChangeSet, Clip, JobInput, Project, Region, Settings, Shot, TrackKind } from '../shared/types.ts';
 import { AppError, now } from './files.ts';
 import { context, DATA_NOTE, Rejected, type Plan } from './jobs.ts';

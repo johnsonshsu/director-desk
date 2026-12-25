@@ -11,7 +11,7 @@ import type { AppState, Job, JobInput, Op, OutputSpec, Project } from '../shared
 import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
 import { partsFor, sentencesOf } from '../server/plans.ts';
-import { exportChecks, numberIssues } from '../shared/rules.ts';
+import { exportChecks, numberIssues, scriptRules } from '../shared/rules.ts';
 
 // 測試只使用暫存資料夾、假的 AI 伺服器與專用的認證名稱，不碰使用者的資料
 const PREFIX = `DirectorDeskTest-${process.pid}`, KEY = `sk-test-not-a-real-key-${process.pid}`;
@@ -162,9 +162,9 @@ test('AI 切分鏡：旁白照原文、不漏句，切好就有版面，採用�
   const text = '# 怎麼選處理器\n很多人以為核心越多越快。其實不一定！\n\n（畫面：放一張處理器照片）\n甲款 65 瓦，乙款 125 瓦，差了快一倍。\n項目 | 甲款 | 乙款\n瓦數 | 65 | 125';
   const shot = (from: number, to: number, o = {}) => { const { id: _, ...x } = plan('', o); return { from, to, cues: [], ...x }; }, list = { layout: 'title', idea: '', lines: [] };
   const table = shot(5, 5, { cues: [4, 6, 7], layout: 'table', summary: '兩款的耗電', idea: '', lines: ['項目 | 甲款 | 乙款', '瓦數 | 65 | 125'], other: { layout: 'chart', chart: 'bar', lines: ['甲款 | 65 瓦', '乙款 | 125 瓦'] } });
-  const good = { chapters: [{ name: '迷思', shots: [shot(2, 3, { ...list, summary: '核心多不一定快' })] }, { name: '耗電', shots: [table] }], skip: [1], notes: '請確認瓦數' }, bad = (fn: (x: any) => void) => { const x = structuredClone(good); fn(x); return x; };
+  const good = { chapters: [{ name: '迷思', shots: [shot(2, 3, { ...list, summary: '核心多不一定快' })] }, { name: '耗電', shots: [table] }], skip: [1], notes: [{ at: 5, text: '請確認第5到7句的瓦數' }] }, bad = (fn: (x: any) => void) => { const x = structuredClone(good); fn(x); return x; };
   let j = await job(f, { kind: 'split', text, note: '', replace: false }, [bad((x) => { x.skip = []; }), bad((x) => { x.chapters[1].shots[0].lines[1] = '瓦數 | 65 | 999'; }), good]);
-  assert.equal(j.state, 'done', j.error); assert.match(seen[1].messages[0].content, /第 1 句沒有安排/); assert.match(seen[2].messages[0].content, /999/);
+  assert.equal(j.state, 'done', j.error); assert.match(seen[1].messages[0].content, /第 1 句沒有安排/); assert.match(seen[2].messages[0].content, /999/); assert.deepEqual((j.result as any).notes, [{ text: '請確認第 2 個分鏡的瓦數', shots: [1] }], '提醒換成分鏡的順序');
   assert.equal((await ok('GET', P(f))).shots.length, 0, '接受之前不會寫入');
   let p = await op(f, { op: 'applyJob', jobId: j.id });
   assert.deepEqual(p.chapters.map((c) => c.name), ['迷思', '耗電']); assert.deepEqual(p.shots.map((s) => [s.id, s.narration, s.layout, s.storyboardStatus]), [['S01', '很多人以為核心越多越快。其實不一定！', 'title', 'pending'], ['S02', '甲款 65 瓦，乙款 125 瓦，差了快一倍。', 'table', 'pending']]);
@@ -174,10 +174,30 @@ test('AI 切分鏡：旁白照原文、不漏句，切好就有版面，採用�
   assert.equal(j.state, 'done', j.error); p = await op(f, { op: 'applyJob', jobId: j.id }); assert.equal(p.shots.length, 2); assert.equal((await readdir(join(p.path, 'trash'))).length, 1);
   // 長文稿分段處理，加在最後
   const long = Array.from({ length: 60 }, (_, i) => `這是第${'甲乙丙丁戊己庚辛壬癸'[i % 10]}段的說明文字，內容比較長一點，用來測試分段處理的結果。`).join('\n'), S = sentencesOf(long), parts = partsFor(S); assert.ok(parts.length > 1);
-  j = await job(f, { kind: 'split', text: long, note: '', replace: false }, parts.map(([a, b]) => ({ chapters: [{ name: '長文', shots: Array.from({ length: b - a }, (_, i) => shot(a + i + 1, a + i + 1, list)) }], skip: [], notes: '' })));
+  j = await job(f, { kind: 'split', text: long, note: '', replace: false }, parts.map(([a, b]) => ({ chapters: [{ name: '長文', shots: Array.from({ length: b - a }, (_, i) => shot(a + i + 1, a + i + 1, list)) }], skip: [], notes: [] })));
   assert.equal(j.state, 'done', j.error); assert.equal(seen.length, parts.length); p = await op(f, { op: 'applyJob', jobId: j.id });
   assert.deepEqual(p.chapters.map((c) => c.name), ['迷思', '耗電', '長文']); assert.equal(p.shots.slice(2).map((s) => s.narration).join('\n'), long);
+  const N = p.shots.slice(2); assert.ok(N.filter((s) => s.layout === 'animation').length >= N.length * 0.7, '只有文字的分鏡太多時改用動畫'); const m = N.find((s) => s.layout === 'animation')!; assert.equal(m.advice!.other!.layout, 'title', '原本的版面留作備選'); assert.ok(m.advice!.idea);
+  assert.notEqual(scriptRules(p).find((r) => r.rule === '使用動畫代替文字解說')!.ok, false);
   await op(f, { op: 'finalize', on: true }); assert.equal((await call('POST', `${P(f)}/job`, { kind: 'split', text, note: '', replace: false })).status, 409, '定稿後不能切分鏡');
+});
+
+test('AI 切分鏡：小標題不唸、可以改成不唸、沒有圖片就不用圖片版面', async () => {
+  const f = (await ok('POST', 'projects', { name: '小標題', type: '專業知識教學' })).folder, shot = (from: number, to: number, o = {}) => { const { id: _, ...x } = plan('', o); return { from, to, cues: [], ...x }; };
+  const text = '一句話總結\n供應鏈會放大波動。這叫長鞭效應。\n遊戲起源\n這個遊戲來自學校。\nweb.mit.edu\n最後放一張照片。';
+  // AI 把小標題切成一個分鏡，也把另一個小標題併進旁白
+  const j = await job(f, { kind: 'split', text, note: '', replace: false }, [{ chapters: [{ name: '總結', shots: [shot(1, 1), shot(2, 3)] }, { name: '起源', shots: [shot(4, 5, { cues: [6], layout: 'image', idea: '學校的照片', lines: ['學校'] }), shot(7, 7, { layout: 'image', idea: '照片' })] }], skip: [], notes: [] }]);
+  assert.equal(j.state, 'done', j.error); const r = j.result as any, L = r.chapters.flatMap((c: any) => c.shots); assert.deepEqual(r.skipped, ['一句話總結', '遊戲起源']);
+  assert.deepEqual(L.map((x: any) => [x.narration, x.layout]), [['供應鏈會放大波動。這叫長鞭效應。', 'animation'], ['這個遊戲來自學校。', 'animation'], ['最後放一張照片。', 'image']]); assert.equal(L[1].advice.other.layout, 'image');
+  await deny(f, { op: 'applyJob', jobId: j.id, mute: ['0-0', '0-1', '1-0', '2-0'] }, /所有句子都設成不唸/);
+  const p = await op(f, { op: 'applyJob', jobId: j.id, mute: ['0-1', '1-0'] }); assert.deepEqual(p.shots.map((s) => s.narration), ['供應鏈會放大波動。', '最後放一張照片。']); assert.deepEqual(p.chapters.map((c) => c.name), ['總結', '起源']);
+});
+
+test('AI 設計分鏡：文字版面接連出現時改用動畫，使用者指定文字就照做', async () => {
+  let p = await ok('POST', 'projects', { name: '文字比例', type: '專業知識教學' }); const f = p.folder; p = await op(f, { op: 'pasteScript', text: '第一段。\n第二段。\n第三段。\n第四段。' }); const ids = p.shots.map((s) => s.id), L = ids.map((id) => plan(id, { layout: 'list', summary: '角色', lines: ['甲', '乙'], idea: '貨物由甲送到乙' }));
+  let j = await job(f, { kind: 'plan', ids, note: '' }, [{ shots: L }]); assert.equal(j.state, 'done', j.error); assert.deepEqual((j.result as any).plans.map((x: any) => x.layout), ['animation', 'animation', 'animation', 'list']); assert.equal((j.result as any).plans[0].advice.other.layout, 'list');
+  j = await job(f, { kind: 'plan', ids, note: '請用文字列表' }, [{ shots: L }]); assert.deepEqual((j.result as any).plans.map((x: any) => x.layout), ['list', 'list', 'list', 'list']);
+  p = await op(f, { op: 'applyJob', jobId: j.id }); const r = scriptRules(p).find((x) => x.rule === '使用動畫代替文字解說')!; assert.equal(r.ok, false); assert.deepEqual(r.ids, ids.slice(1)); assert.match(r.text, /4 個分鏡中有 4 個只用文字/);
 });
 
 test('舊專案：分鏡換成新格式，做好的動畫與審核狀態都保留，原檔有備份', async () => {

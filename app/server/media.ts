@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { approveBlockers } from '../shared/rules.ts';
 import { readingsIn } from '../shared/readings.ts';
-import { checkMarks, cuesOf, voiceFor } from '../shared/timing.ts';
+import { checkMarks, cuesOf } from '../shared/timing.ts';
+import { voiceFor, voiceProblem, voicesOf } from '../shared/voices.ts';
 import type { ChangeOrder, MediaTask, Project, Settings, Shot, TaskItem, TaskKind, VoiceTake } from '../shared/types.ts';
 import { type Ai, AiError } from './ai.ts';
 import { inspect } from './proof.ts';
@@ -107,7 +108,8 @@ export class Media {
     if (!p.finalized) throw new AppError('講稿還沒定稿', 409);
     let local = false, cloud = false;
     for (const s of shots) {
-      const v = voiceFor(p, s, this.settings());
+      const v = voiceFor(p, s, this.settings()), bad = voiceProblem(p, s, this.settings(), voicesOf(SPEAKERS, this.azure.state.voices));
+      if (bad) throw new AppError(`${s.id} 不能產生人聲：${bad}。請到「設定 → 角色」修改，再回到專案按「套用最新設定」`, 409);
       if (v.source === 'record') throw new AppError(`${s.id} 的人聲來源是「自己錄音」，請使用錄音按鈕`, 409);
       if (v.source === 'cloud') { if (!isVoice(v.speaker)) throw new AppError(`${s.id} 還沒選擇 Azure 的音色`, 409); cloud = true; continue; }
       local = true;

@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { SCHEMA } from '../shared/types.ts';
 import type { Character, Library, LibraryKind, Settings, Style } from '../shared/types.ts';
 import { castVoice, defaultVoice } from '../shared/voices.ts';
-import { POWERSHELL, projectsHome, ROOT } from './place.ts';
+import { isOldHome, overlap, POWERSHELL, projectsHome, ROOT } from './place.ts';
 import { AppError, inside, readJson, toTrash, writeJson } from './files.ts';
 
 const exec = promisify(execFile);
@@ -42,7 +42,8 @@ export class LibraryStore {
   dir: string;
   settings!: Settings;
   library!: Library;
-  constructor(dir: string) { this.dir = dir; }
+  #videos: () => Promise<string>;
+  constructor(dir: string, videos = videosFolder) { this.dir = dir; this.#videos = videos; }
   get filesDir() { return join(this.dir, 'files'); }
 
   async load() {
@@ -50,13 +51,20 @@ export class LibraryStore {
     if ((s?.schema ?? 0) > SCHEMA) throw new AppError('設定檔由較新版的導演台建立，請更新程式後再開啟', 409);
     const def: Settings = { schema: SCHEMA, projectsRoot: '', reviewer: '', ollamaUrl: 'http://127.0.0.1:11434', ai: { provider: 'claude-api', model: 'claude-opus-5-6', effort: 'medium' }, tasks: {}, voice: defaultVoice(), azureRegion: '', modelsRoot: '' };
     this.settings = { ...def, ...s };
-    if (!this.settings.projectsRoot) this.settings.projectsRoot = projectsHome(await videosFolder());
+    // 早期版本的位置裡沒有專案時，改成直接放在「影片」資料夾；原本的資料夾不刪除
+    const was = this.settings.projectsRoot;
+    if (!was || (!this.settings.home && isOldHome(was))) {
+      const videos = await this.#videos(), to = projectsHome(videos, was);
+      this.settings.projectsRoot = overlap(to, this.settings.modelsRoot || join(this.dir, 'models')) ? was || join(videos, '導演台專案') : to;
+    }
+    this.settings.home = 1;
     // 舊設定可能指定已經移除的月租連線，改回 API KEY
     const S = this.settings, ok = (c?: { provider: string }) => c?.provider === 'claude-api' || c?.provider === 'ollama';
     if (!ok(S.ai)) S.ai = def.ai;
     S.tasks = Object.fromEntries(Object.entries(S.tasks).filter(([, c]) => ok(c)));
     this.library = { ...seed(), ...l };
     const old = !!l && !l.voices; if (old) await this.#taiwan(!!s);
+    if (s && was && was !== this.settings.projectsRoot) await this.saveSettings();
     if ((await this.#bundledFont()) || !l || old) await this.saveLibrary();
   }
   /** 舊設定的預設人聲與角色聲音換成 BreezyVoice，先各留一份備份。只做一次，之後自己改選的聲音不會被換回來；自己錄音、性別無法判斷的角色不動 */

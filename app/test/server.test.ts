@@ -290,6 +290,9 @@ test('刪除專案：移到資源回收筒，同名的新專案不會看到舊�
   // 損壞的專案也能刪除；不是專案的資料夾不能刪除
   await writeFile(join(again.path, 'project.json'), '{壞掉'); await ok('DELETE', P(again.folder)); assert.ok(!(await names()).includes(again.folder));
   const root = join(p.path, '..'); await mkdir(join(root, '我的照片')); assert.equal((await del('我的照片')).status, 404); await stat(join(root, '我的照片'));
+  // 別的軟體的專案檔：不列出、不能刪除，內容不變
+  for (const [f, text] of [['別的軟體', '{"schema":1,"type":"video"}'], ['別的軟體2', '不是 JSON'], ['.gallery', '{}'], ['結尾有點.a', '[]']]) { await mkdir(join(root, f)); await writeFile(join(root, f, 'project.json'), text); assert.equal((await del(f)).status, 404, f); assert.equal(await readFile(join(root, f, 'project.json'), 'utf8'), text); }
+  assert.ok(!(await names()).some((x) => /別的軟體|gallery|結尾/.test(x)));
   assert.equal((await call('DELETE', `projects/${encodeURIComponent('..\\data')}`)).status, 400); assert.equal((await call('DELETE', 'projects')).status, 404);
 });
 

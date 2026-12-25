@@ -285,6 +285,8 @@ export type AiTask = 'script' | 'storyboard' | 'review' | 'animation';
 export interface Settings {
   schema: number;
   projectsRoot: string;
+  /** 1 表示已經檢查過早期版本的專案位置，之後不再自動更換 */
+  home?: 1;
   reviewer: string;
   ollamaUrl: string;
   ai: AiChoice;

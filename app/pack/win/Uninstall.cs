@@ -49,7 +49,7 @@ class Plan {
       P.Projects.Add(p); P.ProjectBytes += Disk.Size(p); string root = Path.GetDirectoryName(p); if (!P.Roots.Contains(root)) P.Roots.Add(root);
     }
     string now = Str(s, "projectsRoot"); if (SafeDir(now) && !P.Roots.Contains(now.TrimEnd('\\'))) P.Roots.Add(now.TrimEnd('\\'));
-    foreach (string r in P.Roots) try { foreach (string d in Directory.GetDirectories(r)) if (File.Exists(Path.Combine(d, "project.json")) && !P.Projects.Contains(d)) P.Others++; } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    foreach (string r in P.Roots) try { foreach (string d in Directory.GetDirectories(r)) if (File.Exists(Path.Combine(d, "project.json")) && File.Exists(Path.Combine(d, "script.json")) && !P.Projects.Contains(d)) P.Others++; } catch (IOException) { } catch (UnauthorizedAccessException) { }
 
     // 模型：只列導演台下載的檔案，使用者指定的資料夾不列入
     object m = Json(Path.Combine(data, "models.json")); IDictionary<string, object> list = Get(m, "models") as IDictionary<string, object>;

@@ -10,6 +10,7 @@ import { Ai } from '../server/ai.ts';
 import { findBrowser } from '../server/browser.ts';
 import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
+import { LibraryStore } from '../server/library.ts';
 import { NAMES, projectsHome } from '../server/place.ts';
 import type { AppState, Job, Op, Project } from '../shared/types.ts';
 
@@ -46,8 +47,14 @@ test('沒有月租連線，舊設定改回 API KEY', async () => {
 
 test('更新後沿用原本的設定、金鑰與專案位置', async () => {
   assert.deepEqual(NAMES, { data: 'DirectorDeskStudent', keys: 'DirectorDeskStudent' });
-  const v = join(dir, '影片'), old = join(v, '導演台學員版專案'); assert.equal(projectsHome(v), join(v, '導演台專案'));
-  await mkdir(old, { recursive: true }); assert.equal(projectsHome(v), old, '沒有存過設定時，也要找得到舊資料夾的專案');
+  const v = join(dir, '影片'), old = join(v, '導演台學員版專案'); assert.equal(projectsHome(v), v);
+  await mkdir(join(old, '不是專案'), { recursive: true }); assert.equal(projectsHome(v), v, '舊資料夾裡沒有專案時直接用影片資料夾'); assert.equal(projectsHome(v, old), v); assert.equal(projectsHome(v, join(dir, '自選')), join(dir, '自選')); assert.equal(projectsHome(v, join(dir, '別處/導演台專案')), join(dir, '別處/導演台專案'), '自己指定在別處的同名資料夾不動');
+  // 存過的設定：換過去之後，自己再選回舊資料夾就不再更動；舊資料夾要留著
+  const d = join(dir, '位置'), J = async () => JSON.parse(await readFile(join(d, 'settings.json'), 'utf8')), put = (o: object) => writeFile(join(d, 'settings.json'), JSON.stringify({ schema: 1, reviewer: '甲', ...o })), open = async () => { const l = new LibraryStore(d, async () => v); await l.load(); return l; };
+  await mkdir(d); await put({ projectsRoot: old }); const l = await open(); assert.equal(l.settings.projectsRoot, v); assert.deepEqual([(await J()).projectsRoot, (await J()).reviewer], [v, '甲']); assert.ok((await stat(join(old, '不是專案'))).isDirectory());
+  l.settings.projectsRoot = old; await l.saveSettings(); assert.equal((await open()).settings.projectsRoot, old);
+  await put({ projectsRoot: old, modelsRoot: join(v, '模型') }); assert.equal((await open()).settings.projectsRoot, old, '影片資料夾裡有模型時不換，避免專案和模型放在一起');
+  await mkdir(join(old, '甲')); await writeFile(join(old, '甲/project.json'), '{}'); assert.equal(projectsHome(v), old, '還有專案時，更新後要找得到'); await put({ projectsRoot: old }); assert.equal((await open()).settings.projectsRoot, old);
 });
 
 test('附上預設字體、授權清單與專案登記', async () => {

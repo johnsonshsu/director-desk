@@ -37,7 +37,7 @@ interface ProofFile { schema: number; orders: ChangeOrder[]; checks: Record<stri
 interface VersionData { file: ProjectFile; script: ScriptFile; board: BoardFile; snapshot: Snapshot; mixes: Record<string, Mix>; proof: ProofFile }
 interface VersionFile { schema: number; id: string; name: string; note: string; at: string; auto: boolean; data: VersionData }
 /** 範本要套用的內容，已對應到這台電腦的素材庫 */
-const used = (code: string) => new AppError(`專案代號「${code}」已經使用過，請換一個`, 409);
+const used = (code: string) => new AppError(`專案代號「${code}」已經使用過，或這個位置已有同名的資料夾，請換一個`, 409);
 const randomCode = () => Array.from({ length: 10 }, () => String.fromCharCode(97 + randomInt(26))).join('');
 export interface TemplateSet { style?: Style; fonts?: FontSet; characters?: Character[]; castOf?: Record<string, string>; noCharacters?: boolean; bounds?: Bounds; components?: (Component & { code: string })[]; chapters?: string[]; shots?: (Omit<SkeletonShot, 'sfx' | 'music' | 'idea'> & Pick<Shot, 'visualType' | 'advice'> & { sfx: AudioPick | null; music: AudioPick | null; component?: string })[] }
 
@@ -91,9 +91,18 @@ export class ProjectStore {
     return inside(this.root, folder);
   }
 
+  /** 是不是導演台的專案。專案和使用者的其他資料夾放在一起，別的軟體也可能有 project.json，不能列出或刪除 */
+  async #ours(dir: string) {
+    const has = (f: string) => stat(join(dir, f)).then((s) => s.isFile(), () => false);
+    if (!(await has('project.json'))) return false;
+    if (await has('script.json') || await has('storyboard.json')) return true;
+    return readJson<ProjectFile>(join(dir, 'project.json')).then((f) => !!f && f.schema >= 1 && Object.hasOwn(PROJECT_TYPES, String(f.type)), () => false);
+  }
+
   async list(): Promise<ProjectSummary[]> {
     const entries = await readdir(this.root, { withFileTypes: true }).catch(() => []);
     const all = await Promise.all(entries.filter((e) => e.isDirectory()).map(async (e): Promise<ProjectSummary | null> => {
+      if (!(await this.#ours(join(this.root, e.name)))) return null;
       try {
         const x = await this.#read(e.name);
         if (!x) return null;
@@ -142,7 +151,7 @@ export class ProjectStore {
   /** 整個專案移到資源回收筒。登記資料保留，從資源回收筒還原後可以直接繼續使用 */
   remove = (folder: string, recycle: (dir: string) => Promise<Recycled>) => this.#lock(folder, async () => {
     const dir = this.dir(folder), at = await lstat(dir).catch(() => null);
-    if (!at?.isDirectory() || !(await stat(join(dir, 'project.json')).catch(() => null))) throw new AppError('找不到這個專案', 404);
+    if (!at?.isDirectory() || !(await this.#ours(dir))) throw new AppError('找不到這個專案', 404);
     // 先試著改名：有檔案正在使用時整個不動，避免只刪掉一部分
     const probe = `${dir}~`; try { await rename(dir, probe); await rename(probe, dir); } catch { throw new AppError('專案裡有檔案正在使用。請關閉正在播放的影片，或開著這個資料夾的程式，再試一次', 409); }
     const r = await recycle(dir);

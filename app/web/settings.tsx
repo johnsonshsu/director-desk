@@ -45,7 +45,7 @@ function General() {
     <Head title="一般" />
     <div className="stack lg" style={{ maxWidth: 760 }}>
       <form className="panel stack" onSubmit={(e) => { e.preventDefault(); void save({ projectsRoot: root }); }}>
-        <Field label="專案預設資料夾" hint="新專案都建立在這裡，每個專案一個資料夾；首頁也只列出這裡的專案。更換後，原位置的專案不會搬移，也不會刪除；要在新位置繼續使用，請自行把專案資料夾搬過去。"><input type="text" value={root} onChange={(e) => setRoot(e.target.value)} /></Field>
+        <Field label="專案預設資料夾" hint="新專案都建立在這裡，每個專案一個資料夾；首頁也只列出這裡的專案。資料夾裡的其他檔案不會列出，也不會更動。更換後，原位置的專案不會搬移，也不會刪除；要在新位置繼續使用，請自行把專案資料夾搬過去。"><input type="text" value={root} onChange={(e) => setRoot(e.target.value)} /></Field>
         {state.rootWarning && <div className="note small">{state.rootWarning}</div>}
         <button className="btn" style={{ justifySelf: 'start' }} disabled={root.trim() === state.settings.projectsRoot}>更換位置</button>
       </form>

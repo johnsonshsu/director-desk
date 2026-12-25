@@ -15,7 +15,7 @@ import { Ai, type Picture } from './ai.ts';
 import { Azure, isVoice } from './azure.ts';
 import { findBrowser, launch } from './browser.ts';
 import { Credentials } from './credentials.ts';
-import { EXPLORER, NAMES, PROGRAM, ROOT } from './place.ts';
+import { EXPLORER, NAMES, overlap, PROGRAM, ROOT } from './place.ts';
 import { AppError, inside, readJson, safeName, stamp, writeJson } from './files.ts';
 import { grab } from './frames.ts';
 import { missingChars } from './glyphs.ts';
@@ -87,14 +87,13 @@ export async function start(o: Options) {
   };
 
   const inProgram = (dir: string) => `${resolve(dir)}\\`.toLowerCase().startsWith(`${PROGRAM}\\`.toLowerCase());
-  /** 專案與模型分開存放：刪除或搬移專案時不會影響共用的模型 */
-  const overlap = (a: string, b: string) => { const x = `${resolve(a)}\\`.toLowerCase(), y = `${resolve(b)}\\`.toLowerCase(); return x.startsWith(y) || y.startsWith(x); };
   async function saveSettings(patch: Partial<Settings>) {
     const s = structuredClone(lib.settings);
     if (patch.projectsRoot !== undefined) {
       const dir = patch.projectsRoot.trim();
       if (!isAbsolute(dir)) throw new AppError('請輸入完整路徑，例如 D:\\影片專案');
       if (inProgram(dir)) throw new AppError('專案不能放在程式資料夾內');
+      // 專案與模型分開存放：刪除或搬移專案時不會影響共用的模型
       if (overlap(dir, patch.modelsRoot?.trim() || models.root)) throw new AppError('專案與模型要放在不同的資料夾，其中一個也不能放在另一個裡面');
       s.projectsRoot = resolve(dir);
       const at = await stat(s.projectsRoot).catch(() => null);

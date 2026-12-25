@@ -97,6 +97,10 @@ test('拒絕有問題的範本檔', async () => {
   // 第 1 版範本：畫面類型換成版面，動態細節併入說明
   const v1 = cleanTemplate({ ...base, structure: { chapters: ['一'], shots: [{ chapter: 0, visualType: 'animation', summary: '光', motion: { subject: '藍光', from: '左', to: '右', how: '移動' } }, { chapter: 0, visualType: 'image', summary: '圖', motion: {} }] } }, new Map()).t.structure!.shots;
   assert.deepEqual(v1.map((s) => [s.layout, s.summary, s.note]), [['animation', '光', '主體：藍光\n從哪裡：左\n到哪裡：右\n如何動：移動'], ['image', '圖', '']]);
+  // 角色造型：認得的選項保留，不認得的不採用
+  const looks = (x: object) => { const w = who(''), c = w.characters[0]; return cleanTemplate({ ...base, characters: [{ ...c, look: { ...c.look, ...x }, expressions: [{ name: '平常', base: '平常' }] }] }, new Map()).t.characters![0].look; };
+  assert.deepEqual(looks({ style: 'bun', wear: 'hoodie', glasses: 'round', lash: true }), { skin: '#ffffff', hair: '#000000', coat: '#000000', shirt: '#000000', long: false, style: 'bun', wear: 'hoodie', glasses: 'round', lash: true });
+  assert.deepEqual(looks({ style: 'toString', wear: 3, glasses: '"><script>', lash: 'x' }), { skin: '#ffffff', hair: '#000000', coat: '#000000', shirt: '#000000', long: false });
   // 多餘的欄位與檔案不會留下
   const extra = Buffer.from('ID3'), { t, files } = cleanTemplate({ ...base, apiKey: 'sk-1', script: '講稿', audio: [{ id: 'a', kind: 'music', name: 'a', sourceUrl: 'javascript:alert(1)' }] }, new Map([[`files/${sha(extra)}.mp3`, extra]]));
   assert.ok(!/sk-1|講稿|javascript/.test(JSON.stringify(t))); assert.equal(files.size, 0);

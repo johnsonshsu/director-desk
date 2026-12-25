@@ -1,33 +1,15 @@
 // 角色與分鏡預覽
 import { type ReactNode, useMemo } from 'react';
 import { isPage, layoutName, pageOf } from '../shared/page.ts';
+import { figure } from '../stage/figure.js';
 import { type Box, castSpots, drawPage, MOVIE, PHOTO, wrap } from '../stage/page.js';
 import type { Character, Expression, FontSet, Palette, Shot } from '../shared/types.ts';
 
-const INK = '#2a2322';
-function Face({ e }: { e: string }) {
-  const brow = (l: number[], r: number[]) => <path d={`M-22 ${l[0]}L-9 ${l[1]}M9 ${r[0]}L22 ${r[1]}`} stroke={INK} strokeWidth="3" strokeLinecap="round" fill="none" />;
-  const eyes = (r: number, dx = 0, dy = 0) => <><circle cx={-15 + dx} cy={-1 + dy} r={r} fill={INK} /><circle cx={15 + dx} cy={-1 + dy} r={r} fill={INK} /></>;
-  const mouth = (d: string, fill = 'none') => <path d={d} fill={fill} stroke={INK} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />;
-  switch (e) {
-    case '微笑': return <>{brow([-13, -15], [-15, -13])}<path d="M-20 0Q-15 -7 -10 0M10 0Q15 -7 20 0" stroke={INK} strokeWidth="3.2" strokeLinecap="round" fill="none" />{mouth('M-12 13Q0 26 12 13Z', '#fff')}</>;
-    case '驚訝': return <>{brow([-19, -21], [-21, -19])}{eyes(5.4)}<ellipse cx="0" cy="19" rx="6" ry="8" fill={INK} /></>;
-    case '思考': return <>{brow([-13, -17], [-19, -16])}{eyes(4, 4, -4)}{mouth('M-4 18Q3 14 10 17')}</>;
-    case '嚴肅': return <>{brow([-15, -10], [-10, -15])}{eyes(3.6)}{mouth('M-9 18L9 18')}</>;
-    default: return <>{brow([-13, -14], [-14, -13])}{eyes(4)}{mouth('M-8 16Q0 20 8 16')}</>;
-  }
-}
-/** 有匯入圖片就用圖片，否則用內建的向量角色 */
+/** 有匯入圖片就用圖片，否則用內建的向量角色（和成片使用同一份畫法） */
 export function Figure({ c, expr, src }: { c: Character; expr?: Expression; src: (f: string) => string }) {
-  const e = expr ?? c.expressions[0], k = c.look;
+  const e = expr ?? c.expressions[0];
   if (e?.image) return <image href={src(e.image)} x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet" />;
-  return <>
-    {k.long && <path d="M-42 -6C-46 -58 46 -58 42 -6L44 40Q0 52 -44 40Z" fill={k.hair} />}
-    <path d="M-70 122C-70 70 -40 58 0 58C40 58 70 70 70 122Z" fill={k.coat} /><path d="M-17 58L0 84L17 58L12 46H-12Z" fill={k.shirt} />
-    <rect x="-11" y="30" width="22" height="26" rx="9" fill={k.skin} /><ellipse cx="0" cy="0" rx="37" ry="41" fill={k.skin} />
-    <path d={k.long ? 'M-39 -8C-38 -52 38 -52 39 -8C24 -14 12 -26 4 -32C-6 -20 -22 -12 -39 -8Z' : 'M-40 -6C-46 -52 -8 -58 6 -50C34 -54 44 -28 39 -6C34 -18 28 -24 20 -27C4 -18 -20 -20 -30 -25C-36 -18 -38 -12 -40 -6Z'} fill={k.hair} />
-    <g transform="translate(0 4)"><Face e={e?.base ?? '平常'} /></g>
-  </>;
+  return <g dangerouslySetInnerHTML={{ __html: figure(c.look, e?.base ?? '平常') }} />;
 }
 export const Portrait = ({ c, expr, src }: { c: Character; expr: Expression; src: (f: string) => string }) => <svg className="pic" viewBox="-90 -70 180 190" role="img" aria-label={`${c.name}：${expr.name}`}><Figure c={c} expr={expr} src={src} /></svg>;
 

@@ -56,7 +56,7 @@ const systemOf = (part: boolean, local: boolean) => `你是動畫工程師，為
 - 動作的結束時間不可超過 ctx.dur - 400。
 - ctx.palette：main light deep paper accent ink good bad。只用這些顏色（可加透明度）。
 - ctx.kit：clamp lerp ease easeInOut seg(ms,start,end) esc textWidth(文字,字級) text(文字,x,y,{size,weight,fill,anchor,font,opacity}) person(名字,表情,x,y,scale) check(x,y,size,color,progress)。
-- 文字一律用 kit.text，font 為 title、body 或 number；角色只能用 kit.person 畫，(x, y) 是臉部中心，scale 1 時臉寬約 74，身體下緣在 y + 122 * scale。
+- 文字一律用 kit.text，font 為 title、body 或 number；角色只能用 kit.person 畫，(x, y) 是臉部中心，scale 1 時臉寬約 74，頭頂最高在 y - 68 * scale，身體下緣在 y + 122 * scale。
 
 畫面要求：
 - 依「主題」、「說明與素材」與「呈現方式」設計動畫；使用者在說明中指定的動作要照著做。

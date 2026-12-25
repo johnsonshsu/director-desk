@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { castProblem, castVoice, GENDERS, voiceClash, type VoiceInfo, voiceName, voicesOf } from '../shared/voices.ts';
 import { effortName, effortOf } from '../shared/rules.ts';
-import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, Gender, LibraryKind, Palette, ProviderId, Style } from '../shared/types.ts';
+import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, Gender, Glasses, HairStyle, LibraryKind, Look, Palette, ProviderId, Style, Wear } from '../shared/types.ts';
+import { fullLook, GLASSES, HAIRS, WEARS } from '../stage/figure.js';
 import { api, libFile, useApp, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, StyleSample } from './figure.tsx';
 import { STATE_NAMES } from './main.tsx';
@@ -76,11 +77,14 @@ export function CastVoice({ c, voices }: { c: Character; voices: VoiceInfo[] }) 
   const bad = castProblem(c, voices);
   return <span className="small">{c.gender ? GENDERS[c.gender] : '性別未指定'}・聲音：{c.voice ? voiceName(c.voice, voices) : '未指定'}{bad && <span className="warn">　{bad}</span>}</span>;
 }
+/** 新增角色時，選了性別就先換成相稱的造型；自己改過造型後不再更換 */
+const TYPICAL: Record<'male' | 'female', Partial<Look>> = { male: { style: 'short', long: false, wear: 'suit', glasses: undefined, lash: false }, female: { style: 'bob', long: true, wear: 'cardigan', glasses: undefined, lash: true } };
+const options = (all: Record<string, string>) => Object.entries(all).map(([v, t]) => <option key={v} value={v}>{t}</option>);
 function CharacterDialog({ value, save, onClose }: { value: Character; save(c: Character): Promise<unknown>; onClose(): void }) {
-  const { state, attempt } = useApp(), [c, setC] = useState(value), [bad, setBad] = useState(''), voices = voicesOf(state.models.speakers, state.cloud.voices), [note, setNote] = useState(() => (value.voice ? voiceClash(value, value.voice, voices) : ''));
+  const { state, attempt } = useApp(), [c, setC] = useState(value), [bad, setBad] = useState(''), [styled, setStyled] = useState(!!value.name), voices = voicesOf(state.models.speakers, state.cloud.voices), [note, setNote] = useState(() => (value.voice ? voiceClash(value, value.voice, voices) : ''));
   /** 還沒有聲音，或換性別後聲音不相符時，自動選用相符的預設聲音 */
-  const pickGender = (gender: Gender) => { const clash = voiceClash({ name: c.name.trim() || '這個角色', gender }, c.voice, voices); const next = clash || !c.voice ? castVoice(gender) : c.voice; setC({ ...c, gender, voice: next }); setNote(clash && `${clash}，已改用「${voiceName(next!, voices)}」`); setBad(''); };
-  const set = (v: Partial<Character>) => setC({ ...c, ...v }), look = (v: Partial<Character['look']>) => set({ look: { ...c.look, ...v } }), expr = (i: number, v: object) => set({ expressions: c.expressions.map((e, k) => (k === i ? { ...e, ...v } : e)) });
+  const pickGender = (gender: Gender) => { const clash = voiceClash({ name: c.name.trim() || '這個角色', gender }, c.voice, voices); const next = clash || !c.voice ? castVoice(gender) : c.voice; setC({ ...c, gender, voice: next, ...(!styled && gender !== 'any' && { look: { ...c.look, ...TYPICAL[gender] } }) }); setNote(clash && `${clash}，已改用「${voiceName(next!, voices)}」`); setBad(''); };
+  const set = (v: Partial<Character>) => setC({ ...c, ...v }), k = fullLook(c.look), look = (v: Partial<Look>) => { setStyled(true); set({ look: { ...k, ...v } }); }, expr = (i: number, v: object) => set({ expressions: c.expressions.map((e, k) => (k === i ? { ...e, ...v } : e)) });
   return (
     <Dialog wide title={value.name ? `修改角色：${value.name}` : '新增角色'} submit="儲存" onClose={onClose} onSubmit={async () => {
       const n = c.expressions.map((e) => e.name.trim());
@@ -93,7 +97,9 @@ function CharacterDialog({ value, save, onClose }: { value: Character; save(c: C
         <Field label="聲音來源" hint={note ? <span className={c.voice && !voiceClash(c, c.voice, voices) ? 'warn' : 'err'} role="status">{note}</span> : !c.gender ? '請先選擇性別，才會列出相符的聲音。' : c.voice?.source === 'record' ? '自己錄音時，請由聲音符合這個角色的人錄製。' : '只列出和性別相符的聲音。這個角色說話的分鏡，會用這個聲音唸旁白。'}><VoiceSelect gender={c.gender ?? 'any'} value={c.voice} onChange={(voice) => { set({ voice }); setNote(''); setBad(''); }} /></Field></div>
       <Field label="外觀與個性描述"><textarea rows={2} value={c.desc} onChange={(e) => set({ desc: e.target.value })} /></Field>
       <Field label="禁止事項"><input type="text" placeholder="例：不可更換外套顏色" value={c.forbid} onChange={(e) => set({ forbid: e.target.value })} /></Field>
-      <fieldset><legend>內建造型的顏色（有匯入圖片的表情不使用）</legend><div className="row" style={{ gap: 16 }}>{([['skin', '膚色'], ['hair', '頭髮'], ['coat', '外套'], ['shirt', '內搭']] as const).map(([k, t]) => <label key={k} className="row small"><input type="color" value={c.look[k]} onChange={(e) => look({ [k]: e.target.value })} />{t}</label>)}<label className="check"><input type="checkbox" checked={c.look.long} onChange={(e) => look({ long: e.target.checked })} />長髮</label></div></fieldset>
+      <fieldset><legend>內建造型（有匯入圖片的表情不使用）</legend><div className="looks"><Portrait c={c} expr={{ name: '預覽', base: '平常' }} src={libFile} /><div className="stack">
+        <div className="cols c3"><Field label="髮型"><select value={k.style} onChange={(e) => { const style = e.target.value as HairStyle; look({ style, long: style === 'bob' || style === 'long' }); }}>{options(HAIRS)}</select></Field><Field label="服裝"><select value={k.wear} onChange={(e) => look({ wear: e.target.value as Wear })}>{options(WEARS)}</select></Field><Field label="眼鏡"><select value={k.glasses ?? ''} onChange={(e) => look({ glasses: (e.target.value || undefined) as Glasses | undefined })}><option value="">不戴</option>{options(GLASSES)}</select></Field></div>
+        <div className="row" style={{ gap: 16 }}>{([['skin', '膚色'], ['hair', '頭髮'], ['coat', '上衣或外套'], ['shirt', '內搭或配色']] as const).map(([n, t]) => <label key={n} className="row small"><input type="color" value={c.look[n]} onChange={(e) => look({ [n]: e.target.value })} />{t}</label>)}<label className="check"><input type="checkbox" checked={k.lash} onChange={(e) => look({ lash: e.target.checked })} />睫毛</label></div></div></div></fieldset>
       <fieldset><legend>表情</legend><div className="exp" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))' }}>{c.expressions.map((e, i) => (
         <div key={i} className="stack sm"><Portrait c={c} expr={e} src={libFile} />
           <input type="text" aria-label="表情名稱" value={e.name} onChange={(x) => expr(i, { name: x.target.value })} />

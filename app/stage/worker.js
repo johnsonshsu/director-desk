@@ -10,25 +10,7 @@
   set(crypto, 'getRandomValues', ban('crypto.getRandomValues')); set(crypto, 'randomUUID', ban('crypto.randomUUID'));
 
   /* ---------- 動畫元件：所有分鏡共用，角色只有這一份，因此不會變樣 ---------- */
-  /*__PAGE__*/ // 由 server/stage.ts 放入 page.js：共用的計算與版面排版
-  function face(expr) {
-    const ink = '#2a2322';
-    const brow = (l, r) => `<path d="M-22 ${l[0]}L-9 ${l[1]}M9 ${r[0]}L22 ${r[1]}" stroke="${ink}" stroke-width="3" stroke-linecap="round" fill="none"/>`;
-    const eyes = (r, dx = 0, dy = 0) => `<circle cx="${-15 + dx}" cy="${-1 + dy}" r="${r}" fill="${ink}"/><circle cx="${15 + dx}" cy="${-1 + dy}" r="${r}" fill="${ink}"/>`;
-    const mouth = (d, fill = 'none') => `<path d="${d}" fill="${fill}" stroke="${ink}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
-    switch (expr) {
-      case '微笑': return brow([-13, -15], [-15, -13]) + `<path d="M-20 0Q-15 -7 -10 0M10 0Q15 -7 20 0" stroke="${ink}" stroke-width="3.2" stroke-linecap="round" fill="none"/>` + mouth('M-12 13Q0 26 12 13Z', '#fff');
-      case '驚訝': return brow([-19, -21], [-21, -19]) + eyes(5.4) + `<ellipse cx="0" cy="19" rx="6" ry="8" fill="${ink}"/>`;
-      case '思考': return brow([-13, -17], [-19, -16]) + eyes(4, 4, -4) + mouth('M-4 18Q3 14 10 17');
-      case '嚴肅': return brow([-15, -10], [-10, -15]) + eyes(3.6) + mouth('M-9 18L9 18');
-      default: return brow([-13, -14], [-14, -13]) + eyes(4) + mouth('M-8 16Q0 20 8 16');
-    }
-  }
-  function figure(k, expr) {
-    const back = k.long ? `<path d="M-42 -6C-46 -58 46 -58 42 -6L44 40Q0 52 -44 40Z" fill="${k.hair}"/>` : '';
-    const fringe = `<path d="${k.long ? 'M-39 -8C-38 -52 38 -52 39 -8C24 -14 12 -26 4 -32C-6 -20 -22 -12 -39 -8Z' : 'M-40 -6C-46 -52 -8 -58 6 -50C34 -54 44 -28 39 -6C34 -18 28 -24 20 -27C4 -18 -20 -20 -30 -25C-36 -18 -38 -12 -40 -6Z'}" fill="${k.hair}"/>`;
-    return `${back}<path d="M-70 122C-70 70 -40 58 0 58C40 58 70 70 70 122Z" fill="${k.coat}"/><path d="M-17 58L0 84L17 58L12 46H-12Z" fill="${k.shirt}"/><rect x="-11" y="30" width="22" height="26" rx="9" fill="${k.skin}"/><ellipse cx="0" cy="0" rx="37" ry="41" fill="${k.skin}"/>${fringe}<g transform="translate(0 4)">${face(expr)}</g>`;
-  }
+  /*__PAGE__*/ // 由 server/stage.ts 放入 page.js（共用的計算與版面排版）與 figure.js（角色）
   /* 現成元件：小模型不擅長自己算座標與配色，用這些組合就有一致、看得清楚的畫面 */
   /** 圖示都畫在 100x100 的範圍內，中心在 (0, 0)；c 是主色，w 是底色 */
   const ICONS = {

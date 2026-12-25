@@ -5,8 +5,9 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { PROJECT_TYPES } from '../shared/rules.ts';
 import { isLayout, motionLines, oldOf, upgradeShot, visualOf } from '../shared/page.ts';
+import { GLASSES, HAIRS, WEARS } from '../stage/figure.js';
 import { PROJECT_SCHEMA } from '../shared/types.ts';
-import { castVoice, isGender } from '../shared/voices.ts';
+import { castVoice, isGender, lookKey } from '../shared/voices.ts';
 import type { Applied, AudioItem, Character, ExportRequest, Font, FontSet, Motion, ProjectType, Shot, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
 import { isVoice } from './azure.ts';
 import { AppError, inside, now, toTrash, writeAtomic } from './files.ts';
@@ -55,7 +56,8 @@ export function cleanTemplate(input: unknown, files: Files): { t: Template; file
   const character = (v: unknown): Character => {
     const c = obj(v, '角色'), l = obj(c.look, '角色'), k = (n: string) => color(l[n], '角色'), say = voice(c.voice), gender = isGender(c.gender) ? c.gender : undefined, L = arr(c.expressions, '角色表情', 40).map((e) => { const y = obj(e, '角色表情'), image = file(y.image, 'image', '角色圖片'); return { name: need(y.name, '表情名稱', 40), base: str(y.base ?? '平常', '表情', 40), ...(image && { image }) }; });
     if (!L.length) wrong('角色沒有表情');
-    return { id: need(c.id, '角色', 60), name: need(c.name, '角色名稱', 60), role: str(c.role ?? '', '角色'), desc: str(c.desc ?? '', '角色'), forbid: str(c.forbid ?? '', '角色'), look: { skin: k('skin'), hair: k('hair'), coat: k('coat'), shirt: k('shirt'), long: l.long === true }, expressions: L, ...(gender && { gender }), ...(say && { voice: say }) };
+    const pick = (n: string, all: object) => (typeof l[n] === 'string' && Object.hasOwn(all, l[n]) ? { [n]: l[n] } : {});
+    return { id: need(c.id, '角色', 60), name: need(c.name, '角色名稱', 60), role: str(c.role ?? '', '角色'), desc: str(c.desc ?? '', '角色'), forbid: str(c.forbid ?? '', '角色'), look: { skin: k('skin'), hair: k('hair'), coat: k('coat'), shirt: k('shirt'), long: l.long === true, ...pick('style', HAIRS), ...pick('wear', WEARS), ...pick('glasses', GLASSES), ...(typeof l.lash === 'boolean' && { lash: l.lash }) }, expressions: L, ...(gender && { gender }), ...(say && { voice: say }) };
   };
   const sound = (v: unknown): AudioItem => { const a = obj(v, '音檔'), at = file(a.file, 'audio', '音檔'), url = str(a.sourceUrl ?? '', '音檔來源', 2000); return { id: need(a.id, '音檔', 60), kind: a.kind === 'music' || a.kind === 'sfx' ? a.kind : wrong('音檔類型'), name: need(a.name, '音檔名稱', 100), mood: str(a.mood ?? '', '音檔'), seconds: a.seconds >= 0 && a.seconds < 36000 ? Number(a.seconds) : 0, bpm: a.bpm > 0 && a.bpm < 1000 ? Number(a.bpm) : null, file: at ?? '', sourceUrl: /^https?:\/\//i.test(url) ? url : '', license: str(a.license ?? '', '音檔授權') }; };
 
@@ -199,7 +201,7 @@ export class Templates {
       set.characters = []; set.castOf = {};
       for (const c of t.characters) {
         // 圖片以內容比對，因為每台電腦存放的檔名不同；範本沒有指定性別或聲音時不比對，沿用這台電腦的設定
-        const key = (x: Character, img: string[]) => hash([x.role, x.desc, x.forbid, x.look.skin, x.look.hair, x.look.coat, x.look.shirt, x.look.long, c.gender && x.gender, c.voice && [x.voice?.source, x.voice?.speaker], x.expressions.map((e, i) => [e.name, e.base, img[i]])]), want = key(c, c.expressions.map((e) => e.image?.slice(6, 70) ?? ''));
+        const key = (x: Character, img: string[]) => hash([x.role, x.desc, x.forbid, lookKey(x.look), c.gender && x.gender, c.voice && [x.voice?.source, x.voice?.speaker], x.expressions.map((e, i) => [e.name, e.base, img[i]])]), want = key(c, c.expressions.map((e) => e.image?.slice(6, 70) ?? ''));
         let hit: Character | undefined; for (const x of L.characters) if (key(x, await Promise.all(x.expressions.map((e) => sum(e.image)))) === want && (!hit || x.name === c.name)) hit = x;
         if (!hit) { hit = { ...c, voice: c.voice ?? castVoice(c.gender), id: id(), name: fresh(L.characters.map((x) => x.name), c.name), expressions: await Promise.all(c.expressions.map(async (e) => (e.image ? { ...e, image: await put(e.image) } : e))) }; L.characters.push(hit); changed = true; }
         set.castOf[c.id] = hit.id; if (!set.characters.some((x) => x.id === hit!.id)) set.characters.push(structuredClone(hit));

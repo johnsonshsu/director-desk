@@ -124,6 +124,7 @@ dialog { width: min(600px, calc(100vw - 32px)); max-height: 86vh; border: 1px so
 dialog.wide { width: min(960px, calc(100vw - 32px)); }
 dialog h2 { margin-bottom: 14px; } dialog .foot { position: sticky; bottom: -22px; background: var(--panel); padding: 12px 0 4px; margin-bottom: -4px; }
 .drop { outline: 2px dashed #fff; outline-offset: 2px; }
+.looks { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: start; }
 .exp { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; }
 .jobbar { position: sticky; top: 64px; z-index: 5; display: flex; align-items: center; gap: 10px; padding: 9px 14px; margin-bottom: 14px; background: var(--raised); border-radius: var(--r); }
 input[type=color] { width: 42px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer; }

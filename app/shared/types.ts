@@ -196,9 +196,14 @@ export interface Bounds { never: string[]; free: string[]; rules: string[] }
 export type Expression = { name: string; base: string; image?: string };
 /** any：吉祥物、機器人等不分性別的角色 */
 export type Gender = 'male' | 'female' | 'any';
+export type HairStyle = 'crop' | 'short' | 'side' | 'curly' | 'bob' | 'long' | 'pony' | 'bun';
+export type Wear = 'suit' | 'cardigan' | 'shirt' | 'hoodie' | 'tee';
+export type Glasses = 'round' | 'square';
+/** 內建角色的造型。以前建立的角色只有顏色與 long，其餘由 fullLook 補上 */
+export interface Look { skin: string; hair: string; coat: string; shirt: string; long: boolean; style?: HairStyle; wear?: Wear; glasses?: Glasses; lash?: boolean }
 export interface Character {
   id: string; name: string; role: string; desc: string; forbid: string;
-  look: { skin: string; hair: string; coat: string; shirt: string; long: boolean };
+  look: Look;
   expressions: Expression[];
   /** 以前建立的角色可能還沒指定；沒有指定聲音時不能由程式產生人聲 */
   gender?: Gender;

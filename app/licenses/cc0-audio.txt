@@ -1,0 +1,21 @@
+內建音樂與音效
+
+以下作者以 CC0 1.0（公眾領域貢獻宣告）釋出作品：可以自由使用、修改與散布，包含商業用途，不必標註作者。
+授權全文：https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+導演台做過的修改：裁掉頭尾靜音、調整音量、轉換格式，並改用中文名稱。
+
+音樂
+- Holizna　https://opengameart.org/content/happy-pop-electronic-collection（Happy Dance、Bouncing）
+- Holizna　https://opengameart.org/content/happy-lo-fi-lofi-collection（New Shoes、Blue Skies）
+- Holizna　https://opengameart.org/content/funk-collection（Breath）
+- Holizna　https://opengameart.org/content/lo-fi-and-chill-collection（Morning Coffee、First Snow）
+- Holizna　https://opengameart.org/content/scifi-collection（An Ocean in Outer Space）
+- pmiller　https://opengameart.org/content/calm-track（Calm Track）
+- Pro Sensory　https://opengameart.org/content/motivating-ambience（Motivating Ambience）
+
+音效
+- Kenney（www.kenney.nl）　https://opengameart.org/content/interface-sounds
+- Kenney（www.kenney.nl）　https://opengameart.org/content/50-rpg-sound-effects
+- Kenney（www.kenney.nl）　https://opengameart.org/content/85-short-music-jingles
+- artisticdude　https://opengameart.org/content/swishes-sound-pack

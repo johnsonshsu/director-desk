@@ -4,6 +4,7 @@
     { "name": "Node.js", "version": "26.14.0", "use": "執行導演台的後端程式", "license": "MIT（內含元件另有各自授權）", "url": "https://github.com/nodejs/node/tree/v26.14.0", "files": ["nodejs.txt"] },
     { "name": "FFmpeg", "version": "n9.1-7-gb19b76de55（LGPL 組建）", "use": "讀取錄影、混音、輸出 MP4", "license": "LGPL 3.0 以上", "url": "https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45", "files": ["ffmpeg.txt", "lgpl-3.0.txt", "gpl-3.0.txt"] },
     { "name": "Noto Sans TC", "version": "2.04", "use": "預設字體", "license": "SIL Open Font License 1.1", "url": "https://fonts.google.com/noto/specimen/Noto+Sans+TC", "files": ["ofl-1.1.txt"] },
+    { "name": "內建音樂與音效", "use": "Holizna、pmiller、Pro Sensory、Kenney、artisticdude 的作品；清單在授權文件中", "license": "CC0 1.0（公眾領域）", "url": "https://creativecommons.org/publicdomain/zero/1.0/", "files": ["cc0-audio.txt"] },
     { "name": "React、React DOM、Scheduler", "version": "19.3", "use": "操作畫面", "license": "MIT", "url": "https://github.com/facebook/react", "files": ["react.txt"] },
     { "name": "Vite", "version": "8.4", "use": "操作畫面的載入程式", "license": "MIT", "url": "https://github.com/vitejs/vite", "files": ["vite.txt"] },
     { "name": "BreezyVoice 推論程式", "version": "改寫自 BreezyVoice-ONNX 的範例（ad76c6f）", "use": "在 Chrome 內執行 BreezyVoice；模型另外下載", "license": "Apache-2.0", "url": "https://huggingface.co/gnehs/BreezyVoice-ONNX", "files": ["apache-2.0.txt"] }

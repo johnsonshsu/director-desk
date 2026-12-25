@@ -5,7 +5,8 @@ import { copyFile, mkdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SCHEMA } from '../shared/types.ts';
-import type { Character, Library, LibraryKind, Moves, Settings, Style } from '../shared/types.ts';
+import { sounds } from './sounds.ts';
+import type { AudioItem, Character, Library, LibraryKind, Moves, Settings, Style } from '../shared/types.ts';
 import { MOVE_KEYS, MOVES } from '../stage/figure.js';
 import { castVoice, defaultVoice, picsOf } from '../shared/voices.ts';
 import { isOldHome, overlap, POWERSHELL, projectsHome, ROOT } from './place.ts';
@@ -61,7 +62,7 @@ const seed = (): Library => ({
 export class LibraryStore {
   dir: string;
   settings!: Settings;
-  library!: Library & { /** 1 表示已經加入 3D 角色，2 表示也補上了眨眼與嘴型，3 表示也補上了手勢；各只做一次，刪除後不會再出現 */ solid?: 1 | 2 | 3 };
+  library!: Library & { /** 1 表示已經加入 3D 角色，2 表示也補上了眨眼與嘴型，3 表示也補上了手勢；各只做一次，刪除後不會再出現 */ solid?: 1 | 2 | 3; /** 1 表示已經加入內建的音樂與音效；只做一次，移除後不會再出現 */ sounds?: 1 };
   #videos: () => Promise<string>;
   constructor(dir: string, videos = videosFolder) { this.dir = dir; this.#videos = videos; }
   get filesDir() { return join(this.dir, 'files'); }
@@ -85,8 +86,8 @@ export class LibraryStore {
     this.library = { ...seed(), ...l };
     const old = !!l && !l.voices; if (old) await this.#taiwan(!!s);
     if (s && was && was !== this.settings.projectsRoot) await this.saveSettings();
-    const font = await this.#bundledFont(), cast = await this.#solids();
-    if (font || cast || !l || old) await this.saveLibrary();
+    const font = await this.#bundledFont(), cast = await this.#solids(), audio = await this.#sounds();
+    if (font || cast || audio || !l || old) await this.saveLibrary();
   }
   /** 附上 3D 角色與圖片。已經有同名的角色時不重複加入 */
   async #solids() {
@@ -105,6 +106,18 @@ export class LibraryStore {
     }
     if (!L.solid) L.characters.push(...solids().filter((c) => !L.characters.some((x) => x.id === c.id || x.name.replace(/\s/g, '') === c.name.replace(/\s/g, ''))));
     L.solid = 3; return true;
+  }
+  /** 附上內建的音樂與音效；自己匯入的不受影響，已經有同名的就不重複加入 */
+  async #sounds() {
+    const L = this.library, size = (p: string) => stat(p).then((s) => s.size, () => 0), add: AudioItem[] = []; let all = true;
+    for (const a of sounds()) {
+      const from = join(ROOT, 'audio', a.file), to = join(this.filesDir, a.file), n = await size(from), has = L.audio.some((x) => x.file === a.file), fresh = !L.sounds && !has && !L.audio.some((x) => x.name === a.name);
+      if (!n) { all = false; continue; }
+      if ((has || fresh) && n !== (await size(to))) { await mkdir(this.filesDir, { recursive: true }); await copyFile(from, to); }
+      if (fresh) add.push(a);
+    }
+    if (L.sounds || !all) return false;
+    L.audio.push(...add); L.sounds = 1; return true;
   }
   /** 舊設定的預設人聲與角色聲音換成 BreezyVoice，先各留一份備份。只做一次，之後自己改選的聲音不會被換回來；自己錄音、性別無法判斷的角色不動 */
   async #taiwan(saved: boolean) {

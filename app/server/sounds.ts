@@ -1,0 +1,43 @@
+// 隨程式附上的音樂與音效（audio 資料夾），原作者都以 CC0 釋出。換檔案時要換檔名，瀏覽器會一直沿用同名的舊檔
+import type { AudioItem } from '../shared/types.ts';
+
+/** 代號、名稱、情緒／用途、長度（秒）、BPM（量不出明確節拍時留空）、作者與原名、來源頁面 */
+const LIST: [string, string, string, number, number | null, string, string][] = [
+  ['music-happy-dance', '輕快舞步', '輕快、活潑，適合開場與介紹', 152.1, 80, 'Holizna，原名 Happy Dance', 'happy-pop-electronic-collection'],
+  ['music-new-shoes', '新鞋上路', '輕鬆愉快，適合生活化主題', 155.8, null, 'Holizna，原名 New Shoes', 'happy-lo-fi-lofi-collection'],
+  ['music-bouncing', '跳跳電子', '節奏明顯、有活力，適合短篇重點', 87.9, null, 'Holizna，原名 Bouncing', 'happy-pop-electronic-collection'],
+  ['music-breath', '放克節拍', '律動感，適合示範與實作', 150.6, 106, 'Holizna，原名 Breath', 'funk-collection'],
+  ['music-blue-skies', '晴朗天空', '溫暖的 Lo-Fi，適合一般講解', 174.9, null, 'Holizna，原名 Blue Skies', 'happy-lo-fi-lofi-collection'],
+  ['music-morning-coffee', '晨間咖啡', '放鬆的 Lo-Fi，適合長時間講解', 191.7, 85, 'Holizna，原名 Morning Coffee', 'lo-fi-and-chill-collection'],
+  ['music-first-snow', '初雪', '柔和安靜的 Lo-Fi，適合說明概念', 171.1, 82, 'Holizna，原名 First Snow', 'lo-fi-and-chill-collection'],
+  ['music-outer-space', '太空海洋', '科幻氛圍，適合科技與資安主題', 130.5, null, 'Holizna，原名 An Ocean in Outer Space', 'scifi-collection'],
+  ['music-calm-track', '平靜漸進', '平靜、慢慢堆疊，適合故事與回顧', 252.0, null, 'pmiller，原名 Calm Track', 'calm-track'],
+  ['music-motivating', '激勵氛圍', '沉穩的氛圍音樂，適合總結與工作宣導', 70.0, null, 'Pro Sensory，原名 Motivating Ambience', 'motivating-ambience'],
+  ['sfx-swish-fast', '快速劃過', '轉場、物件移動', 0.2, null, 'artisticdude', 'swishes-sound-pack'],
+  ['sfx-swish-light', '輕輕劃過', '小物件移動', 0.17, null, 'artisticdude', 'swishes-sound-pack'],
+  ['sfx-swish-low', '低沉劃過', '大物件移動', 0.2, null, 'artisticdude', 'swishes-sound-pack'],
+  ['sfx-expand', '展開', '面板或圖表展開', 0.35, null, 'Kenney', 'interface-sounds'],
+  ['sfx-collapse', '收合', '面板或圖表收合', 0.35, null, 'Kenney', 'interface-sounds'],
+  ['sfx-slide-up', '滑音上升', '放大、出現', 0.42, null, 'Kenney', 'interface-sounds'],
+  ['sfx-slide-down', '滑音下降', '縮小、消失', 0.44, null, 'Kenney', 'interface-sounds'],
+  ['sfx-pop', '彈出', '圖示或標籤出現', 0.19, null, 'Kenney', 'interface-sounds'],
+  ['sfx-pluck', '輕撥', '條列逐項出現', 0.14, null, 'Kenney', 'interface-sounds'],
+  ['sfx-tick', '滴答', '計數、時間', 0.07, null, 'Kenney', 'interface-sounds'],
+  ['sfx-click', '點擊', '按鈕、滑鼠操作', 0.09, null, 'Kenney', 'interface-sounds'],
+  ['sfx-glass', '輕敲玻璃', '提示重點', 0.31, null, 'Kenney', 'interface-sounds'],
+  ['sfx-bong', '低音提示', '提示重點，較低調', 0.16, null, 'Kenney', 'interface-sounds'],
+  ['sfx-question', '提問', '提出問題', 0.37, null, 'Kenney', 'interface-sounds'],
+  ['sfx-done', '完成', '步驟完成', 0.35, null, 'Kenney', 'interface-sounds'],
+  ['sfx-correct', '答對', '正確答案、成功', 0.58, null, 'Kenney', 'interface-sounds'],
+  ['sfx-wrong', '答錯', '錯誤答案、失敗', 0.28, null, 'Kenney', 'interface-sounds'],
+  ['sfx-page', '翻頁', '換頁、換主題', 0.69, null, 'Kenney', '50-rpg-sound-effects'],
+  ['sfx-page-fast', '快速翻頁', '換頁，較短', 0.44, null, 'Kenney', '50-rpg-sound-effects'],
+  ['sfx-book-close', '闔上書本', '章節結束', 0.27, null, 'Kenney', '50-rpg-sound-effects'],
+  ['sfx-coins', '錢幣', '費用、收益', 0.77, null, 'Kenney', '50-rpg-sound-effects'],
+  ['sfx-jingle-up', '短樂：鋼鼓上行', '章節開始', 1.43, null, 'Kenney', '85-short-music-jingles'],
+  ['sfx-jingle-down', '短樂：鋼鼓下行', '章節結束', 1.42, null, 'Kenney', '85-short-music-jingles'],
+  ['sfx-pizz-up', '短樂：撥弦上行', '章節開始，較輕巧', 0.99, null, 'Kenney', '85-short-music-jingles'],
+  ['sfx-pizz-down', '短樂：撥弦下行', '章節結束，較輕巧', 1.03, null, 'Kenney', '85-short-music-jingles'],
+  ['sfx-hit', '短樂：重音兩下', '強調重點', 0.3, null, 'Kenney', '85-short-music-jingles'],
+];
+export const sounds = (): AudioItem[] => LIST.map(([id, name, mood, seconds, bpm, who, page]) => ({ id, kind: id.startsWith('music-') ? 'music' : 'sfx', name, mood, seconds, bpm, file: `${id}.ogg`, sourceUrl: `https://opengameart.org/content/${page}`, license: `CC0，可商用，不必標註（作者 ${who}）` }));

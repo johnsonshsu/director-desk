@@ -1,6 +1,6 @@
 // 專案服務：每個專案一個資料夾，所有修改都在這裡檢查規則後才寫入
 import { randomInt, randomUUID } from 'node:crypto';
-import { cp, lstat, mkdir, readdir, rename, stat } from 'node:fs/promises';
+import { cp, lstat, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
 import { joined } from '../shared/lines.ts';
@@ -15,6 +15,8 @@ import type { Recycled } from './recycle.ts';
 import { AppError, inside, now, readJson, safeName, stamp, toTrash, writeAtomic, writeJson } from './files.ts';
 import { probe } from './ffmpeg.ts';
 import { missingChars } from './glyphs.ts';
+import { gestureOf } from '../stage/figure.js';
+import { talkOf } from './wav.ts';
 import { handoffMarkdown } from './handoff.ts';
 import type { LibraryStore } from './library.ts';
 import { activeOf, emptyMix, type From, hash, lookOf, mergeMix, pictureHash, record, stateOf, trackList, switchTake, voiceStale } from './tracks.ts';
@@ -724,7 +726,19 @@ export class ProjectStore {
     if (x.proof.orders.length || Object.keys(x.proof.checks).length) await writeJson(join(dir, 'proof.json'), x.proof);
   }
 
+  /** 每份人聲的嘴巴開合；聲音檔不會改變，算過就記住 */
+  #talk = new Map<string, string>();
+  async #mouths(folder: string, shots: Shot[]) {
+    await Promise.all(shots.map(async (s) => {
+      const v = s.media.voice; if (!v) return;
+      const file = join(this.shotDir(folder, s.id), v.file), key = `${file}|${v.createdAt}|${v.ms}`;
+      // 讀不到聲音檔時，嘴型改用推算的時間
+      if (!this.#talk.has(key)) { const t = await readFile(file).then(talkOf).catch(() => null); if (t === null) return; if (this.#talk.size > 2000) this.#talk.clear(); this.#talk.set(key, t); }
+      v.talk = this.#talk.get(key);
+    }));
+  }
   async #view(folder: string, x: Loaded): Promise<Project> {
+    await this.#mouths(folder, x.shots);
     const dir = this.dir(folder), { nextShot: _n, sample: _s, renders: _r, reviews: _w, ...meta } = x.file, latest = this.#latest(x.snapshot), outdated: string[] = [];
     if (hash(latest.characters) !== hash(x.snapshot.characters)) outdated.push('角色');
     if (hash(latest.style) !== hash(x.snapshot.style)) outdated.push('風格');
@@ -760,7 +774,7 @@ function patchShot(s: Shot, p: ShotPatch, x: Loaded) {
   if (p.advice !== undefined) { const a = p.advice, o = a?.other; if (o && !isLayout(o.layout)) throw new AppError('版面不正確'); s.advice = a && { why: text(a.why, 300), idea: text(a.idea, 600), lack: text(a.lack, 300), other: o ? { layout: o.layout, chart: ['bar', 'line', 'pie'].includes(o.chart) ? o.chart : 'bar', lines: o.lines.slice(0, 12).map((t) => text(t, 300)) } : null }; }
   if (p.characters) {
     for (const c of p.characters) if (!x.snapshot.characters.find((y) => y.id === c.characterId)?.expressions.some((e) => e.name === c.expression)) throw new AppError('角色或表情不在這個專案中');
-    s.characters = p.characters.map(({ characterId, expression }) => ({ characterId, expression }));
+    s.characters = p.characters.map(({ characterId, expression, gesture }) => { const g = gestureOf(gesture); if (g === null) throw new AppError('手勢不正確'); return { characterId, expression, ...(g && { gesture: g }) }; });
   }
   if (p.durationMs !== undefined) {
     if (p.durationMs !== null && !(p.durationMs >= 1000 && p.durationMs <= 120000)) throw new AppError('長度要在 1～120 秒之間');

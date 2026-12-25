@@ -1,6 +1,6 @@
 // 角色與聲音的對應：誰說這段旁白、用哪個聲音、性別是否相符。前後端共用
-import { fullLook } from '../stage/figure.js';
-import type { AppState, Character, Gender, Project, Settings, Shot, VoiceChoice } from './types.ts';
+import { fullLook, GESTURES } from '../stage/figure.js';
+import type { AppState, CastPick, Character, Gender, Project, Settings, Shot, VoiceChoice } from './types.ts';
 
 export const GENDERS: Record<Gender, string> = { male: '男性', female: '女性', any: '不分性別' };
 export const isGender = (v: unknown): v is Gender => typeof v === 'string' && Object.hasOwn(GENDERS, v);
@@ -34,6 +34,8 @@ export const hasSpeaker = (m: AppState['models'], speaker: string): boolean => {
 /** 會照「破音字」的注音唸的聲音：Azure 與 BreezyVoice */
 export const canRead = (v: { source: string; speaker: string }): boolean => v.source === 'cloud' || (v.source === 'local' && v.speaker.startsWith('Breezy_'));
 
+/** 分鏡角色的說明：表情，有指定手勢時加上手勢 */
+export const poseText = (c: Pick<CastPick, 'expression' | 'gesture'>) => `${c.expression}${c.gesture ? `・${GESTURES[c.gesture]}` : ''}`;
 /** 說這段旁白的角色：分鏡裡的第一個角色；沒有角色出場時是專案第一個選取的角色，整支影片的聲音才會一致 */
 export const speakerOf = (cast: Character[], s: Pick<Shot, 'characters'>): Character | undefined => cast.find((c) => c.id === s.characters[0]?.characterId) ?? cast[0];
 /** 角色換成這個聲音後，要重做的人聲數量；自己錄的不受影響 */

@@ -54,7 +54,7 @@ export interface Shot {
   advice: Advice | null;
   /** 第 1 版專案原本的內容；用來判斷以前做好的動畫是否仍相符 */
   old?: { motion: Motion; overlayText?: string[] };
-  characters: { characterId: string; expression: string }[];
+  characters: CastPick[];
   sfx: AudioPick | null;
   music: AudioPick | null;
   storyboardStatus: ReviewStatus;
@@ -82,7 +82,13 @@ export interface Anchor { pos: number; at: number }
 export type TrackKind = 'voice' | 'picture' | 'sfx' | 'music';
 /** 這一版怎麼來的；舊專案沒有這些欄位 */
 export interface TakeFrom { by?: 'human' | 'ai'; orderId?: string; /** 製作花了多久（毫秒），用來估計下一次 */ took?: number }
+/** 內建角色的手勢；none 是不做手勢 */
+export type Gesture = 'point' | 'open' | 'remind' | 'think' | 'wave' | 'none';
+/** 分鏡中的角色。沒有 gesture 就依表情與旁白自動加上手勢 */
+export interface CastPick { characterId: string; expression: string; gesture?: Gesture }
 export interface VoiceTake extends TakeFrom {
+  /** 讀取專案時依聲音檔算出的嘴巴開合，不存檔 */
+  talk?: string;
   note?: string;
   /** 這一版的人聲音量 */
   db?: number;
@@ -343,7 +349,7 @@ export interface PlanProposal {
   id: string; summary: string; layout: Layout; chart: ChartKind; overlayText: string[]; advice: Advice;
   /** 說明中指定、專案素材裡有的檔名 */
   file: string;
-  characters: { characterId: string; expression: string }[];
+  characters: CastPick[];
 }
 /** 從文稿切出的一個分鏡；narration 是原文，note 是文稿中不唸出來的素材 */
 export type SplitShot = Omit<PlanProposal, 'id'> & { narration: string; note: string; /** 組成旁白的句子；預覽時可以把其中幾句改成不唸 */ lines: Line[] };
@@ -413,7 +419,7 @@ export interface SkeletonShot {
   /** 第幾個章節，從 0 開始 */
   chapter: number;
   layout: Layout | 'auto'; chart: ChartKind; summary: string; /** AI 建議的呈現方式 */ idea: string; /** 只有第 1 版範本的動態細節會放在這裡；匯出時不含說明 */ note: string; durationMs: number | null;
-  characters: { characterId: string; expression: string }[]; sfx: string; music: string;
+  characters: CastPick[]; sfx: string; music: string;
   /** 對應 animations 的第幾個；-1 表示沒有 */
   animation: number;
 }

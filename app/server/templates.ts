@@ -5,10 +5,10 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { PROJECT_TYPES } from '../shared/rules.ts';
 import { isLayout, motionLines, oldOf, upgradeShot, visualOf } from '../shared/page.ts';
-import { GLASSES, HAIRS, WEARS } from '../stage/figure.js';
+import { gestureOf, GLASSES, HAIRS, WEARS } from '../stage/figure.js';
 import { PROJECT_SCHEMA } from '../shared/types.ts';
 import { castVoice, isGender, lookKey } from '../shared/voices.ts';
-import type { Applied, AudioItem, Character, ExportRequest, Font, FontSet, Motion, ProjectType, Shot, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
+import type { Applied, AudioItem, Character, ExportRequest, Font, FontSet, Gesture, Motion, ProjectType, Shot, SkeletonShot, Style, Template, TemplateInfo, TemplatePart, VoiceChoice } from '../shared/types.ts';
 import { isVoice } from './azure.ts';
 import { AppError, inside, now, toTrash, writeAtomic } from './files.ts';
 import type { LibraryStore } from './library.ts';
@@ -82,7 +82,7 @@ export function cleanTemplate(input: unknown, files: Files): { t: Template; file
       // 第 1 版範本沒有版面，由畫面類型換算
       const old = x.layout === undefined ? upgradeShot<Partial<Shot> & { motion: Motion }>({ visualType: ['animation', 'screen_recording', 'image'].includes(x.visualType) ? x.visualType : wrong('分鏡的畫面類型'), summary: str(x.summary ?? '', '分鏡'), motion: { subject: g('subject'), from: g('from'), to: g('to'), how: g('how') } }) : null, layout = old ? old.layout! : x.layout;
       if (layout !== 'auto' && !isLayout(layout)) wrong('分鏡的版面');
-      return { chapter: x.chapter, layout, chart: ['line', 'pie'].includes(x.chart) ? x.chart : 'bar', summary: str(x.summary ?? '', '分鏡'), idea: str(x.idea ?? '', '分鏡', 600), note: old?.note ?? '', durationMs: x.durationMs >= 1000 && x.durationMs <= 120000 ? Math.round(x.durationMs) : null, characters: arr(x.characters ?? [], '分鏡的角色', 10).map((c) => { const y = obj(c, '分鏡的角色'); return { characterId: str(y.characterId, '分鏡的角色', 60), expression: str(y.expression, '分鏡的角色', 40) }; }), sfx: str(x.sfx ?? '', '分鏡的音效', 60), music: str(x.music ?? '', '分鏡的音樂', 60), animation: Number.isInteger(n) && n >= 0 && n < (t.animations?.length ?? 0) ? n : -1 };
+      return { chapter: x.chapter, layout, chart: ['line', 'pie'].includes(x.chart) ? x.chart : 'bar', summary: str(x.summary ?? '', '分鏡'), idea: str(x.idea ?? '', '分鏡', 600), note: old?.note ?? '', durationMs: x.durationMs >= 1000 && x.durationMs <= 120000 ? Math.round(x.durationMs) : null, characters: arr(x.characters ?? [], '分鏡的角色', 10).map((c) => { const y = obj(c, '分鏡的角色'); return { characterId: str(y.characterId, '分鏡的角色', 60), expression: str(y.expression, '分鏡的角色', 40), ...(gestureOf(y.gesture) && { gesture: gestureOf(y.gesture) as Gesture }) }; }), sfx: str(x.sfx ?? '', '分鏡的音效', 60), music: str(x.music ?? '', '分鏡的音樂', 60), animation: Number.isInteger(n) && n >= 0 && n < (t.animations?.length ?? 0) ? n : -1 };
     }) };
   }
   return { t, files: used };
@@ -234,7 +234,7 @@ export class Templates {
     if (on('structure') && t.structure) {
       const pick = (k: string) => { const a = sounds.get(k); return a ? { id: a.id, name: a.name } : null; };
       set.chapters = t.structure.chapters;
-      set.shots = t.structure.shots.map(({ idea, ...s }) => ({ ...s, visualType: visualOf(s.layout), advice: idea ? { why: '', idea, lack: '', other: null } : null, characters: s.characters.flatMap((c) => { const to = set.castOf?.[c.characterId]; return to && set.characters!.find((x) => x.id === to)?.expressions.some((e) => e.name === c.expression) ? [{ characterId: to, expression: c.expression }] : []; }), sfx: pick(s.sfx), music: pick(s.music), component: set.components?.[s.animation]?.id }));
+      set.shots = t.structure.shots.map(({ idea, ...s }) => ({ ...s, visualType: visualOf(s.layout), advice: idea ? { why: '', idea, lack: '', other: null } : null, characters: s.characters.flatMap((c) => { const to = set.castOf?.[c.characterId]; return to && set.characters!.find((x) => x.id === to)?.expressions.some((e) => e.name === c.expression) ? [{ ...c, characterId: to }] : []; }), sfx: pick(s.sfx), music: pick(s.music), component: set.components?.[s.animation]?.id }));
     }
     if (changed) await this.lib.saveLibrary();
     return { set, notes };

@@ -11,17 +11,20 @@ import { AppError, now } from './files.ts';
 
 export const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
 /** 動畫依據的分鏡內容；改了這些就要重做動畫。只換人聲時不必重做，因為動畫會依旁白時間播放 */
+/** 手勢由導演台加上，改手勢不必重做動畫 */
+const castOf = (s: Shot) => s.characters.map(({ characterId, expression }) => ({ characterId, expression })), handsOf = (s: Shot) => s.characters.flatMap((c) => (c.gesture ? [[c.characterId, c.gesture]] : []));
 export const pictureHash = (s: Shot) => {
-  const old = oldOf(s); if (old && isDrawn(s)) return hash([s.narration, s.visualType, s.summary, old.motion, s.overlayText, s.characters]);
+  const old = oldOf(s); if (old && isDrawn(s)) return hash([s.narration, s.visualType, s.summary, old.motion, s.overlayText, castOf(s)]);
   // 文字加動畫的文字由導演台排版，改文字不必重做動畫
-  return hash([2, s.narration, s.layout, s.summary, s.note, s.advice?.idea ?? '', s.layout === 'text_animation' ? [] : s.overlayText, s.characters]);
+  return hash([2, s.narration, s.layout, s.summary, s.note, s.advice?.idea ?? '', s.layout === 'text_animation' ? [] : s.overlayText, castOf(s)]);
 };
 /** 輸出時看得到的畫面；內容變動時，之前的輸出與檢查就過期 */
 export const lookOf = (s: Shot) => {
   const page = [s.layout, s.chart, s.summary, s.overlayText];
   if (isPage(s)) return [...page, s.characters];
   if (s.visualType !== 'animation') return s.layout === 'image' && s.overlayText.length ? [s.media.clip, ...page] : s.media.clip;
-  return s.layout === 'text_animation' ? [s.media.picture?.version, ...page] : s.media.picture?.version;
+  const hands = handsOf(s), version = s.media.picture?.version;
+  return s.layout === 'text_animation' ? [version, ...page, ...(hands.length ? [hands] : [])] : hands.length ? [version, hands] : version;
 };
 export const activeOf = <T extends { version: number }>(t: Track<T>) => t.versions.find((v) => v.version === t.active) ?? null;
 export const emptyMix = (): Mix => ({ schema: SCHEMA, voice: { active: 0, versions: [] }, picture: { active: 0, versions: [] } });

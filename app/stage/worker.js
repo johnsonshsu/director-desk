@@ -57,14 +57,19 @@
       row: (n, left = 140, right = 1780) => { num('kit.row', n, left, right); return Array.from({ length: Math.max(1, Math.min(12, Math.round(n))) }, (_, i) => left + ((right - left) * (i + 0.5)) / Math.max(1, Math.min(12, Math.round(n)))); },
     };
   };
-  const createKit = (cfg) => { const write = textOf(cfg.fonts); return Object.freeze({
+  /** 目前要畫的時間；角色依它眨眼、說話與做手勢 */
+  let now = 0;
+  const createKit = (cfg, wide) => { const write = textOf(cfg.fonts); return Object.freeze({
     clamp, lerp, ease, easeInOut, seg, esc, textWidth,
     text: (s, x, y, o) => { if (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y))) throw new Error(`kit.text 的 x、y 必須是數字，寫法是 kit.text('文字', x, y, { size, fill, anchor })；出問題的文字是「${String(typeof s === 'object' ? '' : s).slice(0, 20)}」`); return write(s, x, y, o); },
     ...parts(cfg.palette, write),
-    person: (name, expression, x, y, scale = 1) => {
+    person: (name, expression, x, y, scale = 1, { gesture, show } = {}) => {
       const c = cfg.characters.find((y) => y.name === name); if (!c) throw new Error(`沒有名為「${name}」的角色。可用的角色：${cfg.characters.map((y) => y.name).join('、') || '無'}；其他人物請用簡單圖形代替`);
       const e = c.expressions.find((y) => y.name === expression); if (!e) throw new Error(`${name} 沒有「${expression}」這個表情。可用的表情：${c.expressions.map((y) => y.name).join('、')}`);
-      return `<g transform="translate(${f(x)} ${f(y)}) scale(${scale})">${e.image ? `<image href="img:${esc(e.image)}" x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet"/>` : figure(c.look, e.base)}</g>`;
+      const want = gestureOf(gesture); if (want === null) throw new Error(`沒有「${gesture}」這個手勢。可用的手勢：${Object.values(GESTURES).join('、')}`); if (show !== undefined) num('kit.person 的 show', show);
+      // 分鏡中指定的手勢優先；手伸向畫面中央那一側
+      const set = cfg.gestures?.[name], pose = e.image ? {} : poseAt(now, { name, base: e.base, dur: cfg.dur, speech: cfg.speech?.name === name ? cfg.speech : null, gesture: set ?? want, show: !set || set === want ? show : undefined, side: x > wide / 2 ? -1 : 1 });
+      return `<g transform="translate(${f(x)} ${f(y)}) scale(${scale})">${e.image ? `<image href="img:${esc(e.image)}" x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet"/>` : figure(c.look, e.base, pose)}</g>`;
     },
     check: (x, y, size, color, progress = 1) => `<g transform="translate(${f(x)} ${f(y)}) scale(${f(size / 40)})"><circle r="20" fill="${color}" opacity="${clamp(progress * 2)}"/><path d="M-9 1L-3 8L10 -7" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${(1 - clamp(progress)).toFixed(3)}"/></g>`,
   }); };
@@ -78,7 +83,7 @@
           const i = cfg.narration.indexOf(phrase); if (typeof phrase !== 'string' || !phrase || i < 0) throw new Error(`旁白中沒有「${phrase}」`);
           cues.add(phrase); return cfg.lead + cfg.times[i];
         };
-        const kit = createKit(cfg), page = cfg.page, env = { palette: cfg.palette, fonts: cfg.fonts, person: kit.person };
+        const page = cfg.page, kit = createKit(cfg, m.code && page ? MOVIE.w : 1920), env = { palette: cfg.palette, fonts: cfg.fonts, person: kit.person };
         ctx = Object.freeze({ dur: cfg.dur, palette: Object.freeze(cfg.palette), cue, kit });
         // 程式忘了從 ctx 取出工具時仍可直接使用；這些值固定不變，不影響畫面只由時間決定
         for (const [k, v] of Object.entries({ ...kit, dur: ctx.dur, palette: ctx.palette, cue, kit })) set(self, k, v);
@@ -90,7 +95,7 @@
         if (page) { const movie = draw; draw = (ms, c) => { const svg = movie(ms, c); if (typeof svg !== 'string') throw new Error('draw 必須回傳 SVG 字串'); return `${drawPage(page, ms, env)}<svg x="${MOVIE.x}" y="${MOVIE.y}" width="${MOVIE.w}" height="${MOVIE.h}" viewBox="0 0 ${MOVIE.w} ${MOVIE.h}" overflow="hidden">${svg}</svg>`; }; }
         post({ n: m.n });
       } else {
-        const t = clock(), svg = draw(m.ms, ctx);
+        now = m.ms; const t = clock(), svg = draw(m.ms, ctx);
         if (typeof svg !== 'string') throw new Error('draw 必須回傳 SVG 字串');
         const bad = /NaN|undefined|Infinity/.exec(svg);
         if (bad) throw new Error(`第 ${Math.round(m.ms)} 毫秒的畫面含有無效數值：…${svg.slice(Math.max(0, bad.index - 60), bad.index + 20)}…`);

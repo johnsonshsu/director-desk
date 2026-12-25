@@ -2,6 +2,7 @@
 import { durationOf, PROJECT_TYPES, seconds, STATUS_NAMES } from '../shared/rules.ts';
 import type { Bounds, Chapter, DiffItem, Note, ProjectType, Reading, Shot, Snapshot, TrackKind, VersionDiff } from '../shared/types.ts';
 import { CHARTS, layoutName } from '../shared/page.ts';
+import { poseText } from '../shared/voices.ts';
 import { hash } from './tracks.ts';
 
 /** 比較時需要的內容 */
@@ -31,7 +32,7 @@ export function diffOf(a: Side, b: Side): VersionDiff {
   row(P, '分鏡順序', common(a.shots, B).join('、'), common(b.shots, A).join('、'));
 
   const shots: VersionDiff['shots'] = [], title = (s: Shot) => s.narration || s.summary || '（沒有內容）'; let same = 0;
-  const chapter = (x: Side, s: Shot) => x.chapters.find((c) => c.id === s.chapterId)?.name ?? '', cast = (x: Side, s: Shot) => list(s.characters.map((c) => `${x.snapshot.characters.find((y) => y.id === c.characterId)?.name ?? '已移除的角色'}（${c.expression}）`));
+  const chapter = (x: Side, s: Shot) => x.chapters.find((c) => c.id === s.chapterId)?.name ?? '', cast = (x: Side, s: Shot) => list(s.characters.map((c) => `${x.snapshot.characters.find((y) => y.id === c.characterId)?.name ?? '已移除的角色'}（${poseText(c)}）`));
   const kind = (s: Shot) => (s.layout === 'chart' ? `圖表：${CHARTS[s.chart]}` : layoutName(s.layout));
   for (const s of b.shots) {
     const o = A.get(s.id), items: DiffItem[] = [];

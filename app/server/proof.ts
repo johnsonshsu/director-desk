@@ -8,6 +8,7 @@ import { isPage, layoutName, pageProblem, screenText } from '../shared/page.ts';
 import { measure } from '../shared/sound.ts';
 import { alignState, captionsOf, stageConfig } from '../shared/timing.ts';
 import type { AiChoice, Project, ProofFinding, Shot, ShotCheck } from '../shared/types.ts';
+import { poseText } from '../shared/voices.ts';
 import { type Ai, AiError } from './ai.ts';
 import type { Browser } from './browser.ts';
 import { toolPath } from './ffmpeg.ts';
@@ -96,7 +97,7 @@ export async function inspect({ p, s, browser, libDir, signal, deaf, look, onSte
     if (typeof look === 'string') skipped.push(`AI 沒有看畫面：${look}`);
     else {
       onStep('AI 看畫面');
-      const who = s.characters.map((x) => `${p.snapshot.characters.find((y) => y.id === x.characterId)?.name}（${x.expression}）`).join('、') || '（沒有角色）', L = [1, 2, 3];
+      const who = s.characters.map((x) => `${p.snapshot.characters.find((y) => y.id === x.characterId)?.name}（${poseText(x)}）`).join('、') || '（沒有角色）', L = [1, 2, 3];
       try {
         const a = await look.ai.ask(look.choice, { signal, images: L.map((i) => ({ type: 'image/jpeg', data: pics[i].toString('base64') })), schema: obj({ findings: { type: 'array', items: obj({ frame: { type: 'integer', enum: [1, 2, 3] }, problem: str, suggestion: str, sure: { type: 'string', enum: ['高', '中', '低'] } }) } }),
           system: `你是影片校對員。比對三張依時間順序的畫面與分鏡描述，只列出觀眾會注意到的真正問題；沒有問題就回傳空陣列，最多 5 筆。\n每個分鏡是一頁簡報，「版面」說明它的形式；文字、表格、圖表或圖片本來就可以沒有動作，不要當成問題。「說明與素材」是給製作者的參考，不必全部出現在畫面上。\n檢查：畫面是否清楚表達主題、說明或呈現方式中指定的動作是否正確、角色與表情是否正確、文字是否重疊或被切掉或看不清楚、畫面的數字與旁白是否矛盾。\n畫面是抽樣的，動作做到一半是正常的；最下方留白是字幕的位置。problem 說明看到什麼、應該是什麼；suggestion 用一句話說明怎麼改。使用繁體中文（台灣用語）。\n${DATA_NOTE}`,

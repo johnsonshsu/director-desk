@@ -1,8 +1,9 @@
 // 旁白對時：把「詞在旁白中的位置」換算成「聲音裡的時間」。前後端共用
 import { drawPage, PHOTO, type Box, type PageView } from '../stage/page.js';
+import { TALK_FPS, type Speech } from '../stage/figure.js';
 import { beatTimes, isDrawn, pageOf } from './page.ts';
-import type { Palette } from './types.ts';
-import type { Anchor, Project, Shot, VoiceTake } from './types.ts';
+import type { Anchor, Gesture, Palette, Project, Shot, VoiceTake } from './types.ts';
+import { speakerOf } from './voices.ts';
 
 /** 分鏡開頭與結尾各留一點安靜 */
 export const LEAD = 400, TAIL = 500, FPS = 30;
@@ -88,23 +89,41 @@ export function captionsOf(text: string, times: number[], lead = LEAD): Caption[
   return out.map((x) => ({ text: x.text.trim().replace(/[，。；：,;:]+$/, ''), at: lead + (times[x.pos] ?? 0) }));
 }
 
-/** 旁白由誰唸：分鏡中第一個有指定人聲的角色，否則用預設 */
+/** 還沒有人聲時，依推算的時間讓嘴巴開合；標點的停頓會閉上 */
+function guessTalk(text: string, times: number[], ms: number): string {
+  let i = 0, out = '';
+  for (let k = 0; k * 1000 < ms * TALK_FPS; k++) {
+    const at = (k * 1000) / TALK_FPS; while (i + 1 < times.length && times[i + 1] <= at) i++;
+    out += LETTER.test(text[i] ?? '') ? '231'[Math.min(2, Math.floor((at - times[i]) / (1000 / TALK_FPS)))] : '0';
+  }
+  return out;
+}
+/** 誰在說話、嘴巴什麼時候動；沒有旁白或角色就沒有 */
+function speechOf(p: Project, s: Shot, times: number[], voice: Pick<VoiceTake, 'ms' | 'talk'> | null, ms: number): Speech | undefined {
+  const who = speakerOf(p.snapshot.characters, s); if (!who || !LETTER.test(s.narration)) return;
+  return { name: who.name, from: LEAD, to: LEAD + ms, talk: voice?.talk ?? guessTalk(s.narration, times, ms), beats: [...s.narration.matchAll(/[^，。！？；：,!?;:]+/g)].filter((m) => LETTER.test(m[0])).map((m) => LEAD + times[m.index]) };
+}
 
 /** 動畫程式需要的資料；試算與播放使用同一份 */
 export interface StageConfig {
   dur: number; lead: number; narration: string; times: number[]; palette: Palette;
   fonts: { title: string; body: string; number: string };
   characters: { name: string; look: object; expressions: { name: string; base: string; image?: string }[] }[];
+  /** 說話的角色；角色會眨眼、動嘴與做手勢 */
+  speech?: Speech;
+  /** 分鏡中指定的手勢；沒有指定的角色不在裡面 */
+  gestures: Record<string, Gesture>;
   /** 由導演台排版的內容；純動畫沒有 */
   page?: PageView;
 }
-export function stageConfig(p: Project, s: Shot, dur: number, voice: Pick<VoiceTake, 'marks' | 'auto' | 'ms'> | null = s.media.voice?.stale ? null : s.media.voice): StageConfig {
-  const page = pageOf(s), times = charTimes(s.narration, voice?.marks ?? [], voice?.auto ?? [], voice?.ms ?? Math.max(500, dur - LEAD - TAIL)), cast = s.characters.flatMap((c) => { const name = p.snapshot.characters.find((x) => x.id === c.characterId)?.name; return name ? [{ name, expression: c.expression }] : []; }).slice(0, 2);
+export function stageConfig(p: Project, s: Shot, dur: number, voice: Pick<VoiceTake, 'marks' | 'auto' | 'ms' | 'talk'> | null = s.media.voice?.stale ? null : s.media.voice): StageConfig {
+  const page = pageOf(s), said = voice?.ms ?? Math.max(500, dur - LEAD - TAIL), times = charTimes(s.narration, voice?.marks ?? [], voice?.auto ?? [], said), named = s.characters.flatMap((c) => { const name = p.snapshot.characters.find((x) => x.id === c.characterId)?.name; return name ? [{ name, expression: c.expression, gesture: c.gesture }] : []; }), cast = named.slice(0, 2).map(({ name, expression }) => ({ name, expression })), speech = speechOf(p, s, times, voice, said);
   const f = p.snapshot.fonts, fam = (k: 'title' | 'body' | 'number') => f?.[k].family ?? 'Noto Sans TC';
   return {
     dur, lead: LEAD, narration: s.narration, times,
     palette: { ...p.snapshot.style!.palette }, fonts: { title: fam('title'), body: fam('body'), number: fam('number') },
     characters: p.snapshot.characters.map((c) => ({ name: c.name, look: c.look, expressions: c.expressions.map(({ name, base, image }) => ({ name, base, ...(image && { image }) })) })),
+    ...(speech && { speech }), gestures: Object.fromEntries(named.flatMap((c) => (c.gesture ? [[c.name, c.gesture]] : []))),
     ...(page && { page: { ...page, at: beatTimes(page, s.narration, times, LEAD, dur), cast } }),
   };
 }

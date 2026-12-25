@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { CHARTS, convert, isDrawn, isPage, LAYOUTS, layoutName, pageProblem } from '../shared/page.ts';
 import { approveBlockers, clock, durationOf, estimateMs, needsPlan, numberIssues, seconds, STATUS_NAMES, switchLayout, timeline } from '../shared/rules.ts';
-import { speakerOf } from '../shared/voices.ts';
-import type { ChartKind, Layout, LinkCheck, ReviewStatus, Shot, SourceRef } from '../shared/types.ts';
+import { poseText, speakerOf } from '../shared/voices.ts';
+import { GESTURES } from '../stage/figure.js';
+import type { ChartKind, Gesture, Layout, LinkCheck, ReviewStatus, Shot, SourceRef } from '../shared/types.ts';
 import { api, assetFile, link, snapFile, useApp, useProject, when } from './api.ts';
 import { ClipDialog } from './clip.tsx';
 import { ShotFrame } from './figure.tsx';
@@ -55,7 +56,7 @@ export function StoryboardPage({ focus }: { focus?: string }) {
 }
 
 function Spec({ s, onSources, onFind }: { s: Shot; onSources(): void; onFind(): void }) {
-  const { p, op } = useProject(), nums = numberIssues(s), bare = nums.filter((x) => x.kind === 'none').map((x) => x.n), wrong = nums.filter((x) => x.kind === 'mismatch'), advice = s.advice, other = advice?.other?.layout !== s.layout ? advice?.other : null, cast = s.characters.map((c) => `${p.snapshot.characters.find((x) => x.id === c.characterId)?.name ?? '？'}（${c.expression}）`).join('、');
+  const { p, op } = useProject(), nums = numberIssues(s), bare = nums.filter((x) => x.kind === 'none').map((x) => x.n), wrong = nums.filter((x) => x.kind === 'mismatch'), advice = s.advice, other = advice?.other?.layout !== s.layout ? advice?.other : null, cast = s.characters.map((c) => `${p.snapshot.characters.find((x) => x.id === c.characterId)?.name ?? '？'}（${poseText(c)}）`).join('、');
   return (
     <div className="stack sm"><h3 className="wrap">{s.summary || <span className="muted">還沒寫主題</span>}</h3>
       {(advice?.why || other) && <p className="small">{advice?.why && <span className="muted">選{layoutName(s.layout)}的原因：{advice.why}　</span>}{other && <button className="btn sm ghost" onClick={() => op({ op: 'shot', id: s.id, patch: { ...switchLayout(s, other.layout), advice: { ...advice!, why: '', other: s.layout === 'auto' ? null : { layout: s.layout, chart: s.chart, lines: s.overlayText } } } }, `已換成${layoutName(other.layout)}`)}>改用{layoutName(other.layout)}</button>}</p>}
@@ -114,7 +115,7 @@ function EditDialog({ s, onClose }: { s: Shot; onClose(): void }) {
       {d.layout === 'screen' && <p className="small muted">要在錄影上加文字、框線或放大，請儲存後按「選擇錄影」。</p>}
       {isDrawn(d) && <Field label="動畫呈現方式（可不填）" hint="AI 建議的作法，可以直接修改。留空時依主題與說明製作。"><textarea rows={3} maxLength={600} value={d.idea} onChange={(e) => set({ idea: e.target.value })} /></Field>}
       <details className="more"><summary>更多設定（選填）<span className="small muted">　角色、音效、音樂、長度</span></summary><div className="stack">
-        {p.snapshot.characters.length > 0 && <fieldset><legend>角色與表情</legend><p className="small muted">旁白用「{speakerOf(p.snapshot.characters, d)?.name}」的聲音。{d.characters.length ? '有多個角色時，由第一個勾選的角色說話。' : '沒有勾選角色時，由專案第一個選取的角色旁白。'}</p><div className="row" style={{ gap: 20 }}>{p.snapshot.characters.map((c) => { const on = d.characters.find((x) => x.characterId === c.id); return <span className="row" key={c.id}><label className="check"><input type="checkbox" checked={!!on} onChange={() => set({ characters: on ? d.characters.filter((x) => x !== on) : [...d.characters, { characterId: c.id, expression: c.expressions[0].name }] })} />{c.name}</label>{on && <select style={{ width: 'auto' }} aria-label={`${c.name}的表情`} value={on.expression} onChange={(e) => set({ characters: d.characters.map((x) => (x === on ? { ...x, expression: e.target.value } : x)) })}>{c.expressions.map((x) => <option key={x.name}>{x.name}</option>)}</select>}</span>; })}</div></fieldset>}
+        {p.snapshot.characters.length > 0 && <fieldset><legend>角色、表情與手勢</legend><p className="small muted">旁白用「{speakerOf(p.snapshot.characters, d)?.name}」的聲音。{d.characters.length ? '有多個角色時，由第一個勾選的角色說話。' : '沒有勾選角色時，由專案第一個選取的角色旁白。'}成片中角色會眨眼，說話的角色會跟著旁白動嘴；手勢選「自動」時，由說話的角色依表情做手勢。匯入圖片的角色不會動。</p><div className="row" style={{ gap: 20 }}>{p.snapshot.characters.map((c) => { const on = d.characters.find((x) => x.characterId === c.id); return <span className="row" key={c.id}><label className="check"><input type="checkbox" checked={!!on} onChange={() => set({ characters: on ? d.characters.filter((x) => x !== on) : [...d.characters, { characterId: c.id, expression: c.expressions[0].name }] })} />{c.name}</label>{on && <select style={{ width: 'auto' }} aria-label={`${c.name}的表情`} value={on.expression} onChange={(e) => set({ characters: d.characters.map((x) => (x === on ? { ...x, expression: e.target.value } : x)) })}>{c.expressions.map((x) => <option key={x.name}>{x.name}</option>)}</select>}{on && !c.expressions.find((x) => x.name === on.expression)?.image && <select style={{ width: 'auto' }} aria-label={`${c.name}的手勢`} value={on.gesture ?? ''} onChange={(e) => set({ characters: d.characters.map((x) => (x === on ? { characterId: x.characterId, expression: x.expression, ...(e.target.value && { gesture: e.target.value as Gesture }) } : x)) })}><option value="">手勢：自動</option>{Object.entries(GESTURES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</span>; })}</div></fieldset>}
         <div className="cols c3">{audio('sfx', '音效')}{audio('music', '音樂')}<Field label="長度（秒）" hint={tight ? <span className="err">旁白約需 {est} 秒</span> : `留空就依旁白，目前約 ${est} 秒`}><input type="number" min={1} max={120} step={0.5} value={d.seconds} onChange={(e) => set({ seconds: e.target.value })} /></Field></div></div></details>
     </Dialog>
   );

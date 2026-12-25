@@ -4,6 +4,7 @@ import { extname, join } from 'node:path';
 import { Script } from 'node:vm';
 import { durationOf } from '../shared/rules.ts';
 import { layoutName } from '../shared/page.ts';
+import { GESTURES } from '../stage/figure.js';
 import { shotMs, stageConfig, wordsOf, type StageConfig } from '../shared/timing.ts';
 import type { AiChoice, Project, Shot } from '../shared/types.ts';
 import { MOVIE } from '../stage/page.js';
@@ -55,8 +56,9 @@ const systemOf = (part: boolean, local: boolean) => `你是動畫工程師，為
 - ctx.dur 分鏡長度（毫秒）；ctx.cue('旁白片段') 該片段開始說的毫秒數，片段必須逐字出現在旁白中，直接寫成字串。動作必須用 cue 對齊旁白，不可寫死毫秒數，因為人聲可能重錄。
 - 動作的結束時間不可超過 ctx.dur - 400。
 - ctx.palette：main light deep paper accent ink good bad。只用這些顏色（可加透明度）。
-- ctx.kit：clamp lerp ease easeInOut seg(ms,start,end) esc textWidth(文字,字級) text(文字,x,y,{size,weight,fill,anchor,font,opacity}) person(名字,表情,x,y,scale) check(x,y,size,color,progress)。
-- 文字一律用 kit.text，font 為 title、body 或 number；角色只能用 kit.person 畫，(x, y) 是臉部中心，scale 1 時臉寬約 74，頭頂最高在 y - 68 * scale，身體下緣在 y + 122 * scale。
+- ctx.kit：clamp lerp ease easeInOut seg(ms,start,end) esc textWidth(文字,字級) text(文字,x,y,{size,weight,fill,anchor,font,opacity}) person(名字,表情,x,y,scale,{gesture,show}) check(x,y,size,color,progress)。
+- 文字一律用 kit.text，font 為 title、body 或 number；角色只能用 kit.person 畫，(x, y) 是臉部中心，scale 1 時臉寬約 74，頭頂最高在 y - 68 * scale，身體下緣在 y + 122 * scale，做手勢時左右各到 x ± 88 * scale。
+- kit.person 會自動眨眼、跟著旁白動嘴並做手勢，不可自己畫角色的手、嘴或眼睛，也不可讓角色左右晃動。只有要配合某個動作時才給 gesture（${Object.values(GESTURES).join('、')}）；show 是手抬起的程度 0～1，用 seg 控制，例如 { gesture: '指向畫面', show: seg(ms, cue('重點'), cue('重點') + 500) }。
 
 畫面要求：
 - 依「主題」、「說明與素材」與「呈現方式」設計動畫；使用者在說明中指定的動作要照著做。
@@ -117,7 +119,7 @@ export const stillGood = async (browser: Browser, p: Project, s: Shot, file: str
 export interface Drawn { code: string; cues: string[]; tries: number; issues: string[] }
 export async function drawShot(o: { ai: Ai; choice: AiChoice; browser: Browser; p: Project; shot: Shot; note: string; old: string; /** 範本的參考動畫 */ ref?: string; libDir: string; /** 做不好時還有 Claude 可以接手，不必一直重試 */ backup?: boolean; signal: AbortSignal; onStep(s: string): void }): Promise<Drawn> {
   const { p, shot: s } = o, i = p.shots.indexOf(s), voice = s.media.voice?.stale ? null : s.media.voice, dur = voice ? durationOf(s) : Math.max(durationOf(s), shotMs(1000)), cfg = stageConfig(p, s, dur), local = o.ai.provider(o.choice.provider).method === '本機', most = local && o.backup ? 2 : 5, assets = await stageAssets(p, o.libDir);
-  const who = (x: Shot) => x.characters.map((c) => ({ name: p.snapshot.characters.find((y) => y.id === c.characterId)?.name, expression: c.expression }));
+  const who = (x: Shot) => x.characters.map((c) => ({ name: p.snapshot.characters.find((y) => y.id === c.characterId)?.name, expression: c.expression, ...(c.gesture && { 手勢: GESTURES[c.gesture] }) }));
   const near = (x?: Shot) => (x ? `${x.id}（${layoutName(x.layout)}）：${x.summary}${x.advice?.idea ? `；${x.advice.idea.slice(0, 120)}` : ''}` : '（無）'), part = s.layout === 'text_animation';
   const base = `${context(p)}
 

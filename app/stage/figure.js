@@ -3,6 +3,7 @@
 export const HAIRS = { crop: '平頭', short: '短髮', side: '旁分', curly: '短捲髮', bob: '及肩直髮', long: '長直髮', pony: '馬尾', bun: '包頭' };
 export const WEARS = { suit: '西裝外套', cardigan: '針織外套', shirt: '襯衫', hoodie: '連帽上衣', tee: '圓領上衣' };
 export const GLASSES = { round: '圓框', square: '方框' };
+export const GESTURES = { point: '指向畫面', open: '攤手說明', remind: '舉手提醒', think: '托腮思考', wave: '揮手', none: '不做手勢' };
 /** 補上沒有指定的造型。以前建立的角色只記錄是不是長髮 */
 export const fullLook = (k) => ({ ...k, style: Object.hasOwn(HAIRS, k.style ?? '') ? k.style : k.long ? 'bob' : 'short', wear: Object.hasOwn(WEARS, k.wear ?? '') ? k.wear : k.long ? 'cardigan' : 'suit', glasses: Object.hasOwn(GLASSES, k.glasses ?? '') ? k.glasses : undefined, lash: k.lash ?? !!k.long });
 export const figure = (() => {
@@ -24,20 +25,34 @@ export const figure = (() => {
     思考: { by: -1, tilt: 0, open: 0.96, r: 4.3, dx: 2.4, dy: -1.5, lift: 4 },
     嚴肅: { by: 3, tilt: 4, open: 0.8, r: 4.4, dx: 0, dy: 0.2 },
   };
-  function eye(m, E, hair, lash) {
+  /** lid 是眼皮闔上的程度，0 是張開、1 是閉上 */
+  function eye(m, E, hair, lash, lid = 0) {
     const x = m * 14.5, tip = (y) => (lash ? s(`M${n(x + m * 7.6)} ${y}L${n(x + m * 10.8)} ${n(y - 2.8)}`, LINE, 2.1) : '');
     if (E.smile) return s(`M${x - 7.5} 3.5Q${x} -6 ${x + 7.5} 3.5`, LINE, 3) + tip(3.2);
-    const h = 7.2 * E.open, top = n(1 - h * 1.15), low = n(2 + h * 0.95), cx = n(x + E.dx), cy = n(1.4 + E.dy);
+    if (lid > 0.8) return s(`M${x - 7.8} 2.6Q${x} 7 ${x + 7.8} 2.6`, LINE, lash ? 2.8 : 2.4) + tip(3);
+    const h = 7.2 * E.open * (1 - lid), top = n(1 - h * 1.15), low = n(2 + h * 0.95), cx = n(x + E.dx), cy = n(1.4 + E.dy);
     return p(`M${x - 7.6} 2C${x - 6} ${top} ${x + 6} ${top} ${x + 7.6} 2C${x + 5} ${low} ${x - 5} ${low} ${x - 7.6} 2Z`, WHITE)
-      + dot(cx, cy, E.r, E.r, mix(hair, '#4a2f22', 0.6)) + dot(cx, cy, n(E.r * 0.52), n(E.r * 0.52), '#1d1418') + dot(n(cx + 1.8), n(cy - 2), 1.6, 1.6, WHITE)
+      + dot(cx, cy, E.r, n(Math.min(E.r, h)), mix(hair, '#4a2f22', 0.6)) + dot(cx, cy, n(E.r * 0.52), n(E.r * 0.52), '#1d1418') + (lid ? '' : dot(n(cx + 1.8), n(cy - 2), 1.6, 1.6, WHITE))
       + s(`M${x - 8} 1.6C${x - 6} ${n(top - 0.4)} ${x + 6} ${n(top - 0.4)} ${x + 8} 1.6`, LINE, lash ? 2.8 : 2.4) + tip(1);
   }
   function brow(m, E, hair, lash) {
     const x = m * 14.5, y = -13.5 + E.by - (m > 0 ? E.lift ?? 0 : 0), a = y + E.tilt * 0.9, b = y - E.tilt * 0.6;
     return s(`M${n(x - m * 8)} ${n(a + 1)}Q${n(x + m)} ${n(Math.min(a, b) - 2.2)} ${n(x + m * 8.5)} ${n(b + 1.6)}`, dark(hair, 0.2), lash ? 2.4 : 3.4);
   }
-  function mouth(name, lip) {
+  /** talk 是說話時嘴巴張開的程度（0 閉著～3 最大），沒有說話時不給；round 是嘟起來的嘴型 */
+  function mouth(name, lip, talk, round) {
     const inside = '#7c2530', tongue = '#e4707a', c = dark(lip, 0.2);
+    if (talk === 0 && name === '微笑') return s('M-10 21.5Q0 29.5 10 21.5', c, 2.6);
+    if (talk === 0 && name === '驚訝') return s('M-5 25Q0 23.6 5 25', c, 2.6);
+    if (talk && name === '微笑' && !round) {
+      const w = 8.5 + talk, d = 2 + talk * 3.3; return p(`M${-w} 21Q0 ${n(21 + 1 + talk)} ${w} 21Q${n(w * 0.8)} ${n(21 + d)} 0 ${n(21 + d + 0.6)}Q${n(-w * 0.8)} ${n(21 + d)} ${-w} 21Z`, inside)
+        + (talk > 1 ? p(`M${n(-w * 0.85)} 21.6Q0 ${n(22.4 + talk)} ${n(w * 0.85)} 21.6L${n(w * 0.76)} ${n(22 + talk)}Q0 ${n(23.6 + talk * 1.4)} ${n(-w * 0.76)} ${n(22 + talk)}Z`, WHITE) : '') + (talk > 2 ? p('M-5.4 30.6Q0 27.4 5.4 30.6Q3 31.8 0 31.8Q-3 31.8 -5.4 30.6Z', tongue) : '');
+    }
+    if (talk) {
+      const w = round ? 3.4 + talk * 0.6 : 5.6 + talk * 0.8, h = round ? 1.4 + talk * 1.7 : 0.8 + talk * 1.9, y = 24.4, a = n(w * 0.7), u = n(y - h * 0.36);
+      return p(`M${n(-w)} ${y}C${n(-w)} ${n(y - h * 0.95)} ${n(w)} ${n(y - h * 0.95)} ${n(w)} ${y}C${n(w)} ${n(y + h * 1.4)} ${n(-w)} ${n(y + h * 1.4)} ${n(-w)} ${y}Z`, inside, ` stroke="${c}" stroke-width="1.2"`)
+        + (talk > 1 && !round ? p(`M${-a} ${u}Q0 ${n(u - h * 0.5)} ${a} ${u}Q0 ${n(u + h * 0.36)} ${-a} ${u}Z`, WHITE) : '') + (talk > 2 ? dot(0, n(y + h * 0.72), n(w * 0.5), n(h * 0.24), tongue) : '');
+    }
     switch (name) {
       case '微笑': return p('M-11.5 20Q0 23.5 11.5 20Q9.5 33 0 33Q-9.5 33 -11.5 20Z', inside) + p('M-9.8 21Q0 24 9.8 21L9 24.4Q0 27 -9 24.4Z', WHITE) + p('M-6 31Q0 26.5 6 31Q3 33 0 33Q-3 33 -6 31Z', tongue);
       case '驚訝': return dot(0, 26, 5, 6.6, inside) + p('M-3.6 30Q0 26.8 3.6 30Q2 32.4 0 32.5Q-2 32.4 -3.6 30Z', tongue);
@@ -83,14 +98,95 @@ export const figure = (() => {
     return one(-1) + one(1) + s('M-3 0Q0 -2.4 3 0M-26 -1L-33 -3M26 -1L33 -3', frame, 2.2);
   }
 
-  return (k, base) => {
+  /* ---------- 手：手腕在 (0, 0)、手指朝上，拇指在右側 ---------- */
+  const HAND = {
+    /** 張開的手掌；wide 是手指分開的程度 */
+    open(skin, wide) {
+      const e = dark(skin, 0.3), f = (d, w) => s(d, e, w + 2.2) + s(d, skin, w), x = (a, b) => n(a + b * wide);
+      return f(`M-7.8 -19L${x(-9.5, -4.5)} -33`, 5.8) + f(`M7.6 -20L${x(8, 4)} -37.5`, 6.4) + f(`M-2.8 -21L${x(-3.4, -1.4)} -38.5`, 6.4) + f(`M2.6 -21L${x(2.6, 1.6)} -40.5`, 6.6)
+        + f(`M6 -9Q13 -12 ${x(14.5, 3)} ${x(-23, 2)}`, 6.6) + dot(0, 0, 6.4, 6.4, skin) + p('M-6.4 0C-8 -5 -12.4 -9 -11.6 -20C-11 -25.5 10 -26 11 -20.5C11.8 -15 11 -9 6.4 0Z', skin) + s('M-7.6 -6C-10 -10 -11.6 -14 -11.2 -20', e, 1.1)
+        + s('M5.4 -19.5C1 -17 -0.5 -11 1.6 -4.5M-8 -17.5Q-3 -14.6 2.4 -17.6', e, 1.2);
+    },
+    /** 伸出食指，其他手指收起來 */
+    one(skin) {
+      const e = dark(skin, 0.3), f = (d, w) => s(d, e, w + 2.2) + s(d, skin, w);
+      return dot(0, 0, 6.4, 6.4, skin) + p('M-6.4 0C-8 -4 -12.4 -7 -12 -16C-11.6 -24 10.4 -25 11 -18C11.6 -11 10.4 -7 6.4 0Z', skin) + s('M-7.6 -4C-10 -7 -12.2 -11 -11.8 -17', e, 1.1)
+        + f('M-8.8 -20.5L-8.4 -13.5', 5.6) + f('M-3 -22L-2.7 -14', 6) + f('M2.8 -22L2.9 -14', 6) + f('M7.4 -17L8 -40', 6.8) + s('M7.2 -16L6.8 -9', skin, 6.8) + f('M6.8 -5.5Q5 -11 -3.6 -10.8', 6.2) + s('M6 -5L4 0', skin, 6);
+    },
+    /** 托著下巴的手：手背朝前，食指貼著臉頰 */
+    chin(skin) {
+      const e = dark(skin, 0.3), f = (d, w) => s(d, e, w + 2.2) + s(d, skin, w);
+      return f('M-6 -17L-8 -36', 6.4) + f('M7 -11Q14 -15 15.4 -23', 6.6) + dot(0, 0, 6.4, 6.4, skin) + p('M-6.4 0C-8 -5 -11.6 -8 -10.6 -17C-9.6 -24.5 9.6 -25.6 11 -18C11.8 -11 10 -5 6.4 0Z', skin) + s('M-7.6 -4C-9.6 -8 -10.8 -12 -10.4 -17', e, 1.1)
+        + s('M-6 -17L-7.2 -28', skin, 6.4) + s('M8 -11.4Q11.4 -13.4 13 -17', skin, 6.6) + f('M-0.8 -20.4L-1 -13', 5.8) + f('M5 -20L4.8 -13', 5.6) + s('M-6 -9Q2 -6.4 8 -10', skin, 6);
+    },
+  };
+  /** 手勢擺好時的位置（畫在左側，右側是鏡射）：手肘的 x、手腕、手的角度。全部在 x ±86 以內 */
+  const ARMS = {
+    point: { hand: 'one', from: -36, x: -42, y: 95, turn: -62 },
+    open: { hand: 'open', wide: 0.35, from: -34, x: -42, y: 96, turn: -46 },
+    remind: { hand: 'one', from: -50, x: -55, y: 80, turn: -4 },
+    think: { hand: 'chin', from: -42, x: -11, y: 67, turn: 3 },
+    wave: { hand: 'open', wide: 1, from: -56, x: -61, y: 68, turn: -6 },
+  };
+  /** up 是抬起的程度（0～1），beat 是隨語句輕點的程度，swing 是左右擺動的角度，side 是 1 時畫在右側 */
+  function arm({ kind, up = 1, beat = 0, swing = 0, side = -1 }, wear, coat, inner, skin) {
+    const A = ARMS[kind]; if (!A || up <= 0) return '';
+    const x = n(A.from + (A.x - A.from) * up), y = n(A.y + (1 - up) * (168 - A.y) + beat * 3.5), lean = n((Math.atan2(A.x - A.from, 122 - A.y + 34) * 180) / Math.PI * up + swing * 0.25), bare = wear === 'tee', c = bare ? skin : lite(coat, 0.07), e = dark(bare ? skin : coat, 0.3);
+    const sleeve = p(bare ? 'M-6.8 0C-9 10 -12 30 -13 130H13C12 30 9 10 6.8 0Z' : 'M-10.4 5C-13 30 -15 60 -16 130H16C15 60 13 30 10.4 5Z', c) + (bare ? s('M-6.8 1C-9 11 -12 31 -13 130M6.8 1C9 11 12 31 13 130', e, 1.3) : s('M-10.4 5C-13 30 -15 60 -16 130M10.4 5C13 30 15 60 16 130', e, 1.5) + p('M4 6L10.4 5C13 30 15 60 16 130H8C9 60 8 30 4 6Z', e, ' opacity=".35"'));
+    const cuff = bare ? '' : wear === 'suit' ? p('M-9 -1.5Q0 1.5 9 -1.5L10 6H-10Z', inner) + s('M-9 -1.5Q0 1.5 9 -1.5', dark(inner, 0.2), 1.1) + s('M-10.6 5.4Q0 8.2 10.6 5.4', e, 1.5) : p('M-10 -1.5Q0 1.5 10 -1.5L11.4 8.5Q0 11.5 -11.4 8.5Z', wear === 'shirt' ? lite(coat, 0.2) : dark(coat, 0.1)) + s('M-11.4 8.5Q0 11.5 11.4 8.5M-10 -1.5Q0 1.5 10 -1.5', e, 1.2);
+    const turn = n(A.turn * up + swing - beat * 5), drawn = `<g transform="translate(${x} ${y})"><g transform="rotate(${lean})">${sleeve}</g><g transform="rotate(${turn})"><g transform="scale(1.12)">${HAND[A.hand](skin, A.wide ?? 0)}</g></g><g transform="rotate(${lean})">${cuff}</g></g>`;
+    // 內層的 svg 會裁掉身體下緣以外的部分，手從畫面外抬起來時才不會露出來
+    return `<svg x="-100" y="-72" width="200" height="194" viewBox="-100 -72 200 194">${side > 0 ? `<g transform="scale(-1 1)">${drawn}</g>` : drawn}</svg>`;
+  }
+
+  /** pose 是這一刻的動作：lid 眼皮、talk 與 round 嘴型、arm 手勢；不給就是靜止的樣子 */
+  return (k, base, pose = {}) => {
     const look = fullLook(k), lash = look.lash, skin = hex(look.skin, '#eac7a2'), hair = hex(look.hair, '#2b2524'), coat = hex(look.coat, '#477d83'), inner = hex(look.shirt, '#f6f2e6');
     const H = HAIR[look.style], wear = WEAR[look.wear], name = Object.hasOwn(FACES, base) ? base : '平常', E = FACES[name], shade = dark(skin, 0.16), deep = dark(hair, 0.2), shine = lite(hair, 0.16), fold = dark(coat, 0.22), red = mix(skin, '#e8604c', 0.42), calm = ` opacity="${name === '嚴肅' ? 0.25 : 0.6}"`;
     const body = p(BODY, coat) + p('M46 122C48 104 46 92 42 84C52 92 56 106 56 122Z', fold, ' opacity=".55"') + p('M-46 122C-48 104 -46 92 -42 84C-52 92 -56 106 -56 122Z', fold, ' opacity=".55"') + p('M40 67C62 74 70 92 68 122H60C61 96 54 78 36 66Z', fold, ' opacity=".5"');
     const neck = p('M-11 28H11V56C11 66 -11 66 -11 56Z', skin) + p('M-11 34Q0 46 11 36V46Q2 56 -11 44Z', shade);
     const ears = H.ears ? dot(-34, 3, 5.4, 8, skin) + dot(34, 3, 5.4, 8, shade) + s('M-35.5 0Q-32.5 3 -35 6.5', dark(skin, 0.32), 1.6) : '';
     const face = p(HEAD, skin) + p('M-32.5 -14C-32 -42 32 -42 32.5 -14C24 -13 14 -18 7 -26C0 -16 -16 -11 -32.5 -10Z', shade, ' opacity=".75"') + p('M32.8 -14C33.5 4 31 16 24 26C17 35 8 40 0 40C16 35 28 20 32.8 -14Z', shade, ' opacity=".7"') + dot(-22, 14, 6, 3.6, red, calm) + dot(22, 14, 6, 3.6, red, calm);
-    return H.back(hair, deep) + neck + body + wear(coat, inner, skin) + ears + face + eye(-1, E, hair, lash) + eye(1, E, hair, lash) + s('M-1 8Q3 13 -1.5 14.5', dark(skin, 0.32), 2) + mouth(name, mix(skin, '#a8323c', 0.62))
-      + H.front(hair, deep, shine) + brow(-1, E, hair, lash) + brow(1, E, hair, lash) + (look.glasses ? glasses(look.glasses) : '');
+    return H.back(hair, deep) + neck + body + wear(coat, inner, skin) + ears + face + eye(-1, E, hair, lash, pose.lid) + eye(1, E, hair, lash, pose.lid) + s('M-1 8Q3 13 -1.5 14.5', dark(skin, 0.32), 2) + mouth(name, mix(skin, '#a8323c', 0.62), pose.talk, pose.round)
+      + H.front(hair, deep, shine) + brow(-1, E, hair, lash) + brow(1, E, hair, lash) + (look.glasses ? glasses(look.glasses) : '') + (pose.arm ? arm(pose.arm, look.wear, coat, inner, skin) : '');
   };
 })();
+
+/** 說話時嘴型每秒更新的次數；人聲音量的取樣也用這個間隔 */
+export const TALK_FPS = 15;
+/** 名稱或代號都可以；沒有指定、「自動」回傳空字串，不認得回傳 null */
+export const gestureOf = (x) => (!x || x === '自動' ? '' : Object.hasOwn(GESTURES, x) ? x : Object.keys(GESTURES).find((k) => GESTURES[k] === x) ?? null);
+/** 沒有指定手勢時，依表情決定 */
+export const autoGesture = (base) => ({ 思考: 'think', 嚴肅: 'remind' })[base] ?? 'open';
+/**
+ * 這一刻的動作，只由時間決定，同一個時間一定得到相同的結果。
+ * speech 是正在說話的角色才有的 { from, to, talk, beats }：旁白起訖、嘴巴開合（每格一個 0～3）與每個語句開始的時間；
+ * gesture 是代號，空字串表示自動；show 由動畫程式自己控制手抬起的程度
+ */
+export function poseAt(ms, { name, base, dur, speech, gesture = '', show, side = -1 }) {
+  const mix32 = (h, c) => { const x = Math.imul(h ^ c, 0x9e3779b1); return (x ^ (x >>> 15)) >>> 0; }, seed = [...name].reduce((h, c) => mix32(h, c.codePointAt(0)), 7), pose = {};
+  // 眨眼：每 2～5 秒一次，不同角色錯開；開頭與結尾不眨
+  const turn = Math.floor((ms - 1300) / 3600), d = ms - 1300 - turn * 3600 - (mix32(seed, turn) % 1500);
+  if (turn >= 0 && d >= 0 && d < 180 && ms < dur - 300) pose.lid = d < 45 || d >= 130 ? 0.55 : 1;
+  const on = speech && ms >= speech.from && ms < speech.to, i = on ? Math.floor(((ms - speech.from) * TALK_FPS) / 1000) : -1;
+  if (on) {
+    pose.talk = Number(speech.talk[i] ?? 0);
+    // 每個音換一次嘴型，不要一直是同一個形狀
+    if (pose.talk) { let a = i; while (a > 0 && speech.talk[a - 1] > '0' && !(speech.talk[a] < speech.talk[a - 1] && speech.talk[a] < (speech.talk[a + 1] ?? '0'))) a--; pose.round = mix32(seed, a) % 10 < 3; }
+  }
+  const kind = gesture || (speech ? autoGesture(base) : 'none'); if (kind === 'none') return pose;
+  const smooth = (a, b) => { const t = Math.min(1, Math.max(0, (ms - a) / (b - a))); return t * t * (3 - 2 * t); };
+  let up = show;
+  if (up === undefined) {
+    const from = speech ? speech.from : 400, to = speech ? speech.to : dur, spans = [];
+    if (kind === 'wave') spans.push([from, Math.min(to, from + 2800)]);
+    else if (gesture || kind === 'think') spans.push([from, to]);
+    // 自動：說一段話抬手、下一段放下，每段至少 2.6 秒，才不會一直舉著或上下太頻繁
+    else { let at = from, lift = true; for (const b of [...speech.beats.filter((b) => b > from && b < to - 1500), to]) if (b - at >= 2600 || b === to) { if (lift) spans.push([at, b]); lift = !lift; at = b; } }
+    up = spans.reduce((u, [a, b]) => Math.max(u, smooth(a - 150, a + 350) * (1 - (b >= dur ? 0 : smooth(b - 150, b + 300)))), 0);
+  }
+  up = Math.min(1, Math.max(0, up)); if (!up) return pose;
+  const near = speech?.beats.findLast((b) => b <= ms && b > speech.from + 600), t = near === undefined ? 1 : (ms - near) / 420;
+  pose.arm = { kind, up, side, beat: kind !== 'think' && kind !== 'wave' && t < 1 ? Math.round(Math.sin(Math.PI * t) * 100) / 100 : 0, swing: kind === 'wave' ? Math.round(Math.sin(ms / 130) * 14 * 10) / 10 : 0 };
+  return pose;
+}

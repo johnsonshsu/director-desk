@@ -3,7 +3,7 @@ import { clipProblem } from '../shared/clip.ts';
 import { clock, nextStep, numberIssues, sampleShots, seconds, STATUS_NAMES, stepDone, stepName, STEPS, timeline, totalMs, usedChapters, VISUAL_NAMES } from '../shared/rules.ts';
 import { ALIGN_NAMES, alignState } from '../shared/timing.ts';
 import { isPage, layoutName } from '../shared/page.ts';
-import { GENDERS } from '../shared/voices.ts';
+import { GENDERS, poseText } from '../shared/voices.ts';
 import type { Project, TrackKind } from '../shared/types.ts';
 import { localTime } from './files.ts';
 
@@ -74,7 +74,7 @@ ${p.chapters.map((c) => { const L = p.shots.filter((s) => s.chapterId === c.id);
 
 | 序號 | 時間 | 版面 | 主題 | 說明與素材 | 畫面文字 | 角色 | 狀態 |
 |---|---|---|---|---|---|---|---|
-${T.map(({ shot: s, start, end }) => `| ${s.id} | ${clock(start)}–${clock(end)} | ${layoutName(s.layout)} | ${cell(s.summary)} | ${cell([s.note, s.advice?.idea && `呈現方式：${s.advice.idea}`].filter(Boolean).join('；'))} | ${cell(s.overlayText.join('／'))} | ${cell(s.characters.map((c) => `${who.get(c.characterId) ?? c.characterId}（${c.expression}）`).join('、'))} | ${STATUS_NAMES[s.storyboardStatus]} |`).join('\n')}
+${T.map(({ shot: s, start, end }) => `| ${s.id} | ${clock(start)}–${clock(end)} | ${layoutName(s.layout)} | ${cell(s.summary)} | ${cell([s.note, s.advice?.idea && `呈現方式：${s.advice.idea}`].filter(Boolean).join('；'))} | ${cell(s.overlayText.join('／'))} | ${cell(s.characters.map((c) => `${who.get(c.characterId) ?? c.characterId}（${poseText(c)}）`).join('、'))} | ${STATUS_NAMES[s.storyboardStatus]} |`).join('\n')}
 
 ## 人聲與畫面
 

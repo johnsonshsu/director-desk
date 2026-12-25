@@ -4,6 +4,7 @@ import { headingsOf, joined, type Line } from '../shared/lines.ts';
 import { charCount, estimateMs, MAX_OVERLAY, needsPlan, numbersIn, PROJECT_TYPES } from '../shared/rules.ts';
 import type { Advice, JobInput, Layout, PageText, PlanProposal, Project, Shot, SplitShot } from '../shared/types.ts';
 import { cells, itemOf } from '../stage/page.js';
+import { GESTURES, gestureOf } from '../stage/figure.js';
 import { AppError } from './files.ts';
 import { context, DATA_NOTE, type Plan, Rejected, scriptOf } from './jobs.ts';
 
@@ -38,9 +39,9 @@ ${KEYS.map((k) => `- ${k}：${LAYOUTS[k].name}。${LAYOUTS[k].use}`).join('\n')}
 - lack：還缺哪些資料才能做得更好，例如缺少可比較的數字；沒有就給空字串。不可自己編造數字來補。
 - other：另一個也適合的版面與它的 lines；沒有就把 layout 填 none、lines 給空陣列。
 - file：說明中有指定、而且在「專案素材」清單裡的檔名；沒有就給空字串。
-- characters：需要角色時才放，表情只能用清單中的。旁白會用第一個角色的聲音唸出來，所以說話的角色要放第一個。
+- characters：需要角色時才放，表情只能用清單中的。旁白會用第一個角色的聲音唸出來，所以說話的角色要放第一個。gesture 是手勢：角色本來就會眨眼、跟著旁白動嘴並依表情做手勢，一般填「自動」；開場打招呼用「揮手」，要觀眾看旁邊的內容用「指向畫面」，提出注意事項用「舉手提醒」。
 數字一律照旁白、說明或求證資料的寫法，不可加入其中沒有的數字，也不可自行換算。使用繁體中文（台灣用語）。`;
-const pageShape = { summary: str, layout: one(KEYS), chart: one(CHART), lines: arr(str), why: str, idea: str, lack: str, other: obj({ layout: one([...KEYS, 'none']), chart: one(CHART), lines: arr(str) }), file: str, characters: arr(obj({ name: str, expression: str })) };
+const pageShape = { summary: str, layout: one(KEYS), chart: one(CHART), lines: arr(str), why: str, idea: str, lack: str, other: obj({ layout: one([...KEYS, 'none']), chart: one(CHART), lines: arr(str) }), file: str, characters: arr(obj({ name: str, expression: str, gesture: one(['自動', ...Object.values(GESTURES)]) })) };
 const facts = (p: Project) => `專案素材：${p.assets.map((a) => a.name).join('、') || '（沒有）'}\n${p.type === '系統操作教學片' ? '這是系統操作教學片，旁白在講實際操作時優先用 screen。\n' : ''}`;
 
 const said = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -58,7 +59,7 @@ function readPage(p: Project, x: any, known: string[], who: string, hint: string
   const characters = x.characters.map((c: any) => {
     const y = p.snapshot.characters.find((z) => z.name === c.name);
     if (!y?.expressions.some((e) => e.name === c.expression)) throw new Rejected(`${who} 使用了清單外的角色或表情：${c.name}（${c.expression}）`);
-    return { characterId: y.id, expression: c.expression };
+    const gesture = gestureOf(c.gesture); return { characterId: y.id, expression: c.expression, ...(gesture && { gesture }) };
   });
   const problem = (y: PageText): string => {
     const shown = { layout: y.layout, chart: y.chart, summary, overlayText: y.lines }, made = numbersIn([summary, ...screenText(shown)].join('\n')).filter((n) => !known.includes(n));

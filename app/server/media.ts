@@ -18,25 +18,12 @@ import { AppError } from './files.ts';
 import { type Models, runPython, SPEAKERS } from './models.ts';
 import { isDrawn, layoutName } from '../shared/page.ts';
 import { drawShot, stillGood } from './pictures.ts';
+import { wavMs } from './wav.ts';
 import { orderLeft, pictureHash, type ProjectStore, renderHash } from './projects.ts';
 
 /** 聽寫結果和旁白相符的程度低於這個比例，就當成唸得不清楚，要重做 */
 const UNCLEAR = 0.9;
 const SCRIPT = join(import.meta.dirname, '../python/speech.py');
-
-/** 讀取 WAV 檔頭；只接受一般的 16 位元 PCM，回傳長度（毫秒） */
-export function wavMs(b: Buffer): number {
-  const bad = () => new AppError('聲音檔格式不正確', 415);
-  if (b.length < 44 || b.toString('latin1', 0, 4) !== 'RIFF' || b.toString('latin1', 8, 12) !== 'WAVE') throw bad();
-  let rate = 0, block = 0;
-  for (let i = 12; i + 8 <= b.length;) {
-    const id = b.toString('latin1', i, i + 4), size = b.readUInt32LE(i + 4);
-    if (id === 'fmt ') { if (size < 16 || i + 24 > b.length || b.readUInt16LE(i + 8) !== 1 || b.readUInt16LE(i + 22) !== 16) throw bad(); rate = b.readUInt32LE(i + 12); block = b.readUInt16LE(i + 20); }
-    if (id === 'data') { if (!rate || !block) throw bad(); return Math.round((Math.min(size, b.length - i - 8) / block / rate) * 1000); }
-    i += 8 + size + (size % 2);
-  }
-  throw bad();
-}
 
 type Run = { task: MediaTask; stop: AbortController; done: Promise<void> };
 const STAGES = ['voice', 'align', 'picture', 'check'] as const;

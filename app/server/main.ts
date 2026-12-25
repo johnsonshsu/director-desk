@@ -28,6 +28,7 @@ import { STAGE_CSP, STAGE_HTML } from './stage.ts';
 import { checkLink } from './links.ts';
 import { probe } from './ffmpeg.ts';
 import { ProjectStore } from './projects.ts';
+import { recycle } from './recycle.ts';
 import { MAX_BYTES, Templates } from './templates.ts';
 import { Renderer } from './render.ts';
 import { receive } from './upload.ts';
@@ -39,7 +40,7 @@ const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsaf
 const FILE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const KINDS: LibraryKind[] = ['characters', 'styles', 'fonts', 'audio'];
 
-export interface Options { dataDir: string; apiBase?: string; speechBase?: string; credentialPrefix?: string; port?: number; catalog?: Catalog; /** 到哪些資料夾尋找已經下載過的模型 */ hubs?: string[] }
+export interface Options { dataDir: string; apiBase?: string; speechBase?: string; credentialPrefix?: string; port?: number; catalog?: Catalog; /** 到哪些資料夾尋找已經下載過的模型 */ hubs?: string[]; /** 測試時不使用真正的資源回收筒 */ recycle?: typeof recycle }
 
 export async function start(o: Options) {
   const lib = new LibraryStore(o.dataDir);
@@ -86,12 +87,15 @@ export async function start(o: Options) {
   };
 
   const inProgram = (dir: string) => `${resolve(dir)}\\`.toLowerCase().startsWith(`${PROGRAM}\\`.toLowerCase());
+  /** 專案與模型分開存放：刪除或搬移專案時不會影響共用的模型 */
+  const overlap = (a: string, b: string) => { const x = `${resolve(a)}\\`.toLowerCase(), y = `${resolve(b)}\\`.toLowerCase(); return x.startsWith(y) || y.startsWith(x); };
   async function saveSettings(patch: Partial<Settings>) {
     const s = structuredClone(lib.settings);
     if (patch.projectsRoot !== undefined) {
       const dir = patch.projectsRoot.trim();
       if (!isAbsolute(dir)) throw new AppError('請輸入完整路徑，例如 D:\\影片專案');
       if (inProgram(dir)) throw new AppError('專案不能放在程式資料夾內');
+      if (overlap(dir, patch.modelsRoot?.trim() || models.root)) throw new AppError('專案與模型要放在不同的資料夾，其中一個也不能放在另一個裡面');
       s.projectsRoot = resolve(dir);
       const at = await stat(s.projectsRoot).catch(() => null);
       if (at && !at.isDirectory()) throw new AppError('這個路徑是檔案，不是資料夾');
@@ -111,6 +115,7 @@ export async function start(o: Options) {
       const dir = patch.modelsRoot.trim();
       if (dir && !isAbsolute(dir)) throw new AppError('請輸入完整路徑，例如 D:\\模型');
       if (dir && inProgram(dir)) throw new AppError('模型不能放在程式資料夾內');
+      if (overlap(dir || join(o.dataDir, 'models'), s.projectsRoot)) throw new AppError('模型由所有專案共用，不能和專案放在一起。請選擇專案資料夾以外的位置');
       if (dir && !(await stat(dir).catch(() => null)) && !(await stat(dirname(resolve(dir))).catch(() => null))) throw new AppError('找不到上一層資料夾，請確認路徑');
       if ((await models.view()).models.some((m) => m.state === 'down' || m.state === 'paused')) throw new AppError('有模型還沒下載完，請先完成或取消，再更換位置', 409);
       s.modelsRoot = dir && resolve(dir);
@@ -210,6 +215,7 @@ export async function start(o: Options) {
         if (b === 'compare' && c && path[4]) return store.compare(a, c, path[4]);
         if (b === 'handoff') return { markdown: handoffMarkdown(await store.get(a)) };
         break;
+      case 'DELETE projects': if (!a || b) break; idle(a); await store.remove(a, o.recycle ?? recycle); jobs.forget(a); media.forget(a); renders.forget(a); return store.list();
       case 'POST projects': {
         if (!a) { const { name, type } = await json<{ name: string; type: never }>(req); return store.create(name, type); }
         if (b === 'op') {

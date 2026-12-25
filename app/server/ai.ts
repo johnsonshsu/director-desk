@@ -147,13 +147,15 @@ export class Ai {
   /** 開始工作前先確認：會計費的 AI 要使用者同意過一次 */
   allow(c: AiChoice) { const p = this.provider(c.provider); if (p.method === 'API KEY' && p.state !== 'none' && !this.#paid()) throw new AppError(UNPAID, 409); }
   provider(id: ProviderId) { const p = this.providers.find((x) => x.id === id); if (!p) throw new AppError('不支援的 AI', 404); return p; }
+  #turn: Partial<Record<ProviderId, number>> = {};
   async check(id: ProviderId) {
-    const p = this.provider(id);
+    // 同時檢查多次時只採用最後開始的那次，避免啟動時的舊結果蓋掉剛設定的金鑰
+    const p = this.provider(id), turn = this.#turn[id] = (this.#turn[id] ?? 0) + 1, late = () => this.#turn[id] !== turn;
     try {
-      if (id === 'claude-api') p.keyTail = (await this.#keys.get(id)).slice(-4) || undefined;
-      const { models, ...s } = await this.#adapters[id].check(AbortSignal.timeout(20000));
+      if (id === 'claude-api') { const tail = (await this.#keys.get(id)).slice(-4) || undefined; if (late()) return p; p.keyTail = tail; }
+      const { models, ...s } = await this.#adapters[id].check(AbortSignal.timeout(20000)); if (late()) return p;
       Object.assign(p, s, models && { models });
-    } catch (e) { p.state = (e instanceof AiError && e.state) || 'down'; p.detail = e instanceof AiError || e instanceof AppError ? e.message : '檢查時沒有回應'; }
+    } catch (e) { if (late()) return p; p.state = (e instanceof AiError && e.state) || 'down'; p.detail = e instanceof AiError || e instanceof AppError ? e.message : '檢查時沒有回應'; }
     p.checkedAt = now();
     return p;
   }

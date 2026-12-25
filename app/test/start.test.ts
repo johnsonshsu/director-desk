@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Ai } from '../server/ai.ts';
 import { findBrowser } from '../server/browser.ts';
-import type { Credentials } from '../server/credentials.ts';
+import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
 import { NAMES, projectsHome } from '../server/place.ts';
 import type { AppState, Job, Op, Project } from '../shared/types.ts';
@@ -97,4 +97,15 @@ test('由「導演台.exe」啟動：回報網址，標準輸入關閉就正常�
   assert.equal((await (await fetch(`${url}/api/ping`, { headers: { 'x-director': '1' } })).json() as any).app, 'director-desk');
   const end = new Promise((r) => p.on('exit', r)); p.stdin.end(); assert.equal(await end, 0);
   await assert.rejects(stat(join(home, 'running.json')), '結束後要移除執行紀錄');
+});
+
+test('啟動時讀取較慢，不會蓋掉剛存好的金鑰', async () => {
+  let saved = '', slow: ((v: string) => void)[] = [];
+  const box = new Credentials('假的', async (x) => { if (x.action === 'read') return new Promise<string>((r) => { slow.push(r); }); saved = x.action === 'write' ? x.secret! : ''; return ''; });
+  const first = box.get('a'); await box.set('a', KEY); slow[0](''); assert.equal(await first, KEY); assert.equal(await box.get('a'), KEY); assert.equal(saved, KEY);
+  const second = box.get('b'); await box.delete('b'); slow[1]('舊的'); assert.equal(await second, '', '剛刪除的金鑰也不會跑回來');
+  // 啟動時的檢查比較慢，晚一步回來的舊結果不能蓋掉新結果
+  const wait: ((v: string) => void)[] = [], ai = new Ai({ get: () => new Promise<string>((r) => { wait.push(r); }) } as unknown as Credentials, () => '', app.origin), p = ai.provider('claude-api');
+  const old = ai.check('claude-api'), now = ai.check('claude-api'); wait[1](''); while (wait.length < 3) await new Promise((r) => setTimeout(r, 1)); wait[2](''); await now; assert.equal(p.state, 'none');
+  p.state = 'ok'; p.keyTail = '1234'; wait[0](''); await old; assert.equal(p.state, 'ok'); assert.equal(p.keyTail, '1234');
 });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { request } from 'node:http';
@@ -22,7 +22,7 @@ const fake = createServer(async (req, res) => {
   if (req.headers['x-api-key'] !== KEY) return send(401, { error: { message: 'invalid' } });
   if (req.url?.startsWith('/v1/models')) return send(200, { data: [{ id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', capabilities: { structured_outputs: { supported: true }, effort: { low: { supported: true }, medium: { supported: true } } } }] });
   seen.push(JSON.parse(b));
-  const r = replies.shift() as any;
+  const r = replies.shift() as any; await r?.wait;
   if (r?.status) return send(r.status, { error: { message: r.message } });
   send(200, { stop_reason: r?.stop ?? 'end_turn', content: [{ type: 'text', text: JSON.stringify(r?.data ?? r) }], usage: { output_tokens: 10 } });
 });
@@ -42,7 +42,9 @@ const job = async (f: string, input: JobInput, reply: unknown[]) => {
 };
 const plan = (id: string, o = {}) => ({ id, layout: 'animation', chart: 'bar', summary: '光穿過空氣', lines: [], why: '要看過程', idea: '藍色光線由左上角前進後散開', lack: '', other: { layout: 'none', chart: 'bar', lines: [] }, file: '', characters: [], ...o });
 
-const boot = () => start({ dataDir: join(dir, 'data'), credentialPrefix: PREFIX, apiBase: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` });
+/** 不使用真正的資源回收筒 */
+let bin: 'ok' | 'cancel' | 'fail' = 'ok';
+const boot = () => start({ recycle: async (d) => { if (bin === 'ok') await rename(d, join(dir, `回收筒-${Date.now()}`)); return bin; }, dataDir: join(dir, 'data'), credentialPrefix: PREFIX, apiBase: `http://127.0.0.1:${(fake.address() as AddressInfo).port}` });
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'director-測試 空格-'));
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
@@ -269,4 +271,34 @@ test('連結檢查不連到本機；AI 額度不足時顯示原因', async () =>
   assert.equal(j.state, 'error'); assert.match(j.error, /餘額不足/);
   assert.equal((await ok<AppState>('GET', 'state')).providers.find((x) => x.id === 'claude-api')!.state, 'quota');
   assert.match((await job(p.folder, { kind: 'check' }, [{ stop: 'refusal', data: {} }])).error, /安全規範/);
+});
+
+test('刪除專案：移到資源回收筒，同名的新專案不會看到舊紀錄', async () => {
+  const make = () => ok('POST', 'projects', { name: '重做', type: '專業知識教學' }), names = async () => (await ok<any[]>('GET', 'projects')).map((x) => x.folder), del = (f: string) => call('DELETE', P(f));
+  const p = await make(), other = await ok('POST', 'projects', { name: '不要動', type: '專業知識教學' }); await op(p.folder, { op: 'pasteScript', text: '一段講稿。' });
+  // 工作進行中不能刪除
+  let go = () => {}; replies = [{ wait: new Promise<void>((r) => { go = r; }), data: { findings: [] } }]; seen = [];
+  let j = await ok<Job>('POST', `${P(p.folder)}/job`, { kind: 'check' }); const busy = await del(p.folder); go(); assert.equal(busy.status, 409); assert.match(busy.data.error, /正在進行/);
+  while (j.state === 'running') { await new Promise((r) => setTimeout(r, 20)); j = await ok<Job>('GET', `jobs/${j.id}`); }
+  // 有檔案正在使用、取消或失敗時，專案完整保留
+  const f = await open(join(p.path, 'script.json')); try { const r = await del(p.folder); assert.equal(r.status, 409); assert.match(r.data.error, /正在使用/); } finally { await f.close(); }
+  for (const [x, why] of [['cancel', /沒有刪除/], ['fail', /無法移到資源回收筒/]] as const) { bin = x; const r = await del(p.folder); assert.ok(r.status >= 400); assert.match(r.data.error, why); } bin = 'ok';
+  assert.equal((await ok('GET', P(p.folder))).shots.length, 1);
+  const L = await ok<any[]>('DELETE', P(p.folder)); assert.ok(!L.some((x) => x.folder === p.folder) && L.some((x) => x.folder === other.folder)); await assert.rejects(stat(p.path));
+  assert.equal((await call('GET', `jobs/${j.id}`)).status, 404, '舊工作的紀錄要一起清掉');
+  const again = await make(); assert.equal(again.folder, p.folder); assert.equal(again.shots.length, 0); assert.deepEqual(await ok('GET', `${P(p.folder)}/media`), []);
+  // 損壞的專案也能刪除；不是專案的資料夾不能刪除
+  await writeFile(join(again.path, 'project.json'), '{壞掉'); await ok('DELETE', P(again.folder)); assert.ok(!(await names()).includes(again.folder));
+  const root = join(p.path, '..'); await mkdir(join(root, '我的照片')); assert.equal((await del('我的照片')).status, 404); await stat(join(root, '我的照片'));
+  assert.equal((await call('DELETE', `projects/${encodeURIComponent('..\\data')}`)).status, 400); assert.equal((await call('DELETE', 'projects')).status, 404);
+});
+
+test('專案與模型的資料夾分開', async () => {
+  const s = await ok<AppState>('GET', 'state'), root = s.settings.projectsRoot, set = (o: object) => call('PATCH', 'settings', o);
+  assert.equal(s.models.root, join(dir, 'data/models'), '沒指定時放在設定資料夾，不在專案裡');
+  for (const d of [root, root.toUpperCase(), join(root, '模型'), dir]) { const r = await set({ modelsRoot: d }); assert.equal(r.status, 400, d); assert.match(r.data.error, /不能和專案放在一起/); }
+  const M = join(dir, '共用模型'); assert.equal((await set({ modelsRoot: M })).status, 200);
+  for (const d of [M, join(M, '專案')]) { const r = await set({ projectsRoot: d }); assert.equal(r.status, 400, d); assert.match(r.data.error, /不同的資料夾/); }
+  assert.equal((await set({ projectsRoot: join(dir, '共用模型2') })).status, 200, '只是名稱開頭相同，不算在裡面'); const n = await ok<AppState>('PATCH', 'settings', { projectsRoot: root, modelsRoot: '' });
+  assert.deepEqual([n.settings.projectsRoot, n.models.root], [root, join(dir, 'data/models')]);
 });

@@ -140,6 +140,8 @@ export class Jobs {
   get(id: string) { const j = this.#jobs.get(id); if (!j) throw new AppError('找不到這筆 AI 工作，請重新產生', 404); return { ...j, ms: j.state === 'running' ? Date.now() - j.startedAt : j.ms }; }
   running = () => [...this.#jobs.values()].filter((j) => j.state === 'running').length;
   busy = (folder?: string) => [...this.#jobs.values()].some((j) => (!folder || j.folder === folder) && j.state === 'running');
+  /** 專案刪除後清掉紀錄，避免出現在之後同名的專案 */
+  forget(folder: string) { for (const [id, j] of this.#jobs) if (j.folder === folder) { this.#jobs.delete(id); this.#stops.delete(id); } }
   markApplied(id: string) { this.#jobs.get(id)!.applied = true; }
   cancel(id: string) { this.get(id); this.#stops.get(id)?.abort(); }
   stopAll() { for (const c of this.#stops.values()) c.abort(); }

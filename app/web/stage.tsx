@@ -59,6 +59,8 @@ export function StageView({ onLink, children }: { onLink(l: StageLink | null): v
 let shared: AudioContext | null = null;
 export const audioContext = () => (shared ??= new AudioContext());
 const cache = new Map<string, Promise<AudioBuffer>>();
+/** 專案刪除後，同名的新專案會用到相同的網址，不能播放舊的聲音 */
+export const forgetAudio = (folder: string) => { const at = shotFile(folder, '', '').replace(/\/+$/, '/'); for (const k of cache.keys()) if (k.startsWith(at)) cache.delete(k); };
 export function loadVoice(url: string) {
   let b = cache.get(url);
   if (!b) { b = fetch(url).then((r) => { if (!r.ok) throw new Error('讀不到人聲檔'); return r.arrayBuffer(); }).then((x) => audioContext().decodeAudioData(x)); b.catch(() => cache.delete(url)); cache.set(url, b); if (cache.size > 80) cache.delete(cache.keys().next().value!); }

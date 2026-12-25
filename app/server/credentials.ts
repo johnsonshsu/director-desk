@@ -37,11 +37,15 @@ const call = (input: { action: 'write' | 'read' | 'delete'; target: string; secr
 export class Credentials {
   prefix: string;
   #cache = new Map<string, string>();
-  constructor(prefix = NAMES.keys) { this.prefix = prefix; }
+  #call: typeof call;
+  constructor(prefix = NAMES.keys, io = call) { this.prefix = prefix; this.#call = io; }
   async get(name: string) {
-    if (!this.#cache.has(name)) this.#cache.set(name, await call({ action: 'read', target: `${this.prefix}/${name}` }));
+    if (!this.#cache.has(name)) {
+      const old = await this.#call({ action: 'read', target: `${this.prefix}/${name}` });
+      if (!this.#cache.has(name)) this.#cache.set(name, old); // 讀取期間可能剛存入新的金鑰，不能用舊內容蓋掉
+    }
     return this.#cache.get(name)!;
   }
-  async set(name: string, secret: string) { await call({ action: 'write', target: `${this.prefix}/${name}`, secret }); this.#cache.set(name, secret); }
-  async delete(name: string) { await call({ action: 'delete', target: `${this.prefix}/${name}` }); this.#cache.set(name, ''); }
+  async set(name: string, secret: string) { await this.#call({ action: 'write', target: `${this.prefix}/${name}`, secret }); this.#cache.set(name, secret); }
+  async delete(name: string) { await this.#call({ action: 'delete', target: `${this.prefix}/${name}` }); this.#cache.set(name, ''); }
 }

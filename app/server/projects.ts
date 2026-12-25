@@ -1,6 +1,6 @@
 // 專案服務：每個專案一個資料夾，所有修改都在這裡檢查規則後才寫入
 import { randomUUID } from 'node:crypto';
-import { cp, mkdir, readdir, stat } from 'node:fs/promises';
+import { cp, lstat, mkdir, readdir, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
 import { joined } from '../shared/lines.ts';
@@ -11,6 +11,7 @@ import { checkMarks, cuesOf } from '../shared/timing.ts';
 import { isLayout, oldOf, pageOf, screenText, upgradeShot, visualOf } from '../shared/page.ts';
 import { PROJECT_SCHEMA, SCHEMA } from '../shared/types.ts';
 import type { Anchor, AudioPick, Bounds, ChangeOrder, Chapter, ChapterReview, Character, Clip, Component, Finding, FontSet, Handoff, Job, Mix, Note, Op, PictureTake, PlanProposal, Project, ProjectSummary, ProjectType, ProofFinding, Reading, Render, RenderPart, RenderTarget, ReviewStatus, Shot, ShotCheck, ShotPatch, SkeletonShot, Sound, Snapshot, SourceRef, Style, VersionDiff, VersionInfo, VoiceTake } from '../shared/types.ts';
+import type { Recycled } from './recycle.ts';
 import { AppError, inside, now, readJson, safeName, stamp, toTrash, writeAtomic, writeJson } from './files.ts';
 import { probe } from './ffmpeg.ts';
 import { missingChars } from './glyphs.ts';
@@ -125,6 +126,17 @@ export class ProjectStore {
     return this.#view(folder, x);
   }
   #registering: Promise<void> = Promise.resolve();
+
+  /** 整個專案移到資源回收筒。登記資料保留，從資源回收筒還原後可以直接繼續使用 */
+  remove = (folder: string, recycle: (dir: string) => Promise<Recycled>) => this.#lock(folder, async () => {
+    const dir = this.dir(folder), at = await lstat(dir).catch(() => null);
+    if (!at?.isDirectory() || !(await stat(join(dir, 'project.json')).catch(() => null))) throw new AppError('找不到這個專案', 404);
+    // 先試著改名：有檔案正在使用時整個不動，避免只刪掉一部分
+    const probe = `${dir}~`; try { await rename(dir, probe); await rename(probe, dir); } catch { throw new AppError('專案裡有檔案正在使用。請關閉正在播放的影片，或開著這個資料夾的程式，再試一次', 409); }
+    const r = await recycle(dir);
+    if (r === 'cancel') throw new AppError('已取消，專案沒有刪除', 409);
+    if (r !== 'ok') throw new AppError(`無法移到資源回收筒，專案可能還在原位置：${dir}`, 500);
+  });
 
   get = (folder: string) => this.#lock(folder, async () => this.#view(folder, await this.#must(folder)));
 

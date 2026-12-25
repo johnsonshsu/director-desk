@@ -5,7 +5,7 @@ import type { AiChoice, AiTask, AppState, AudioItem, Character, Font, Gender, Li
 import { api, libFile, useApp, when } from './api.ts';
 import { fontAvailable, fontStack, Portrait, StyleSample } from './figure.tsx';
 import { STATE_NAMES } from './main.tsx';
-import { ModelsPage } from './models.tsx';
+import { ModelsPage, ModelsRoot } from './models.tsx';
 import { AutoText, Dialog, Empty, Field, Head, newId, pickFile } from './ui.tsx';
 import { VoicePage, VoiceSelect } from './voice.tsx';
 
@@ -45,10 +45,11 @@ function General() {
     <Head title="一般" />
     <div className="stack lg" style={{ maxWidth: 760 }}>
       <form className="panel stack" onSubmit={(e) => { e.preventDefault(); void save({ projectsRoot: root }); }}>
-        <Field label="專案存放位置" hint="更換後，原位置的專案不會搬移，也不會刪除；要在新位置繼續使用，請自行把專案資料夾搬過去。"><input type="text" value={root} onChange={(e) => setRoot(e.target.value)} /></Field>
+        <Field label="專案預設資料夾" hint="新專案都建立在這裡，每個專案一個資料夾；首頁也只列出這裡的專案。更換後，原位置的專案不會搬移，也不會刪除；要在新位置繼續使用，請自行把專案資料夾搬過去。"><input type="text" value={root} onChange={(e) => setRoot(e.target.value)} /></Field>
         {state.rootWarning && <div className="note small">{state.rootWarning}</div>}
         <button className="btn" style={{ justifySelf: 'start' }} disabled={root.trim() === state.settings.projectsRoot}>更換位置</button>
       </form>
+      <ModelsRoot />
       <section className="panel"><Field label="求證人名稱" hint="你按下「已求證」時，會和日期一起記錄在專案裡。"><AutoText value={state.settings.reviewer} maxLength={40} placeholder="例：你的名字" save={(reviewer) => void save({ reviewer })} /></Field></section>
       <p className="small muted wrap">設定資料存放在：{state.dataDir}<br />版本 {state.version}</p>
     </div>

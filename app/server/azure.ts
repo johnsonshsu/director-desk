@@ -60,10 +60,12 @@ export class Azure {
   async deleteKey() { await this.#keys.delete(KEY); this.#previews.clear(); }
   hasKey = async () => !!(await this.#keys.get(KEY));
 
+  #turn = 0;
   async check() {
-    const set = (state: CloudState['state'], detail: string, voices?: CloudState['voices']) => { Object.assign(this.state, { state, detail, checkedAt: now() }, voices && { voices }); };
+    const turn = ++this.#turn, late = () => this.#turn !== turn; // 只採用最後開始的那次檢查
+    const set = (state: CloudState['state'], detail: string, voices?: CloudState['voices']) => { if (!late()) Object.assign(this.state, { state, detail, checkedAt: now() }, voices && { voices }); };
     try {
-      const key = await this.#keys.get(KEY), region = this.#region();
+      const key = await this.#keys.get(KEY), region = this.#region(); if (late()) return this.state;
       this.state.keyTail = key.slice(-4) || undefined; this.state.region = region;
       if (!key || !region) { set('none', '還沒設定金鑰'); return this.state; }
       const r = await fetch(this.#url('/cognitiveservices/voices/list'), { headers: { [HEADER]: key }, redirect: 'error', signal: AbortSignal.timeout(15000) });

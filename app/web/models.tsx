@@ -9,8 +9,13 @@ const gb = (n: number) => (n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).
 const STATES: Record<ModelInfo['state'], [string, string]> = { none: ['未安裝', 'none'], down: ['下載中', 'login'], paused: ['已暫停', 'login'], broken: ['尚未完整', 'down'], ok: ['已安裝', 'ok'] };
 type Open = { kind: 'get' | 'link' | 'remove'; id: string };
 
+/** 模型資料夾：「一般」與「模型管理」共用 */
+export function ModelsRoot() {
+  const { state, setState, attempt, toast } = useApp(), M = state.models, [root, setRoot] = useState(M.root);
+  return <form className="panel stack" style={{ maxWidth: 760 }} onSubmit={(e) => { e.preventDefault(); void attempt(async () => { const s = await api<typeof state>('PATCH', 'settings', { modelsRoot: root }); setState(s); setRoot(s.models.root); toast('已更換模型資料夾'); }); }}><Field label="模型資料夾" hint={`所有專案共用，刪除或更換專案不會影響模型。這個磁碟剩餘 ${gb(M.free)}。更換後，已下載的模型留在原位置，仍可使用。`}><input type="text" value={root} onChange={(e) => setRoot(e.target.value)} /></Field><button className="btn" style={{ justifySelf: 'start' }} disabled={!root.trim() || root.trim() === M.root}>更換位置</button></form>;
+}
 export function ModelsPage() {
-  const { state, setState, attempt, toast } = useApp(), M = state.models, [open, setOpen] = useState<Open | null>(null), [root, setRoot] = useState(M.root), cur = M.models.find((m) => m.id === open?.id), live = M.models.some((m) => m.state === 'down'), ollama = state.providers.find((x) => x.id === 'ollama')!;
+  const { state, setState, attempt, toast } = useApp(), M = state.models, [open, setOpen] = useState<Open | null>(null), cur = M.models.find((m) => m.id === open?.id), live = M.models.some((m) => m.state === 'down'), ollama = state.providers.find((x) => x.id === 'ollama')!;
   const apply = (models: ModelsState) => setState({ ...state, models });
   useEffect(() => { void api<ModelsState>('GET', 'models').then(apply, () => {}); }, []);
   useEffect(() => { if (!live) return; const t = setInterval(() => { void api<ModelsState>('GET', 'models').then((n) => { for (const m of n.models) if (m.ready && M.models.find((x) => x.id === m.id)?.state === 'down') toast(`${m.name} 已安裝，檔案核對完成`); apply(n); }, () => {}); }, 1000); return () => clearInterval(t); });
@@ -25,9 +30,9 @@ export function ModelsPage() {
       <div className="row">{m.state === 'down' ? <>{b('暫停', () => act(m.id, 'pause'))}{b('取消', () => act(m.id, 'cancel', {}, '已取消，未完成的檔案已清除'))}</> : m.state === 'paused' ? <>{b('繼續', () => act(m.id, 'download'), true)}{b('取消', () => act(m.id, 'cancel', {}, '已取消，未完成的檔案已清除'))}</> : <>{m.state !== 'ok' && b(m.state === 'broken' ? '繼續下載' : '下載', () => setOpen({ kind: 'get', id: m.id }), true)}{m.state !== 'ok' && b('使用現有資料夾', () => setOpen({ kind: 'link', id: m.id }))}{(m.state !== 'none' || some) && b(m.frees ? '移除' : '取消使用', () => setOpen({ kind: 'remove', id: m.id }))}</>}</div></section>;
   };
   return <>
-    <Head title="模型管理" desc="模型都是選配，按下「下載」並確認後才會下載。沒有安裝時，其他功能照常運作。" />
+    <Head title="模型管理" desc="模型由所有專案共用，都是選配，按下「下載」並確認後才會下載。沒有安裝時，其他功能照常運作。" />
     <div className="stack lg">
-      <form className="panel stack" style={{ maxWidth: 760 }} onSubmit={(e) => { e.preventDefault(); void attempt(async () => { const s = await api<typeof state>('PATCH', 'settings', { modelsRoot: root }); setState(s); setRoot(s.models.root); toast('已更換存放位置'); }); }}><Field label="下載的存放位置" hint={`這個磁碟剩餘 ${gb(M.free)}。更換後，已下載的模型留在原位置，仍可使用。`}><input type="text" value={root} onChange={(e) => setRoot(e.target.value)} /></Field><button className="btn" style={{ justifySelf: 'start' }} disabled={!root.trim() || root.trim() === M.root}>更換位置</button></form>
+      <ModelsRoot />
       {([['tts', '本機 TTS', <>在自己的電腦產生人聲。不安裝也可以<a href="#/settings/voice">自己錄音</a>。</>], ['asr', '語音辨識', <>自動找出每個字的時間，讓動畫對齊旁白。不安裝也可以<a href="#/settings/voice">手動對齊旁白</a>。</>]] as const).map(([k, t, d]) => <section className="stack" key={k}><div><h2>{t}</h2><p className="small muted">{d}</p></div><div className="cols c2">{M.models.filter((m) => m.kind === k).map(row)}</div></section>)}
       <section className="panel row between"><div className="grow"><h2>Ollama 模型</h2><p className="small muted">由 Ollama 自行管理，這裡只顯示狀態。{ollama.models.length > 0 && `目前有 ${ollama.models.length} 個模型。`}<a href="https://ollama.com" target="_blank" rel="noopener noreferrer">Ollama 官網</a></p></div><span className="row small"><span className={`dot ${ollama.state}`} />{STATE_NAMES[ollama.state]}</span></section></div>
     {cur && open?.kind === 'get' && <GetDialog m={cur} state={M} onClose={() => setOpen(null)} start={() => act(cur.id, 'download')} />}

@@ -50,6 +50,8 @@ export class Media {
   cancel(id: string) { const r = this.#runs.get(id); if (!r) throw new AppError('找不到這個工作', 404); r.stop.abort(); }
   dismiss(id: string) { const r = this.#runs.get(id); if (r && r.task.state !== 'running') this.#runs.delete(id); }
   stopAll() { for (const r of this.#runs.values()) r.stop.abort(); }
+  /** 專案刪除後清掉紀錄，避免同名的新專案看到舊工作，或因此跳過自動對齊 */
+  forget(folder: string) { for (const [id, r] of this.#runs) if (r.task.folder === folder) this.#runs.delete(id); for (const k of this.#tried) if (k.startsWith(`${folder}/`)) this.#tried.delete(k); }
 
   /** orderId 表示由修改單開始；look 表示自動檢查時請 AI 看畫面 */
   async start(folder: string, kind: TaskKind, ids: string[], { note = '', orderId, look = false }: { note?: string; orderId?: string; look?: boolean } = {}): Promise<MediaTask> {

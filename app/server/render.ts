@@ -42,6 +42,8 @@ export class Renderer {
   resume(id: string) { const r = this.#get(id); if (r.task.state !== 'paused') return; r.task.state = 'running'; r.task.startedAt = Date.now(); r.open(); }
   cancel(id: string) { const r = this.#get(id); r.stop.abort(); r.open(); }
   dismiss(id: string) { const r = this.#runs.get(id); if (r && !['running', 'paused'].includes(r.task.state)) this.#runs.delete(id); }
+  /** 專案刪除後清掉紀錄，避免出現在之後同名的專案 */
+  forget(folder: string) { for (const [id, r] of this.#runs) if (r.task.folder === folder) this.#runs.delete(id); }
   stopAll() { for (const r of this.#runs.values()) { r.stop.abort(); r.open(); } }
 
   async start(folder: string, q: RenderRequest): Promise<RenderTask> {

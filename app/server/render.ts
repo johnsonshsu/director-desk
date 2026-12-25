@@ -1,6 +1,5 @@
 // 輸出影片：以分鏡為單位逐格算圖，內容沒變就沿用；再串接、混音。可以暫停、取消，重新開始時接著做
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { availableParallelism, freemem } from 'node:os';
 import { extname, join } from 'node:path';
@@ -16,10 +15,10 @@ import { AppError, inside, localTime, now, safeName } from './files.ts';
 import { loudness, mixTo } from './mix.ts';
 import { stageAssets } from './pictures.ts';
 import { partsOf, type ProjectStore } from './projects.ts';
-import { STAGE_HTML } from './stage.ts';
+import { source, STAGE_HTML } from './stage.ts';
 
 /** 算圖方式有變動時加一，舊的分鏡檔就不會被沿用 */
-const VERSION = 1, CODE = createHash('sha256').update(STAGE_HTML).update(readFileSync(join(import.meta.dirname, '../shared/clip.ts'))).digest('hex');
+const VERSION = 1, CODE = createHash('sha256').update(STAGE_HTML).update(source('shared/clip.ts')).digest('hex');
 type Run = { task: RenderTask; stop: AbortController; gate: Promise<void>; open: () => void; base: number };
 type Assets = Awaited<ReturnType<typeof stageAssets>>;
 export interface RenderRequest { target: RenderTarget; chapterId?: string; spec: OutputSpec; workers?: number }

@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const DIR = join(import.meta.dirname, '../stage'), read = (f: string) => readFileSync(join(DIR, f), 'utf8');
+/** 讀取程式檔並統一換行。瀏覽器解析網頁時會把 CRLF 換成 LF，雜湊必須用同樣的內容計算，否則動畫程式會被擋下 */
+export const source = (path: string) => readFileSync(join(import.meta.dirname, '..', path), 'utf8').replace(/\r\n?/g, '\n');
+const read = (f: string) => source(`stage/${f}`);
 const worker = read('worker.js').replace('/*__PAGE__*/', () => `${read('page.js').replace(/^export /gm, '')}\n`);
 const script = `const WORKER = ${JSON.stringify(worker).replace(/</g, '\\u003c')};\n${read('host.js').replace(/<\/script/gi, '<\\/script')}`;
 const rules = `default-src 'none'; script-src 'sha256-${createHash('sha256').update(script).digest('base64')}' blob:; worker-src blob:; style-src 'unsafe-inline'; img-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'`;

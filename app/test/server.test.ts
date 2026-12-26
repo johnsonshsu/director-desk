@@ -109,17 +109,16 @@ test('從新增專案做到分鏡全部審核', async () => {
   await deny(f, { op: 'deleteShot', id: 'S01' }, /已定稿/);
   assert.equal((await call('POST', `${P(f)}/job`, { kind: 'rewrite', id: 'S01', note: '' })).status, 409, '定稿後 AI 不能改寫');
 
-  // AI 分鏡：範圍外的編號、清單外的表情、編造的數字都會被退回
+  // AI 分鏡：編造的數字會被退回；清單外的表情改用「平常」，不必整份重做
   j = await job(f, { kind: 'plan', ids: ['S01', 'S02'], note: '' }, [
     { shots: [plan('S01'), plan('S02', { layout: 'title', lines: ['77 倍'] })] },
-    { shots: [plan('S01', { characters: [{ name: '阿光', expression: '大哭' }] }), plan('S02')] },
-    { shots: [plan('S01', { characters: [{ name: '阿光', expression: '微笑', gesture: '揮手' }] }), plan('S02', { layout: 'list', idea: '', lines: ['約 40 倍', '藍光', '紅光', '路徑'], lack: '各時段的路徑長度', other: { layout: 'chart', chart: 'bar', lines: ['中午 | 1 倍'] } })] },
+    { shots: [plan('S01', { characters: [{ name: '阿光', expression: '大哭', gesture: '揮手' }, { name: '路人甲', expression: '微笑' }] }), plan('S02', { layout: 'list', idea: '', lines: ['約 40 倍', '藍光', '紅光', '路徑'], lack: '各時段的路徑長度', other: { layout: 'chart', chart: 'bar', lines: ['中午 | 1 倍'] } })] },
   ]);
-  assert.equal(j.state, 'done', j.error); assert.match(seen[1].messages[0].content, /77/); assert.match(seen[2].messages[0].content, /大哭/);
+  assert.equal(j.state, 'done', j.error); assert.match(seen[1].messages[0].content, /77/); assert.equal(seen.length, 2, '表情與角色寫錯時不重做');
   p = await op(f, { op: 'applyJob', jobId: j.id });
   assert.ok(p.shots.every((s) => s.storyboardStatus === 'pending'), 'AI 不能把分鏡改成已審核');
-  const who = p.shots[0].characters[0]; assert.equal(who.gesture, 'wave', 'AI 選的手勢'); await deny(f, { op: 'shot', id: 'S01', patch: { characters: [{ ...who, gesture: '倒立' as never }] } }, /手勢/);
-  p = await op(f, { op: 'shot', id: 'S01', patch: { characters: [{ ...who, gesture: undefined }] } }); assert.deepEqual(p.shots[0].characters, [{ characterId: who.characterId, expression: '微笑' }], '改回自動');
+  const who = p.shots[0].characters[0]; assert.deepEqual(p.shots[0].characters.map((c) => [c.expression, c.gesture]), [['平常', 'wave']], '清單外的表情改用平常、認不出來的角色不放，手勢照 AI 選的'); await deny(f, { op: 'shot', id: 'S01', patch: { characters: [{ ...who, gesture: '倒立' as never }] } }, /手勢/);
+  p = await op(f, { op: 'shot', id: 'S01', patch: { characters: [{ ...who, gesture: undefined }] } }); assert.deepEqual(p.shots[0].characters, [{ characterId: who.characterId, expression: '平常' }], '改回自動');
   assert.deepEqual([p.shots[1].layout, p.shots[1].overlayText.length, p.shots[1].advice], ['list', 4, { why: '要看過程', idea: '', lack: '各時段的路徑長度', other: null }], '資料不夠的備選不會留下來，缺少的資料會說明');
   await deny(f, { op: 'status', id: (await op(f, { op: 'shot', id: 'S01', patch: { summary: '' } })).shots[0].id, status: 'approved' }, /還沒填：主題/);
   await op(f, { op: 'shot', id: 'S01', patch: { summary: '天空' } });

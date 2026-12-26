@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { LibraryStore } from '../server/library.ts';
 import { patchOf, patchProblem } from '../shared/patch.ts';
 import { ROOT } from '../server/place.ts';
+import { castOf } from '../server/plans.ts';
 import { castDiff, castKind, picsOf } from '../shared/voices.ts';
 import { hasArms, MOVE_KEYS, MOVES, overlays, reach } from '../stage/figure.js';
 
@@ -62,4 +63,13 @@ test('圖片角色的手勢：依左右選圖，抬起、放下與擺動', () =>
   assert.deepEqual(on({ kind: 'wave' }).match(/img:[^"]+/g), ['img:s.webp', 'img:l.webp'], '陰影在手的下面'); assert.deepEqual(on({ kind: 'wave', side: 1 }).match(/img:[^"]+/g), ['img:r&#38;.webp']);
   assert.deepEqual(move(on({ kind: 'wave' })).slice(0, 2), [0, 0]); assert.ok(move(on({ kind: 'wave', up: 0.5 }))[0] > 40, '還沒抬到底時在下方'); assert.match(on({ kind: 'wave', up: 0.5 }), /opacity="0\.5"/);
   const a = move(on({ kind: 'wave', swing: 14 })), b = move(on({ kind: 'wave', swing: 14, side: 1 })); assert.equal(a[1], -b[1], '左右兩側的擺動相反'); assert.equal(a[2], -b[2]);
+});
+
+test('AI 簡寫角色名稱時，對應到專案選用的角色', () => {
+  const cast = (...L: [string, string][]) => ({ snapshot: { characters: L.map(([name, role], i) => ({ id: `c${i}`, name, role })) } }) as any, who = (p: any, name: unknown) => castOf(p, name)?.name;
+  const three = cast(['3D 阿盾', '講解員'], ['3D 小波', '解說員']);
+  assert.deepEqual(['3D 小波', '小波', '3D小波', '小波（解說員）', '解說員', '阿盾'].map((n) => who(three, n)), ['3D 小波', '3D 小波', '3D 小波', '3D 小波', '3D 小波', '3D 阿盾']);
+  assert.deepEqual(['阿光', '', ' ', '3D', undefined].map((n) => who(three, n)), Array(5).fill(undefined), '認不出來就不猜');
+  const both = cast(['小波', '提問者'], ['3D 小波', '解說員'], ['3D 阿光', '解說員']);
+  assert.deepEqual(['小波', '3D小波', '解說員'].map((n) => who(both, n)), ['小波', '3D 小波', undefined], '完全相同的優先；有兩個符合時不猜');
 });

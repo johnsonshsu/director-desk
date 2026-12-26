@@ -15,6 +15,7 @@ const shot = (o: Partial<Shot>): Shot => ({ id: 'S01', chapterId: 'c', narration
 test('抓出數字：千分位、全形、小數、順序編號', () => {
   assert.deepEqual(numbersIn('共 1,234 人，約３８倍，5.90 倍，第 3 步，第12集'), ['1234', '38', '5.9']);
   assert.deepEqual(numbersIn('1,2,3'), ['1', '2', '3']);
+  assert.deepEqual(numbersIn('3D 小波介紹 2d 圖，3D列印 5 次，13D'), ['5', '13'], '3D、2D 不是事實數字');
 });
 test('中文數字只提醒真正像數量的寫法', () => {
   assert.deepEqual(chineseNumbersIn('大約四十倍，百分之五，十分重要，有一個人，萬一出錯'), ['四十', '百分之五']);

@@ -30,9 +30,9 @@ export const clock = (ms: number) => {
 
 /* ---------- 數字求證 ---------- */
 const normalize = (s: string) => s.replace(/[０-９．，]/g, (c) => (c === '，' ? c : String.fromCharCode(c.charCodeAt(0) - 0xfee0))).replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
-/** 抓出數字；「第 3 步」這類順序編號不是事實數字，不需要出處 */
+/** 抓出數字；「第 3 步」這類順序編號與「3D、2D」不是事實數字，不需要出處 */
 export function numbersIn(s: string): string[] {
-  const found = normalize(s).replace(/第\s*\d+/g, ' ').match(/\d+(?:\.\d+)?/g) ?? [];
+  const found = normalize(s).replace(/第\s*\d+/g, ' ').replace(/(?<![\d.])[23]D(?![A-Za-z])/gi, ' ').match(/\d+(?:\.\d+)?/g) ?? [];
   return [...new Set(found.map((n) => String(Number(n))))];
 }
 /** 中文數字無法可靠判斷是不是事實（例：十分重要），只提醒、不擋 */

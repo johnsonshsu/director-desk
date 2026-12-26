@@ -47,7 +47,7 @@ export function useChecks(p: Project, shots: Shot[], spec: OutputSpec, free: num
     return L;
   }, [p, shots, state.library.audio, spec, free, final]);
 }
-const PLACE = { assets: '素材', sound: '配樂與音效', 'settings/audio': '音效與音樂', 'settings/fonts': '字體設定' } as Record<string, string>;
+const PLACE = { assets: '素材', 'settings/audio': '音效與音樂', 'settings/fonts': '字體設定' } as Record<string, string>;
 export function Checks({ list, here = 'export' }: { list: Check[]; here?: string }) {
   const { p } = useProject(), row = (c: Check) => <li key={c.text} className="wrap">{c.text}{c.step !== here && <>　<a href={c.step.startsWith('settings/') ? `#/${c.step}` : link(p.folder, c.step)}>前往{PLACE[c.step] ?? stepName(c.step as 'sample')}</a></>}</li>, bad = list.filter((c) => c.block), warn = list.filter((c) => !c.block);
   return <>{bad.length > 0 && <div className="note bad stack sm"><strong>輸出前必須處理</strong><ul>{bad.map(row)}</ul></div>}{warn.length > 0 && <div className="note stack sm"><strong>提醒（仍可輸出）</strong><ul>{warn.map(row)}</ul></div>}{!list.length && <div className="note good">檢查都通過，可以輸出。</div>}</>;

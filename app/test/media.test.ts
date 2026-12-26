@@ -105,6 +105,7 @@ test('從已審核的分鏡做到樣片通過', async () => {
   await deny(m, { kind: 'voice', ids: ['S01'] }, /自己錄音/);
   for (const s of p.shots) await op(f, { op: 'status', id: s.id, status: 'approved' });
   assert.equal((await ok<any[]>('GET', 'projects')).find((x) => x.folder === f).next, 'sample');
+  await deny(`${P(f)}/op`, { op: 'passSound', on: true }, /配樂與音效還不能通過：S01、S02 還沒有人聲/);
   await deny(`${P(f)}/op`, { op: 'passSample', on: true }, /S01、S02 還沒有人聲；S01 還沒有動畫；S02 還沒有選擇螢幕錄影/);
 
   assert.equal((await v('S01', Buffer.from('not audio'))).status, 415); assert.equal((await v('S01', wav(100))).status, 400);
@@ -147,11 +148,17 @@ test('從已審核的分鏡做到樣片通過', async () => {
   // 留言與通過
   p = await op(f, { op: 'note', shotId: 'S01', offsetMs: 1234, text: '慢一點' }); assert.equal(p.sample.notes[0].offsetMs, 1234);
   p = await op(f, { op: 'passSample', on: true }); assert.ok(p.sample.passed && !p.sample.stale);
+  // 配樂與音效：不使用音樂也能通過；音樂、音效、長度改變才要重新確認，還原後恢復通過
+  const next = async () => (await ok<any[]>('GET', 'projects')).find((x) => x.folder === f).next, A = (await ok<AppState>('GET', 'state')).library.audio, song = A.find((a) => a.kind === 'music')!, pop = A.find((a) => a.kind === 'sfx')!;
+  assert.equal(await next(), 'sound'); p = await op(f, { op: 'passSound', on: true }); assert.ok(p.soundPass.passed && !p.soundPass.stale); assert.equal('hash' in p.soundPass.passed!, false); assert.equal(await next(), 'export');
+  p = await op(f, { op: 'music', music: { pick: { id: song.id, name: song.name }, db: 0 } }); assert.equal(p.soundPass.stale, true); assert.equal(await next(), 'sound'); p = await op(f, { op: 'music', music: { pick: null, db: 0 } }); assert.equal(p.soundPass.stale, false);
+  p = await op(f, { op: 'sfx', items: [{ id: 'S01', cues: [{ id: pop.id, name: pop.name, db: 0, at: 0 }] }] }); assert.equal(p.soundPass.stale, true); p = await op(f, { op: 'sfx', items: [{ id: 'S01', cues: [] }] }); assert.equal(p.soundPass.stale, false);
+  p = await op(f, { op: 'passSound', on: false }); assert.equal(p.soundPass.passed, null); p = await op(f, { op: 'passSound', on: true });
   p = await op(f, { op: 'handoff', next: '', unresolved: '' }); const md = await readFile(join(p.path, '接手文件.md'), 'utf8'); for (const x of ['S01 第 1.2 秒的留言：慢一點', '目前步驟：導出成片', '- 成片：尚未導出', '| S02 | 第 1 版，2 秒', 'rec.mp4', '| S01 | 第 1 版，4 秒，已手動對齊 | 第 1 版 |']) assert.ok(md.includes(x), x);
   p = await op(f, { op: 'moveShot', id: 'S01', to: 1 }); assert.equal(p.sample.stale, true, '順序改變後要重新確認'); p = await op(f, { op: 'moveShot', id: 'S01', to: 0 }); assert.equal(p.sample.stale, false);
 
   // 換錄音：舊標記留在舊版，新版要重新對齊，動畫不必重做
-  p = (await v('S01', wav(5000))).data; assert.equal(s1().media.voice!.version, 2); assert.equal(s1().media.voice!.marks.length, 0); assert.equal(s1().media.picture!.stale, false); assert.equal(p.sample.stale, true);
+  p = (await v('S01', wav(5000))).data; assert.equal(p.soundPass.stale, true, '人聲長度改變'); assert.equal(s1().media.voice!.version, 2); assert.equal(s1().media.voice!.marks.length, 0); assert.equal(s1().media.picture!.stale, false); assert.equal(p.sample.stale, true);
   assert.equal(JSON.parse(await readFile(join(p.path, 'shots/S01/mix.json'), 'utf8')).voice.versions[0].marks.length, 2);
   // 改旁白：人聲與動畫都失效
   await op(f, { op: 'finalize', on: false }); p = await op(f, { op: 'narration', id: 'S01', text: '天空是藍的，因為空氣把藍光散開。' });

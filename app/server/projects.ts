@@ -4,7 +4,7 @@ import { cp, lstat, mkdir, readdir, readFile, rename, stat } from 'node:fs/promi
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
 import { HEADING, joined, MAX_MANUSCRIPT, scriptText } from '../shared/lines.ts';
-import { approveBlockers, durationOf, isCode, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
+import { approveBlockers, durationOf, isCode, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, soundBlockers, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
 import { cleanReading } from '../shared/readings.ts';
 import { cueTimes, NO_MUSIC, SOUND } from '../shared/sound.ts';
 import { upgradeSound } from './upgrade.ts';
@@ -27,7 +27,7 @@ import { diffOf, type Side } from './versions.ts';
 export { pictureHash };
 
 /* 磁碟上的格式：講稿與求證紀錄在 script.json，分鏡欄位在 storyboard.json，旁白只存一份 */
-interface ProjectFile { schema: number; name: string; type: ProjectType; aspect: '16:9'; createdAt: string; updatedAt: string; bounds: Bounds; noCharacters: boolean; /** 舊專案沒有這個欄位 */ readings?: Reading[]; /** 整部片的背景音樂 */ music?: Music; nextShot: number; sample?: { passed: { at: string; by: string; hash: string } | null; notes: Note[] }; renders?: SavedRender[]; reviews?: Record<string, SavedReview>; keepAssets?: boolean; /** 從範本帶入的動畫；程式在 components/<id>.js */ components?: Component[] }
+interface ProjectFile { schema: number; name: string; type: ProjectType; aspect: '16:9'; createdAt: string; updatedAt: string; bounds: Bounds; noCharacters: boolean; /** 舊專案沒有這個欄位 */ readings?: Reading[]; /** 整部片的背景音樂 */ music?: Music; nextShot: number; sample?: { passed: { at: string; by: string; hash: string } | null; notes: Note[] }; /** 配樂與音效通過；沒有這個欄位表示還沒通過 */ soundPass?: { at: string; by: string; hash: string } | null; renders?: SavedRender[]; reviews?: Record<string, SavedReview>; keepAssets?: boolean; /** 從範本帶入的動畫；程式在 components/<id>.js */ components?: Component[] }
 type SavedRender = Omit<Render, 'parts' | 'stale'> & { parts: Omit<RenderPart, 'stale'>[] };
 type SavedReview = Omit<ChapterReview, 'stale'> & { hash: string };
 interface ScriptFile { schema: number; /** 使用者的原始文稿；沒有儲存過時沒有這個欄位 */ manuscript?: Manuscript; finalized: boolean; finalizedAt: string | null; chapters: Chapter[]; paragraphs: Pick<Shot, 'id' | 'chapterId' | 'narration' | 'sources'>[]; aiCheck: { at: string; textHash: string; findings: Finding[] } | null }
@@ -58,6 +58,8 @@ export const orderLeft = (o: ChangeOrder): ChangeOrder['done'] => (['set', ...(o
 const soundKey = (s: Shot) => { const d: object = s.media.sound, L = s.sfx ?? []; return [null, null, 'sfx' in d ? d : { voice: s.media.sound.voice, sfx: 0, sfxAt: 0, music: 0, clip: s.media.sound.clip }, ...(L.length ? [L.map((c, i) => [c.id, c.db, cueTimes(s)[i]])] : [])]; };
 /** 樣片通過時的內容；之後有變動就要重新確認。背景音樂是整部片的設定，不影響樣片 */
 const sampleHash = ({ shots, snapshot: n }: { shots: Shot[]; snapshot: Snapshot }) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), sampleShots(shots).map(({ shot: s }) => [s.id, s.narration, s.visualType, s.durationMs, s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)])]);
+/** 配樂與音效通過時的內容；換音樂、改音效或分鏡的長度改變，就要重新確認。畫面不影響 */
+const soundHash = (x: Loaded) => hash([x.file.music?.pick ? [x.file.music.pick.id, x.file.music.db] : null, x.shots.map((s) => [s.id, durationOf(s), (s.sfx ?? []).map((c, i) => [c.id, c.db, cueTimes(s)[i]])])]);
 /** 一章（或樣片）輸出時的內容；之後有變動，影片就是舊的。只看分鏡本身是否改過時，不傳 music */
 export const renderHash = (shots: Shot[], n: Snapshot, music = NO_MUSIC) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), shots.map((s) => [s.id, s.narration, s.visualType, durationOf(s), s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)]), ...(music.pick ? [[music.pick.id, music.db]] : [])]);
 /** 輸出範圍內的每一章；樣片只有一段，chapterId 是空字串 */
@@ -209,7 +211,8 @@ export class ProjectStore {
     const { passed = null, notes = [] } = x.file.sample ?? {};
     return { passed: passed && { at: passed.at, by: passed.by }, stale: !!passed && passed.hash !== sampleHash(x), notes };
   }
-  #status(x: Loaded) { return { snapshot: x.snapshot, noCharacters: x.file.noCharacters, finalized: x.script.finalized, shots: x.shots, chapters: x.script.chapters, sample: this.#sample(x), ...this.#outputs(x) }; }
+  #soundPass(x: Loaded): Project['soundPass'] { const y = x.file.soundPass; return { passed: y ? { at: y.at, by: y.by } : null, stale: !!y && y.hash !== soundHash(x) }; }
+  #status(x: Loaded) { return { snapshot: x.snapshot, noCharacters: x.file.noCharacters, finalized: x.script.finalized, shots: x.shots, chapters: x.script.chapters, sample: this.#sample(x), soundPass: this.#soundPass(x), ...this.#outputs(x) }; }
   /** 每個輸出與章節檢查，和目前內容比對後標示是否已過期 */
   #outputs(x: Loaded): Pick<Project, 'renders' | 'reviews'> {
     const p = { chapters: x.script.chapters, shots: x.shots, snapshot: x.snapshot, music: x.file.music }, film = partsOf(p, 'film'), sample = partsOf(p, 'sample')[0]?.hash, now = new Map(film.map((y) => [y.chapterId, y.hash])), own = new Map(partsOf({ ...p, music: undefined }, 'film').map((y) => [y.chapterId, y.hash]));
@@ -457,7 +460,7 @@ export class ProjectStore {
         if (t) script.manuscript = { text: t, savedAt: script.manuscript?.text === t ? script.manuscript.savedAt : now(), used: null };
         await this.#clear(folder, x);
         script.chapters = PROJECT_TYPES[file.type].structure.map((name) => ({ id: `c-${randomUUID().slice(0, 8)}`, name })); script.aiCheck = null;
-        file.sample = { passed: null, notes: [] }; file.reviews = {}; return;
+        file.sample = { passed: null, notes: [] }; file.soundPass = null; file.reviews = {}; return;
       }
       case 'pasteScript': {
         open();
@@ -565,6 +568,12 @@ export class ProjectStore {
         const why = sampleBlockers(await this.#view(folder, x));
         if (why.length) throw new AppError(`樣片還不能通過：${why.join('；')}`, 409);
         file.sample.passed = { at: now(), by: this.lib.settings.reviewer || '本機使用者', hash: sampleHash(x) }; return;
+      }
+      case 'passSound': {
+        if (!op.on) { file.soundPass = null; return; }
+        const why = soundBlockers(await this.#view(folder, x), this.lib.library.audio);
+        if (why.length) throw new AppError(`配樂與音效還不能通過：${why.join('；')}`, 409);
+        file.soundPass = { at: now(), by: this.lib.settings.reviewer || '本機使用者', hash: soundHash(x) }; return;
       }
       case 'clip': {
         const s = shot(op.id), mix = x.mixes.get(s.id) ?? emptyMix();
@@ -810,7 +819,7 @@ export class ProjectStore {
       if (chars.length) missingGlyphs.push({ font: f.name, chars: chars.slice(0, 40).join('') });
     }
     const at = new Map(x.shots.map((s) => [s.id, s]));
-    return { ...meta, keepAssets: x.file.keepAssets ?? false, orders: x.proof.orders.filter((o) => at.has(o.shotId)).map((o) => ({ ...o, stale: (o.state === 'draft' || o.state === 'accepted') && o.base !== orderBase(at.get(o.shotId)!) })), checks: Object.fromEntries(Object.entries(x.proof.checks).filter(([id]) => at.has(id)).map(([id, { hash: h, ...c }]) => [id, { ...c, stale: h !== renderHash([at.get(id)!], x.snapshot) }])), readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, components: x.file.components ?? [], folder, path: dir, snapshot: x.snapshot, outdated, missingGlyphs, manuscript: x.script.manuscript ?? null, chapters: x.script.chapters, shots: x.shots, finalized: x.script.finalized, finalizedAt: x.script.finalizedAt, aiCheck: x.script.aiCheck, textHash: textHashOf(x.shots), handoff: x.handoff, sample: this.#sample(x), assets, ...this.#outputs(x) };
+    return { ...meta, keepAssets: x.file.keepAssets ?? false, orders: x.proof.orders.filter((o) => at.has(o.shotId)).map((o) => ({ ...o, stale: (o.state === 'draft' || o.state === 'accepted') && o.base !== orderBase(at.get(o.shotId)!) })), checks: Object.fromEntries(Object.entries(x.proof.checks).filter(([id]) => at.has(id)).map(([id, { hash: h, ...c }]) => [id, { ...c, stale: h !== renderHash([at.get(id)!], x.snapshot) }])), readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, components: x.file.components ?? [], folder, path: dir, snapshot: x.snapshot, outdated, missingGlyphs, manuscript: x.script.manuscript ?? null, chapters: x.script.chapters, shots: x.shots, finalized: x.script.finalized, finalizedAt: x.script.finalizedAt, aiCheck: x.script.aiCheck, textHash: textHashOf(x.shots), handoff: x.handoff, sample: this.#sample(x), soundPass: this.#soundPass(x), assets, ...this.#outputs(x) };
   }
 }
 

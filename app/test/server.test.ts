@@ -220,7 +220,7 @@ test('清空講稿及分鏡：角色可以重選，文稿保留，清空前的�
   p = await op(f, { op: 'narration', id: 'S02', text: '改過的第二段。' }); await deny(f, { op: 'pickCharacters', ids: ['bo'], none: false }, /S01 正在使用要移除的角色.*清空講稿及分鏡/);
   await op(f, { op: 'finalize', on: true }); await deny(f, { op: 'clearScript' }, /已定稿/); await op(f, { op: 'finalize', on: false });
   p = await op(f, { op: 'clearScript' }); assert.deepEqual([p.shots.length, p.chapters.map((c) => c.name), p.manuscript!.text, p.manuscript!.used, p.snapshot.characters.length], [0, first, '# 開頭\n第一段。\n第二段。', null, 2]);
-  p = await op(f, { op: 'pickCharacters', ids: ['bo'], none: false }); assert.deepEqual(p.snapshot.characters.map((c) => c.id), ['bo'], '清空後可以移除角色');
+  assert.deepEqual(p.soundPass, { passed: null, stale: false }); p = await op(f, { op: 'pickCharacters', ids: ['bo'], none: false }); assert.deepEqual(p.snapshot.characters.map((c) => c.id), ['bo'], '清空後可以移除角色');
   p = await op(f, { op: 'pasteScript', text: p.manuscript!.text }); assert.deepEqual(p.shots.map((s) => [s.id, s.narration]), [['S03', '第一段。'], ['S04', '第二段。']], '編號接著往下編，不會接到舊的人聲與動畫');
   const L = await ok<any[]>('GET', `${P(f)}/versions`); assert.deepEqual(L.map((v) => [v.name, v.auto, v.shots]), [['清空前的內容', true, 2]]);
   p = await ok('POST', `${P(f)}/restore`, { id: L[0].id }); assert.deepEqual(p.shots.map((s) => [s.id, s.narration, s.characters.length]), [['S01', '第一段。', 1], ['S02', '改過的第二段。', 0]]); assert.deepEqual(p.snapshot.characters.map((c) => c.id), ['guang', 'bo']);

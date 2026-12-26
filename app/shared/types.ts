@@ -199,6 +199,9 @@ export interface ShotCheck { at: string; findings: ProofFinding[]; skipped: stri
 export interface Note { id: string; shotId: string; offsetMs: number; text: string; at: string; done: boolean }
 export interface Sample { passed: { at: string; by: string } | null; /** 通過後內容又變動 */ stale: boolean; notes: Note[] }
 
+/** 配樂與音效確認過了 */
+export type SoundPass = Omit<Sample, 'notes'>;
+
 export interface Bounds { never: string[]; free: string[]; rules: string[] }
 
 /** 用圖片的表情，說話與眨眼時疊在原圖上的部分：閉眼、閉嘴、嘴巴微開、嘴巴張開、嘟嘴 */
@@ -276,6 +279,7 @@ export interface Project {
   textHash: string;
   handoff: Handoff | null;
   sample: Sample;
+  soundPass: SoundPass;
   assets: { name: string; size: number }[];
   /** 每個目標最新的輸出 */
   renders: Render[];
@@ -290,7 +294,7 @@ export interface ProjectSummary {
   doneSteps: number; next: StepKey | null; style: Style | null; first: Shot | null; characters: Character[]; error?: string;
 }
 
-export type StepKey = 'characters' | 'style' | 'fonts' | 'script' | 'storyboard' | 'sample' | 'export' | 'chapters' | 'proof';
+export type StepKey = 'characters' | 'style' | 'fonts' | 'script' | 'storyboard' | 'sample' | 'sound' | 'export' | 'chapters' | 'proof';
 
 /* ---------- AI ---------- */
 export type ProviderId = 'claude-api' | 'ollama';
@@ -420,6 +424,7 @@ export type Op =
   | { op: 'noteDone'; id: string; on: boolean }
   | { op: 'deleteNote'; id: string }
   | { op: 'passSample'; on: boolean }
+  | { op: 'passSound'; on: boolean }
   | { op: 'clip'; id: string; clip: Clip | null }
   | { op: 'sound'; id: string; sound: Sound }
   | { op: 'music'; music: Music }

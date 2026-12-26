@@ -18,6 +18,7 @@ export function handoffMarkdown(p: Project) {
   if (claims) todo.push(`還有 ${claims} 項說法尚未求證（${open.map((s) => s.id).join('、')}），詳見求證紀錄`);
   for (const n of p.sample.notes) if (!n.done) todo.push(`${n.shotId} 第 ${(n.offsetMs / 1000).toFixed(1)} 秒的留言：${n.text}`);
   if (p.sample.stale) todo.push('樣片通過後內容又有變動，需要重新確認');
+  if (p.soundPass.stale) todo.push('配樂與音效通過後內容又有變動，需要重新確認');
   const film = p.renders.find((r) => r.target === 'film'), parts = usedChapters(p), look = (id: string) => { const r = p.reviews[id]; return !r ? '還沒檢查' : r.stale ? '檢查後內容又有變動' : `${STATUS_NAMES[r.status]}（${r.by}，${localTime(r.at)}）${r.reason && `：${r.reason}`}`; };
   const final = p.renders.find((r) => r.target === 'final'), proof = (k: keyof typeof STATUS_NAMES) => p.shots.filter((s) => s.proofStatus === k).length;
   if (film?.stale && !final) todo.push('成片導出後內容又有變動，需要重新導出');

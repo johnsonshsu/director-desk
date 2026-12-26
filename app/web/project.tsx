@@ -68,7 +68,7 @@ export function ProjectPage({ folder, page, focus }: { folder: string; page: str
       <div className="shell">
         <aside className="side"><div className="pname"><strong className="wrap">{p.name}</strong><div className="small muted">{p.type}</div></div>
           <nav aria-label="專案步驟">{item('overview', '總覽', '·')}
-            {STEPS.map((s, i) => { const d = stepDone(p, s.key); return <div key={s.key}>{s.group !== STEPS[i - 1]?.group && <div className="grp">{s.group}</div>}{item(s.key, s.name, d ? '✓' : i + 1, d)}{s.key === 'sample' && item('sound', '配樂與音效', '·')}</div>; })}
+            {STEPS.map((s, i) => { const d = stepDone(p, s.key); return <div key={s.key}>{s.group !== STEPS[i - 1]?.group && <div className="grp">{s.group}</div>}{item(s.key, s.name, d ? '✓' : i + 1, d)}</div>; })}
             <div className="grp">專案工具</div>{item('assets', '素材與檔案', '·')}{item('templates', '範本', '·')}{item('versions', '專案版本', '·')}{item('handoff', '接手文件', '·')}
           </nav></aside>
         <main id="main" tabIndex={-1}><JobBar />{p.outdated.length > 0 && <Outdated />}<View key={page} focus={focus} /></main>

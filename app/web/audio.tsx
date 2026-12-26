@@ -1,13 +1,13 @@
 // 配樂與音效：背景音樂從片頭播到片尾；音效在指定的時刻播放，可以請 AI 設計，也可以自己調整
 import { memo, useEffect, useMemo, useState } from 'react';
-import { needsVoice, timeline } from '../shared/rules.ts';
+import { needsVoice, soundBlockers, timeline } from '../shared/rules.ts';
 import { cueTimes, pinAt, wordPos } from '../shared/sound.ts';
 import type { AudioItem, SfxCue } from '../shared/types.ts';
-import { libFile, link, useApp, useProject } from './api.ts';
+import { libFile, link, useApp, useProject, when } from './api.ts';
 import { SendNote, useAiFor } from './jobs.tsx';
 import { type Entry, tc, usePlayer } from './player.tsx';
 import { PlayIcon, useLatest } from './stage.tsx';
-import { Dialog, Empty, Field, Head } from './ui.tsx';
+import { Dialog, Empty, Field, Head, Status } from './ui.tsx';
 
 /** 顯示到 0.1 秒，四捨五入 */
 const clock = (ms: number) => tc(Math.round(ms / 100) * 100);
@@ -42,6 +42,7 @@ const Cues = memo(function Cues({ rows, sounds, on, act }: { rows: Row[]; sounds
 export function SoundPage({ focus }: { focus?: string }) {
   const { state } = useApp(), { p, op, jobs } = useProject(), T = useMemo(() => timeline(p.shots), [p.shots]), rows = useMemo(() => rowsOf(T), [T]), pl = usePlayer(T), [now, setNow] = useState(''), [ask, setAsk] = useState(false), [clear, setClear] = useState(false), [pick, setPick] = useState('');
   const songs = state.library.audio.filter((a) => a.kind === 'music'), sounds = useMemo(() => state.library.audio.filter((a) => a.kind === 'sfx'), [state.library.audio]), m = p.music, song = songs.find((a) => a.id === m.pick?.id), chosen = sounds.find((a) => a.id === pick) ?? sounds[0], job = jobs.find((j) => j.input.kind === 'sfx' && j.state === 'running');
+  const passed = p.soundPass.passed && !p.soundPass.stale, block = soundBlockers(p, state.library.audio), todo = sounds.length > 0 && p.shots.some((s) => !s.sfx);
   useEffect(() => { const x = T.find((y) => y.shot.id === focus); if (x) pl.seek(x.start); }, [focus]);
   if (!T.length) return <><Head title="配樂與音效" /><Empty><p>還沒有分鏡。先寫講稿，每一段講稿就是一個分鏡。</p><a className="btn" href={link(p.folder, 'script')}>寫講稿</a></Empty></>;
 
@@ -57,8 +58,10 @@ export function SoundPage({ focus }: { focus?: string }) {
   /** 從音效前一秒多開始播；再按一次停止 */
   const hear = (r: Row) => { const again = pl.on && now === keyOf(r); pl.stop(); if (again) return; setNow(keyOf(r)); pl.seek(r.at - 1200); void pl.play(); }, pc = (ms: number) => `${(ms / pl.total) * 100}%`;
   return <>
-    <Head title="配樂與音效" desc="音樂從片頭播到片尾，當整部片的背景。音效在指定的時刻播放，可以交給 AI 設計，再自己調整。"><button className="btn pri" disabled={!!job || !sounds.length} onClick={() => { pl.stop(); setAsk(true); }}>{job && <span className="spin" />}{job ? 'AI 設計中' : 'AI 設計音效'}</button></Head>
+    <Head title="配樂與音效" desc="音樂從片頭播到片尾，當整部片的背景。音效在指定的時刻播放，可以交給 AI 設計，再自己調整。聽過沒問題後，按「配樂與音效通過」。"><button className={`btn ${todo && !passed ? 'pri' : ''}`} disabled={!!job || !sounds.length} onClick={() => { pl.stop(); setAsk(true); }}>{job && <span className="spin" />}{job ? 'AI 設計中' : 'AI 設計音效'}</button>{passed ? <><Status s="approved">已通過</Status><button className="btn" onClick={() => op({ op: 'passSound', on: false }, '已取消通過')}>取消通過</button></> : <button className={`btn ${todo ? '' : 'pri'}`} disabled={!!job || block.length > 0} onClick={() => { pl.stop(); void op({ op: 'passSound', on: true }, '配樂與音效已通過'); }}>配樂與音效通過</button>}</Head>
     <div className="stack lg">
+      {p.soundPass.stale && <div className="note">配樂與音效在 {when(p.soundPass.passed!.at)} 通過後，音樂、音效或分鏡長度又有變動，請重新確認。</div>}
+      {!passed && block.length > 0 && <div className="note">通過前還需要：{block.join('；')}。</div>}
       <div className="cols main-side"><div className="stack">{pl.view}
         {rows.length > 0 && <div className="cuebar" role="group" aria-label="音效的位置">{T.slice(1).map((x) => <i key={x.shot.id} style={{ left: pc(x.start) }} />)}<b style={{ left: pc(pl.t) }} />{rows.map((r) => <button type="button" key={`${r.x.shot.id}-${r.i}`} style={{ left: pc(Math.min(r.at, pl.total)) }} title={`${clock(r.at)}　${r.c.name}`} aria-label={`從 ${clock(r.at)} 的「${r.c.name}」播放`} onClick={() => hear(r)} />)}</div>}</div>
         <aside className="panel stack"><div><h2>背景音樂</h2><p className="small muted">整部片用同一首，播完會自動從頭接續，直到影片結束。說話時會再自動調小。</p></div>

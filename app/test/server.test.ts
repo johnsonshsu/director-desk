@@ -12,6 +12,7 @@ import { Credentials } from '../server/credentials.ts';
 import { start } from '../server/main.ts';
 import { upgradeSound } from '../server/upgrade.ts';
 import { partsFor, sentencesOf } from '../server/plans.ts';
+import { addedPart, scriptText } from '../shared/lines.ts';
 import { exportChecks, numberIssues, scriptRules, suggestCode } from '../shared/rules.ts';
 
 // 測試只使用暫存資料夾、假的 AI 伺服器與專用的認證名稱，不碰使用者的資料
@@ -185,6 +186,31 @@ test('AI 切分鏡：旁白照原文、不漏句，切好就有版面，採用�
   const N = p.shots.slice(2); assert.ok(N.filter((s) => s.layout === 'animation').length >= N.length * 0.7, '只有文字的分鏡太多時改用動畫'); const m = N.find((s) => s.layout === 'animation')!; assert.equal(m.advice!.other!.layout, 'title', '原本的版面留作備選'); assert.ok(m.advice!.idea);
   assert.notEqual(scriptRules(p).find((r) => r.rule === '使用動畫代替文字解說')!.ok, false);
   await op(f, { op: 'finalize', on: true }); assert.equal((await call('POST', `${P(f)}/job`, { kind: 'split', text, note: '', replace: false })).status, 409, '定稿後不能切分鏡');
+});
+
+test('編輯文稿：儲存在專案裡，可以重新產生分鏡，也可以只加入新增的部分', async () => {
+  let p = await ok('POST', 'projects', { name: '文稿', type: '專業知識教學' }); const f = p.folder; assert.equal(p.manuscript, null);
+  const one = '# 起源\n第一段。\n第二段。';
+  p = await op(f, { op: 'manuscript', text: one }); assert.deepEqual([p.manuscript!.text, p.manuscript!.used, p.shots.length], [one, null, 0], '只儲存，不動分鏡');
+  const at = p.manuscript!.savedAt; p = await op(f, { op: 'manuscript', text: one }); assert.equal(p.manuscript!.savedAt, at, '沒有修改就不重新儲存');
+  assert.equal(JSON.parse(await readFile(join(p.path, 'script.json'), 'utf8')).manuscript.text, one); assert.equal((await ok('GET', P(f))).manuscript!.text, one, '重新開啟還在');
+  await deny(f, { op: 'manuscript', text: '字'.repeat(50001) }, /上限/);
+  // 不使用 AI：# 標題成為章節，不會唸出來
+  p = await op(f, { op: 'pasteScript', text: one }); assert.deepEqual(p.shots.map((s) => [s.narration, p.chapters.find((c) => c.id === s.chapterId)!.name]), [['第一段。', '起源'], ['第二段。', '起源']]); assert.equal(p.manuscript!.used, one);
+  // 接在後面的新內容可以單獨處理
+  const two = `${one}\n\n# 結論\n第三段。`; p = await op(f, { op: 'manuscript', text: two }); assert.equal(p.manuscript!.used, one); const rest = addedPart(two, p.manuscript!.used!); assert.equal(rest, '# 結論\n第三段。'); assert.equal(addedPart(two.replace('第一段', '開頭'), one), '', '前面改過就只能整份重做');
+  p = await op(f, { op: 'pasteScript', text: rest }); assert.deepEqual(p.shots.map((s) => s.narration), ['第一段。', '第二段。', '第三段。']); assert.equal(p.manuscript!.used, two);
+  assert.equal(scriptText({ chapters: p.chapters.filter((c) => p.shots.some((s) => s.chapterId === c.id)), shots: p.shots }), '# 起源\n\n第一段。\n\n第二段。\n\n# 結論\n\n第三段。', '沒有文稿的舊專案用目前的講稿組成');
+  // 整份重新產生：取代分鏡，原內容有備份，文稿不變
+  const three = '# 新的開頭\n全新的第一段。\n全新的第二段。'; await op(f, { op: 'manuscript', text: three }); p = await op(f, { op: 'pasteScript', text: three, replace: true });
+  assert.deepEqual([p.shots.map((s) => s.narration), p.chapters.map((c) => c.name), p.manuscript!.used], [['全新的第一段。', '全新的第二段。'], ['新的開頭'], three]); assert.equal((await readdir(join(p.path, 'trash'))).filter((n) => n.includes('原講稿與分鏡')).length, 1);
+  const { id: _, ...x } = plan('', { layout: 'title', idea: '', lines: [] }), j = await job(f, { kind: 'split', text: three, note: '', replace: true }, [{ chapters: [{ name: '新的開頭', shots: [{ from: 2, to: 3, cues: [], ...x }] }], skip: [1], notes: [] }]);
+  assert.equal(j.state, 'done', j.error); p = await op(f, { op: 'applyJob', jobId: j.id }); assert.deepEqual([p.shots.map((s) => s.narration), p.manuscript!.text, p.manuscript!.used], [['全新的第一段。全新的第二段。'], three, three]);
+  // 定稿後仍可修改文稿，但不能動到講稿
+  await op(f, { op: 'finalize', on: true }); p = await op(f, { op: 'manuscript', text: `${three}\n補充。` }); assert.equal(p.shots.length, 1); await deny(f, { op: 'pasteScript', text: three, replace: true }, /已定稿/);
+  // 還原到還沒有文稿欄位的舊版本時，保留目前的文稿
+  await ok('POST', `${P(f)}/version`, { name: '舊版', note: '' }); const dir = join(p.path, 'versions'), file = join(dir, (await readdir(dir))[0]), v = JSON.parse(await readFile(file, 'utf8')); delete v.data.script.manuscript; await writeFile(file, JSON.stringify(v));
+  p = await ok('POST', `${P(f)}/restore`, { id: v.id }); assert.equal(p.manuscript!.text, `${three}\n補充。`);
 });
 
 test('AI 切分鏡：小標題不唸、可以改成不唸、沒有圖片就不用圖片版面', async () => {

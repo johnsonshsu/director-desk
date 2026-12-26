@@ -137,8 +137,8 @@ export function partsFor(L: Line[]): [number, number][] {
 type Split = { chapters: { name: string; shots: SplitShot[] }[]; skipped: string[]; notes: { at: number; text: string }[] };
 export function splitScript(p: Project, input: Extract<JobInput, { kind: 'split' }>): Plan {
   if (p.finalized) throw new AppError('講稿已定稿，請先解除定稿', 409);
-  const raw = String(input.text ?? ''); if (!raw.trim()) throw new AppError('請先貼上文稿');
-  if (raw.length > MAX_SCRIPT) throw new AppError(`文稿太長，一次最多 ${MAX_SCRIPT} 字。請分次貼上，後面的部分選「加在最後」`);
+  const raw = String(input.text ?? ''); if (!raw.trim()) throw new AppError('請先輸入文稿');
+  if (raw.length > MAX_SCRIPT) throw new AppError(`文稿太長，一次最多 ${MAX_SCRIPT} 字。請先產生前面的部分，再把後面的內容接在文稿最後`);
   const S = sentencesOf(raw), H = headingsOf(S), range = new Map<SplitShot, [number, number]>(), parts = partsFor(S), all: Split = { chapters: [], skipped: [], notes: [] }, frame = p.shots.length && !p.shots.some((s) => s.narration.trim()) ? p.shots : [];
   const plan = (k: number): Plan => {
     const [from, to] = parts[k], num = (i: number) => i + 1, last = all.chapters.at(-1);

@@ -6,7 +6,7 @@ import { poseText } from '../shared/voices.ts';
 import { hash } from './tracks.ts';
 
 /** 比較時需要的內容 */
-export interface Side { name: string; type: ProjectType; bounds: Bounds; readings: Reading[]; music: Music; noCharacters: boolean; finalized: boolean; passed: boolean; notes: Note[]; chapters: Chapter[]; shots: Shot[]; snapshot: Snapshot }
+export interface Side { name: string; type: ProjectType; bounds: Bounds; readings: Reading[]; music: Music; noCharacters: boolean; finalized: boolean; manuscript: string; passed: boolean; notes: Note[]; chapters: Chapter[]; shots: Shot[]; snapshot: Snapshot }
 
 const NONE = '（無）', list = (L: string[]) => L.join('、') || NONE, TRACKS: [TrackKind, string][] = [['voice', '人聲'], ['picture', '畫面'], ['sfx', '音效']];
 const take = (s: Shot, k: TrackKind) => { const { active, list: L } = s.media.tracks[k], v = L.find((x) => x.version === active); return v ? `v${v.version}　${v.text}` : L.length ? '需要重做' : '尚未製作'; };
@@ -26,6 +26,7 @@ export function diffOf(a: Side, b: Side): VersionDiff {
   thing(P, '字體', fonts(a.snapshot), fonts(b.snapshot), a.snapshot.fonts, b.snapshot.fonts);
   const tune = ({ pick, db }: Music) => (pick ? `${pick.name}${db ? `（音量 ${db > 0 ? '+' : ''}${db} dB）` : ''}` : NONE); row(P, '背景音樂', tune(a.music), tune(b.music));
   row(P, '章節', a.chapters.map((c) => c.name).join(' → '), b.chapters.map((c) => c.name).join(' → '));
+  thing(P, '文稿', a.manuscript ? `${a.manuscript.length} 字` : NONE, b.manuscript ? `${b.manuscript.length} 字` : NONE, a.manuscript, b.manuscript);
   row(P, '講稿', a.finalized ? '已定稿' : '尚未定稿', b.finalized ? '已定稿' : '尚未定稿');
   row(P, '樣片', a.passed ? '已通過' : '尚未通過', b.passed ? '已通過' : '尚未通過');
   lines(P, '留言', a.notes.map((n) => `${n.shotId} ${n.text}${n.done ? '（已處理）' : ''}`), b.notes.map((n) => `${n.shotId} ${n.text}${n.done ? '（已處理）' : ''}`));

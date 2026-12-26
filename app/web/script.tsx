@@ -1,19 +1,20 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { addedPart, MAX_MANUSCRIPT, scriptText } from '../shared/lines.ts';
 import { durationOf, estimateMs, scriptRules } from '../shared/rules.ts';
 import type { Shot } from '../shared/types.ts';
-import { useProject, when } from './api.ts';
+import { link, useProject, when } from './api.ts';
 import { AskDialog, type AskKind, SendNote, useAiFor } from './jobs.tsx';
 import { NextButton } from './project.tsx';
 import { AutoText, Dialog, Empty, Field, Head, Icon, newId } from './ui.tsx';
 
 export function ScriptPage() {
-  const { p, op, jobs } = useProject(), [ask, setAsk] = useState<AskKind | null>(null), [paste, setPaste] = useState(false), [lock, setLock] = useState(false), done = p.finalized, rules = scriptRules(p), open = rules.filter((r) => r.ok === false);
+  const { p, op, jobs } = useProject(), [ask, setAsk] = useState<AskKind | null>(null), [edit, setEdit] = useState(false), [lock, setLock] = useState(false), done = p.finalized, rules = scriptRules(p), open = rules.filter((r) => r.ok === false);
   const chapters = (items: typeof p.chapters) => op({ op: 'chapters', items });
   return <>
-    <Head title="講稿" desc="貼上文稿，AI 會切成分鏡並建議每個分鏡的呈現方式。AI 的建議要你接受才會寫入。">{done ? <button className="btn" onClick={() => op({ op: 'finalize', on: false }, '已解除定稿')}>解除定稿</button> : <><button className={`btn ${p.shots.some((s) => s.narration) ? '' : 'pri'}`} onClick={() => setPaste(true)}>貼上文稿</button><button className="btn" onClick={() => setAsk({ kind: 'draft' })}>AI 產生草稿</button><button className="btn pri" disabled={!p.shots.some((s) => s.narration)} onClick={() => setLock(true)}>定稿</button></>}</Head>
+    <Head title="講稿" desc="把文稿存在這裡，AI 會切成分鏡並建議每個分鏡的呈現方式。AI 的建議要你接受才會寫入。"><button className={`btn ${done || p.shots.some((s) => s.narration) ? '' : 'pri'}`} onClick={() => setEdit(true)}>編輯文稿</button>{done ? <button className="btn" onClick={() => op({ op: 'finalize', on: false }, '已解除定稿')}>解除定稿</button> : <><button className="btn" onClick={() => setAsk({ kind: 'draft' })}>AI 產生草稿</button><button className="btn pri" disabled={!p.shots.some((s) => s.narration)} onClick={() => setLock(true)}>定稿</button></>}</Head>
     {done && <div className="note good" style={{ marginBottom: 16 }}>講稿已於 {when(p.finalizedAt!)} 定稿，AI 不能更動。解除定稿後修改的段落，對應的分鏡會退回待審核。</div>}
     <div className="cols main-side">
-      <section>{!p.shots.length && !done && <Empty><p>還沒有講稿。可以請 AI 寫草稿、貼上現成的文稿讓 AI 切成分鏡，或在下方逐段新增。</p></Empty>}
+      <section>{!p.shots.length && !done && <Empty><p>還沒有講稿。可以請 AI 寫草稿、按「編輯文稿」放進現成的文稿讓 AI 切成分鏡，或在下方逐段新增。</p></Empty>}
         {p.chapters.map((c, i) => { const L = p.shots.filter((s) => s.chapterId === c.id); return <div key={c.id} style={{ paddingTop: 14 }}>
           <div className="row" style={{ flexWrap: 'nowrap', paddingBottom: 8 }}><AutoText aria-label="章節名稱" style={{ fontWeight: 700, fontSize: 17 }} value={c.name} save={(name) => void chapters(p.chapters.map((x) => (x.id === c.id ? { ...x, name } : x)))} />
             <button className="btn icon ghost" aria-label={`${c.name} 上移`} disabled={!i} onClick={() => chapters(p.chapters.with(i, p.chapters[i - 1]).with(i - 1, c))}><Icon name="up" /></button><button className="btn icon ghost" aria-label={`${c.name} 下移`} disabled={i === p.chapters.length - 1} onClick={() => chapters(p.chapters.with(i, p.chapters[i + 1]).with(i + 1, c))}><Icon name="down" /></button>
@@ -26,23 +27,44 @@ export function ScriptPage() {
     </div>
     <NextButton to="storyboard" />
     {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
-    {paste && <PasteDialog onClose={() => setPaste(false)} />}
+    {edit && <ManuscriptDialog onClose={() => setEdit(false)} />}
     {lock && <Dialog title="講稿定稿" submit="定稿" onClose={() => setLock(false)} onSubmit={async () => (await op({ op: 'finalize', on: true }, '已定稿')) ?? false}><p>定稿後 AI 不能更動講稿，分鏡就可以開始審核。</p>{open.length > 0 && <div className="note stack sm"><strong>還有 {open.length} 條規則需要注意</strong><ul>{open.map((r) => <li key={r.rule} className="small">{r.rule}</li>)}</ul><p className="small">仍然可以定稿；但有未求證數字的分鏡不能審核通過。</p></div>}</Dialog>}
   </>;
 }
 
-function PasteDialog({ onClose }: { onClose(): void }) {
-  const { p, op, startJob } = useProject(), { unpaid } = useAiFor('split'), has = p.shots.some((s) => s.narration.trim()), [text, setText] = useState(''), [ai, setAi] = useState(true), [replace, setReplace] = useState(false), [note, setNote] = useState(''), long = ai && text.length > 12000;
-  return <Dialog wide title="貼上文稿" submit={ai ? '開始切分鏡' : '匯入'} disabled={!text.trim() || long || (ai && unpaid)} onClose={onClose} onSubmit={async () => (ai ? startJob({ kind: 'split', text, note, replace: has && replace }) : (await op({ op: 'pasteScript', text }, '已匯入')) ?? false)}>
-    <Field label="文稿內容" hint={long ? <span className="err">一次最多 12,000 字，目前 {text.length.toLocaleString()} 字。請分次貼上，後面的部分選「加在最後」。</span> : ai ? '可以連同標題、畫面指示、表格與數據一起貼上，AI 會分辨哪些要唸出來。' : undefined}><textarea rows={12} data-focus value={text} onChange={(e) => setText(e.target.value)} /></Field>
+/** 編輯文稿：文稿存在專案裡，存好後可以重新產生分鏡講稿 */
+function ManuscriptDialog({ onClose }: { onClose(): void }) {
+  const { p, op } = useProject(), has = p.shots.some((s) => s.narration.trim()), saved = p.manuscript?.text, [first] = useState(() => saved ?? scriptText(p)), [text, setText] = useState(first), [cut, setCut] = useState(false), [leave, setLeave] = useState(false);
+  const dirty = text !== (saved ?? first), over = text.length > MAX_MANUSCRIPT, make = `${has ? '重新' : ''}產生分鏡講稿`;
+  const save = async () => text === saved || !!(await op({ op: 'manuscript', text }, '文稿已儲存'));
+  // 還沒儲存就關閉視窗或離開頁面時先提醒
+  useEffect(() => { if (!dirty) return; const warn = (e: BeforeUnloadEvent) => e.preventDefault(); addEventListener('beforeunload', warn); return () => removeEventListener('beforeunload', warn); }, [dirty]);
+  if (cut) return <CutDialog key="cut" title={make} text={text} back={() => setCut(false)} onClose={onClose} />;
+  return <Dialog key="edit" wide title="編輯文稿" submit="儲存" disabled={over || text === saved || (saved === undefined && !text.trim())} onClose={() => (dirty && !leave ? setLeave(true) : onClose())} onSubmit={async () => { if (await save()) onClose(); return false; }}
+    extra={<button type="button" className="btn" disabled={over || !text.trim() || p.finalized} onClick={async () => { if (await save()) { setLeave(false); setCut(true); } }}>{text === saved ? '' : '儲存並'}{make}</button>}>
+    {saved === undefined && has && <div className="note small">這個專案還沒有儲存過文稿，先帶入目前的章節與旁白。可以直接修改，或換成你的原稿。</div>}
+    <Field label="文稿內容" hint={over ? <span className="err">文稿最多 {MAX_MANUSCRIPT.toLocaleString()} 字，目前 {text.length.toLocaleString()} 字。</span> : <>{text.length.toLocaleString()} 字{p.manuscript && !dirty && `，${when(p.manuscript.savedAt)} 儲存`}。可以連同標題、畫面指示、表格與數據一起放進來，用「# 」開頭的一行是章節名稱。</>}><textarea rows={18} data-focus value={text} onChange={(e) => { setText(e.target.value); setLeave(false); }} /></Field>
+    <p className="small muted">{p.finalized ? '講稿已定稿。文稿仍可修改與儲存，解除定稿後才能重新產生分鏡講稿。' : `儲存文稿不會改變分鏡。要讓分鏡跟著更新，請按「${make}」。`}</p>
+    {leave && dirty && <div className="note row" role="alert"><span className="grow">文稿還沒儲存。</span><button type="button" className="btn sm" onClick={() => setLeave(false)}>繼續編輯</button><button type="button" className="btn sm" onClick={onClose}>不儲存，直接關閉</button></div>}
+  </Dialog>;
+}
+
+/** 從已儲存的文稿產生分鏡講稿 */
+function CutDialog({ title, text, back, onClose }: { title: string; text: string; back(): void; onClose(): void }) {
+  const { p, op, startJob } = useProject(), { unpaid } = useAiFor('split'), has = p.shots.some((s) => s.narration.trim()), rest = has ? addedPart(text, p.manuscript?.used ?? scriptText(p)) : '';
+  const [ai, setAi] = useState(true), [add, setAdd] = useState(!!rest), [note, setNote] = useState(''), more = add && !!rest, part = more ? rest : text, long = ai && part.length > 12000, swap = has && !more;
+  return <Dialog wide title={title} submit={ai ? '開始切分鏡' : swap ? `取代目前的 ${p.shots.length} 個分鏡` : '產生'} disabled={long || (ai && unpaid)} onClose={onClose} onSubmit={async () => (ai ? startJob({ kind: 'split', text: part, note, replace: swap }) : (await op({ op: 'pasteScript', text: part, replace: swap }, '已產生分鏡講稿')) ?? false)}
+    extra={<button type="button" className="btn" onClick={back}>回到文稿</button>}>
+    {rest && <fieldset className="stack sm"><legend>要處理的範圍</legend>
+      <label className="check"><input type="radio" name="put" checked={more} onChange={() => setAdd(true)} />只處理新增的 {rest.length.toLocaleString()} 字，加在目前的分鏡後面</label>
+      <label className="check"><input type="radio" name="put" checked={!more} onChange={() => setAdd(false)} />整份文稿重新產生，取代目前的 {p.shots.length} 個分鏡</label></fieldset>}
+    {swap && <div className="note small"><strong>會取代目前的 {p.shots.length} 個分鏡</strong><p>在分鏡裡改過的旁白、版面，以及做好的人聲、動畫與音效都要重做。{ai ? '看過預覽並按下採用才會取代。' : '按下按鈕就會取代。'}想保留目前的內容，請先到「<a href={link(p.folder, 'versions')} onClick={onClose}>專案版本</a>」儲存一個版本。</p></div>}
     <fieldset className="stack sm"><legend>切分方式</legend>
       <label className="check"><input type="radio" name="cut" checked={ai} onChange={() => setAi(true)} />由 AI 切成分鏡，並決定每個分鏡的呈現方式</label>
-      <label className="check"><input type="radio" name="cut" checked={!ai} onChange={() => setAi(false)} />只依換行切段，不使用 AI（超過約 12 秒的段落會依句子拆開，加在現有講稿最後）</label></fieldset>
-    {ai && has && <fieldset className="stack sm"><legend>目前已有 {p.shots.length} 個分鏡</legend>
-      <label className="check"><input type="radio" name="put" checked={!replace} onChange={() => setReplace(false)} />加在最後</label>
-      <label className="check"><input type="radio" name="put" checked={replace} onChange={() => setReplace(true)} />取代目前的講稿與分鏡（原內容會移到專案的 trash 資料夾）</label></fieldset>}
+      <label className="check"><input type="radio" name="cut" checked={!ai} onChange={() => setAi(false)} />只依換行切段，不使用 AI（超過約 12 秒的段落會依句子拆開）</label></fieldset>
+    {long && <p className="err small">一次最多 12,000 字，目前 {part.length.toLocaleString()} 字。請先在文稿留下前面的部分來產生，再把後面的內容接在文稿最後，就可以選「只處理新增的部分」。</p>}
     {ai && <><Field label="額外要求（可不填）"><input type="text" maxLength={500} placeholder="例：規格比較都用表格" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-      <p className="small muted">切好後會先給你看預覽。旁白保留原文，AI 只決定從哪裡切、用什麼版面；採用後再由你逐一檢查與修改。</p><SendNote kind="split" /></>}
+      <p className="small muted">切好後會先給你看預覽。旁白保留文稿原文，AI 只決定從哪裡切、用什麼版面；採用後再由你逐一檢查與修改。</p><SendNote kind="split" /></>}
   </Dialog>;
 }
 

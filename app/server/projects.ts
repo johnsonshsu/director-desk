@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { cp, lstat, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
-import { joined } from '../shared/lines.ts';
+import { HEADING, joined, MAX_MANUSCRIPT } from '../shared/lines.ts';
 import { approveBlockers, durationOf, isCode, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
 import { cleanReading } from '../shared/readings.ts';
 import { cueTimes, NO_MUSIC, SOUND } from '../shared/sound.ts';
@@ -11,7 +11,7 @@ import { upgradeSound } from './upgrade.ts';
 import { checkMarks, cuesOf } from '../shared/timing.ts';
 import { isLayout, oldOf, pageOf, screenText, upgradeShot, visualOf } from '../shared/page.ts';
 import { PROJECT_SCHEMA, SCHEMA } from '../shared/types.ts';
-import type { Anchor, Bounds, ChangeOrder, Chapter, ChapterReview, Character, Clip, Component, Finding, FontSet, Handoff, Job, Mix, Music, Note, Op, PictureTake, PlanProposal, Project, ProjectSummary, ProjectType, ProofFinding, Reading, Render, RenderPart, RenderTarget, ReviewStatus, SfxCue, Shot, ShotCheck, ShotPatch, SkeletonShot, Sound, Snapshot, SourceRef, Style, VersionDiff, VersionInfo, VoiceTake } from '../shared/types.ts';
+import type { Anchor, Bounds, ChangeOrder, Chapter, ChapterReview, Character, Clip, Component, Finding, FontSet, Handoff, Job, Manuscript, Mix, Music, Note, Op, PictureTake, PlanProposal, Project, ProjectSummary, ProjectType, ProofFinding, Reading, Render, RenderPart, RenderTarget, ReviewStatus, SfxCue, Shot, ShotCheck, ShotPatch, SkeletonShot, Sound, Snapshot, SourceRef, Style, VersionDiff, VersionInfo, VoiceTake } from '../shared/types.ts';
 import type { Recycled } from './recycle.ts';
 import { AppError, inside, now, readJson, safeName, stamp, toTrash, writeAtomic, writeJson } from './files.ts';
 import { probe } from './ffmpeg.ts';
@@ -30,7 +30,7 @@ export { pictureHash };
 interface ProjectFile { schema: number; name: string; type: ProjectType; aspect: '16:9'; createdAt: string; updatedAt: string; bounds: Bounds; noCharacters: boolean; /** 舊專案沒有這個欄位 */ readings?: Reading[]; /** 整部片的背景音樂 */ music?: Music; nextShot: number; sample?: { passed: { at: string; by: string; hash: string } | null; notes: Note[] }; renders?: SavedRender[]; reviews?: Record<string, SavedReview>; keepAssets?: boolean; /** 從範本帶入的動畫；程式在 components/<id>.js */ components?: Component[] }
 type SavedRender = Omit<Render, 'parts' | 'stale'> & { parts: Omit<RenderPart, 'stale'>[] };
 type SavedReview = Omit<ChapterReview, 'stale'> & { hash: string };
-interface ScriptFile { schema: number; finalized: boolean; finalizedAt: string | null; chapters: Chapter[]; paragraphs: Pick<Shot, 'id' | 'chapterId' | 'narration' | 'sources'>[]; aiCheck: { at: string; textHash: string; findings: Finding[] } | null }
+interface ScriptFile { schema: number; /** 使用者的原始文稿；沒有儲存過時沒有這個欄位 */ manuscript?: Manuscript; finalized: boolean; finalizedAt: string | null; chapters: Chapter[]; paragraphs: Pick<Shot, 'id' | 'chapterId' | 'narration' | 'sources'>[]; aiCheck: { at: string; textHash: string; findings: Finding[] } | null }
 type BoardShot = Omit<Shot, 'chapterId' | 'narration' | 'sources' | 'media'>;
 interface BoardFile { schema: number; shots: BoardShot[] }
 interface Loaded { file: ProjectFile; script: ScriptFile; shots: Shot[]; snapshot: Snapshot; handoff: Handoff | null; mixes: Map<string, Mix>; proof: ProofFile; /** 有變動、需要存檔的聲音與剪輯設定 */ dirty: Set<string>; /** 讀到舊格式的分鏡；第一次存檔前先備份原檔 */ upgraded?: boolean }
@@ -302,7 +302,7 @@ export class ProjectStore {
   });
   /** from、to 是版本代號；now 表示目前內容 */
   compare = (folder: string, from: string, to: string): Promise<VersionDiff> => this.#lock(folder, async () => {
-    const cur = await this.#must(folder), side = async (id: string): Promise<Side> => { const x = id === 'now' ? cur : this.#open((await this.#version(folder, id)).data), s = this.#sample(x); return { name: x.file.name, type: x.file.type, bounds: x.file.bounds, readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, noCharacters: x.file.noCharacters, finalized: x.script.finalized, passed: !!s.passed && !s.stale, notes: s.notes, chapters: x.script.chapters, shots: x.shots, snapshot: x.snapshot }; };
+    const cur = await this.#must(folder), side = async (id: string): Promise<Side> => { const x = id === 'now' ? cur : this.#open((await this.#version(folder, id)).data), s = this.#sample(x); return { name: x.file.name, type: x.file.type, bounds: x.file.bounds, readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, noCharacters: x.file.noCharacters, finalized: x.script.finalized, manuscript: x.script.manuscript?.text ?? '', passed: !!s.passed && !s.stale, notes: s.notes, chapters: x.script.chapters, shots: x.shots, snapshot: x.snapshot }; };
     return diffOf(await side(from), await side(to));
   });
   /** 還原到某一版；目前內容先自動存一版。影片檔、素材與接手文件不受影響，之後才做的人聲與動畫仍留在軌道版本裡 */
@@ -312,6 +312,8 @@ export class ProjectStore {
     const parts = new Map([...(d.file.components ?? []), ...(x.file.components ?? [])].map((c) => [c.id, c]));
     // 素材不得上傳是保護設定，以目前的為準；分鏡編號不能重複使用，因此取較大的
     d.file = { ...d.file, renders: x.file.renders, keepAssets: x.file.keepAssets, components: [...parts.values()], nextShot: Math.max(d.file.nextShot, x.file.nextShot), updatedAt: now() };
+    // 舊版本還沒有文稿欄位時，保留目前的文稿
+    if (!d.script.manuscript && x.script.manuscript) d.script.manuscript = x.script.manuscript;
     for (const s of shotsOf(d.script, d.board)) {
       const at = join(this.shotDir(folder, s.id), 'mix.json'), m = mergeMix(s, d.mixes[s.id], await readJson<Mix>(at)); if (!m) continue;
       d.mixes[s.id] = m; await writeJson(at, m);
@@ -443,15 +445,28 @@ export class ProjectStore {
         if (!script.chapters.some((y) => y.id === c)) throw new AppError('找不到章節', 404);
         add(c, chapterEnd(c)); return;
       }
+      case 'manuscript': {
+        const t = text(op.text, MAX_MANUSCRIPT); if (t === script.manuscript?.text) return;
+        script.manuscript = { text: t, savedAt: now(), used: script.manuscript?.used ?? null }; return;
+      }
       case 'pasteScript': {
         open();
         // 空行分段；段落太長時依句子拆開，讓每段約 10 秒內
-        const parts = text(op.text, 50000).split(/\r?\n\s*\r?\n|\r?\n/).map((p) => p.trim()).filter(Boolean).flatMap(splitLong);
-        if (!parts.length) throw new AppError('沒有可以匯入的文字');
-        if (parts.length > 300) throw new AppError('一次最多匯入 300 段');
-        if (isSkeleton(x)) for (const s of shots) { const p = parts.shift(); if (!p) break; s.narration = p; }
-        const c = shots.at(-1)?.chapterId ?? script.chapters[0].id;
-        for (const p of parts) add(c, chapterEnd(c)).narration = p;
+        const swap = op.replace === true && shots.some((s) => s.narration.trim()), parts = text(op.text, MAX_MANUSCRIPT).split(/\r?\n\s*\r?\n|\r?\n/).map((p) => p.trim()).filter(Boolean).flatMap(splitLong);
+        const said = parts.filter((p) => !HEADING.test(p));
+        if (!said.length) throw new AppError('沒有可以匯入的文字');
+        if (said.length > 300) throw new AppError('一次最多匯入 300 段');
+        markUsed(script, op.text, swap);
+        // 範本的空白分鏡依序填入旁白，沿用範本的章節
+        if (isSkeleton(x)) {
+          for (const s of shots) { const p = said.shift(); if (!p) break; s.narration = p; }
+          const c = shots.at(-1)!.chapterId; for (const p of said) add(c, chapterEnd(c)).narration = p; return;
+        }
+        if (swap) await this.#clear(folder, x);
+        // 「# 標題」只用來命名章節，不會唸出來
+        const chapter = (name: string) => { const id = `c-${randomUUID().slice(0, 8)}`; script.chapters.push({ id, name }); return id; };
+        let c = swap ? '' : shots.at(-1)?.chapterId ?? script.chapters[0].id;
+        for (const p of parts) if (HEADING.test(p)) c = chapter(p.replace(HEADING, '').trim().slice(0, 60) || '未命名章節'); else { c ||= chapter('未命名章節'); add(c, chapterEnd(c)).narration = p; }
         return;
       }
       case 'deleteShot': {
@@ -604,6 +619,16 @@ export class ProjectStore {
     }
   }
 
+  /** 清空講稿與分鏡，原內容先備份；回傳範本的空白分鏡，讓新的分鏡沿用 */
+  async #clear(folder: string, x: Loaded) {
+    const { script, shots, file } = x;
+    if (shots.length) await writeJson(join(this.dir(folder), 'trash', `${stamp()}_原講稿與分鏡.json`), { chapters: script.chapters, shots });
+    const keep = isSkeleton(x) ? { chapters: script.chapters, shots: [...shots] } : null;
+    shots.length = 0; script.chapters = [];
+    // 還沒有任何算圖結果時，編號從 S01 重新開始
+    if (!(await readdir(join(this.dir(folder), 'shots')).catch(() => [])).length && !(await this.#versions(folder)).length) file.nextShot = 1;
+    return (chapter: string, k: number) => { const from = keep?.chapters.find((y) => y.name === chapter); return from && keep!.shots.filter((y) => y.chapterId === from.id)[k]; };
+  }
   /** 套用 AI 建議；只能動到請求範圍內的內容，不能改狀態、不能標示已求證 */
   async #applyJob(folder: string, x: Loaded, job: Job, ids?: string[], mute: string[] = []) {
     const r = job.result, { script, shots, file } = x;
@@ -621,21 +646,14 @@ export class ProjectStore {
       const info = await probe(inside(this.dir(folder), 'assets', name)).catch(() => null), mix = x.mixes.get(s.id) ?? emptyMix();
       if (info && (info.kind === 'video') === (s.visualType === 'screen_recording')) { mix.clip = cleanClip({ ...info, file: name, start: 0, end: info.srcMs, fit: 'hold', keepSound: false, zooms: [], marks: [] }, info); this.#touch(x, s, mix); }
     };
-    /** 清空講稿與分鏡，原內容先備份；回傳範本的空白分鏡，讓新的分鏡沿用 */
-    const clear = async () => {
-      if (shots.length) await writeJson(join(this.dir(folder), 'trash', `${stamp()}_原講稿與分鏡.json`), { chapters: script.chapters, shots });
-      const keep = isSkeleton(x) ? { chapters: script.chapters, shots: [...shots] } : null;
-      shots.length = 0; script.chapters = [];
-      // 還沒有任何算圖結果時，編號從 S01 重新開始
-      if (!(await readdir(join(this.dir(folder), 'shots')).catch(() => [])).length && !(await this.#versions(folder)).length) file.nextShot = 1;
-      return (chapter: string, k: number) => { const from = keep?.chapters.find((y) => y.name === chapter); return from && keep!.shots.filter((y) => y.chapterId === from.id)[k]; };
-    };
+    const clear = () => this.#clear(folder, x);
     switch (r.kind) {
       case 'split': {
         // 使用者在預覽改成不唸的句子；旁白仍照原文，整個分鏡都不唸就不建立
         let n = 0; const chapters = r.chapters.map((c) => ({ ...c, shots: c.shots.flatMap(({ lines, ...s }) => { const at = n++, L = lines.filter((_, i) => !mute.includes(`${at}-${i}`)); return L.length ? [{ ...s, narration: joined(L) }] : []; }) })).filter((c) => c.shots.length);
         if (!chapters.length) throw new AppError('所有句子都設成不唸了，沒有分鏡可以採用');
-        const old = r.replace || !shots.some((s) => s.narration.trim()) ? await clear() : () => undefined;
+        const fresh = r.replace || !shots.some((s) => s.narration.trim()), old = fresh ? await clear() : () => undefined;
+        if (job.input.kind === 'split') markUsed(script, job.input.text, fresh);
         for (const c of chapters) {
           const id = `c-${randomUUID().slice(0, 8)}`; script.chapters.push({ id, name: c.name });
           for (const [k, { narration, note, ...plan }] of c.shots.entries()) {
@@ -782,11 +800,16 @@ export class ProjectStore {
       if (chars.length) missingGlyphs.push({ font: f.name, chars: chars.slice(0, 40).join('') });
     }
     const at = new Map(x.shots.map((s) => [s.id, s]));
-    return { ...meta, keepAssets: x.file.keepAssets ?? false, orders: x.proof.orders.filter((o) => at.has(o.shotId)).map((o) => ({ ...o, stale: (o.state === 'draft' || o.state === 'accepted') && o.base !== orderBase(at.get(o.shotId)!) })), checks: Object.fromEntries(Object.entries(x.proof.checks).filter(([id]) => at.has(id)).map(([id, { hash: h, ...c }]) => [id, { ...c, stale: h !== renderHash([at.get(id)!], x.snapshot) }])), readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, components: x.file.components ?? [], folder, path: dir, snapshot: x.snapshot, outdated, missingGlyphs, chapters: x.script.chapters, shots: x.shots, finalized: x.script.finalized, finalizedAt: x.script.finalizedAt, aiCheck: x.script.aiCheck, textHash: textHashOf(x.shots), handoff: x.handoff, sample: this.#sample(x), assets, ...this.#outputs(x) };
+    return { ...meta, keepAssets: x.file.keepAssets ?? false, orders: x.proof.orders.filter((o) => at.has(o.shotId)).map((o) => ({ ...o, stale: (o.state === 'draft' || o.state === 'accepted') && o.base !== orderBase(at.get(o.shotId)!) })), checks: Object.fromEntries(Object.entries(x.proof.checks).filter(([id]) => at.has(id)).map(([id, { hash: h, ...c }]) => [id, { ...c, stale: h !== renderHash([at.get(id)!], x.snapshot) }])), readings: x.file.readings ?? [], music: x.file.music ?? NO_MUSIC, components: x.file.components ?? [], folder, path: dir, snapshot: x.snapshot, outdated, missingGlyphs, manuscript: x.script.manuscript ?? null, chapters: x.script.chapters, shots: x.shots, finalized: x.script.finalized, finalizedAt: x.script.finalizedAt, aiCheck: x.script.aiCheck, textHash: textHashOf(x.shots), handoff: x.handoff, sample: this.#sample(x), assets, ...this.#outputs(x) };
   }
 }
 
 function fail(message: string): never { throw new AppError(message, 404); }
+/** 記下文稿產生到哪裡，之後才能只加入新增的部分 */
+function markUsed(script: ScriptFile, t: string, whole: boolean) {
+  const m = script.manuscript ??= { text: t, savedAt: now(), used: null }, i = m.text.lastIndexOf(t);
+  if (i >= 0) m.used = m.text.slice(0, i + t.length); else if (whole) m.used = t;
+}
 /** 分鏡拆成講稿與分鏡表兩個檔案存放 */
 function boardOf(x: Loaded): BoardFile {
   x.script.paragraphs = x.shots.map(({ id, chapterId, narration, sources }) => ({ id, chapterId, narration, sources }));

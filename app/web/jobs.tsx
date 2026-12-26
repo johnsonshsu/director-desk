@@ -10,7 +10,7 @@ import { ShotFrame } from './figure.tsx';
 import { Dialog, Field } from './ui.tsx';
 
 const NAMES: Record<JobInput['kind'], string> = { draft: '撰寫講稿', rewrite: '改寫段落', split: '切分鏡', plan: '設計分鏡', check: '檢查講稿', sources: '尋找出處', revise: '產生修改單', sfx: '設計音效' };
-const SENDS: Record<JobInput['kind'], string> = { draft: '專案邊界、角色與風格的文字設定，以及下方填寫的內容', rewrite: '專案邊界、完整講稿、這一段的求證資料', split: '專案邊界、角色與風格的文字設定、貼上的文稿、專案素材的檔名', plan: '專案邊界、角色與風格的文字設定、完整講稿、分鏡的主題與說明、求證說法、專案素材的檔名', check: '專案邊界、角色與風格的文字設定、完整講稿', sources: '這個分鏡的旁白與要查證的說法（AI 會上網搜尋）', revise: '專案邊界、角色與風格的文字設定、這個分鏡的內容與軌道設定、音效的名稱、你的說明', sfx: '專案邊界、角色與風格的文字設定、完整講稿、分鏡的主題與畫面文字、素材庫音效的名稱與用途' };
+const SENDS: Record<JobInput['kind'], string> = { draft: '專案邊界、角色與風格的文字設定，以及下方填寫的內容', rewrite: '專案邊界、完整講稿、這一段的求證資料', split: '專案邊界、角色與風格的文字設定、文稿、專案素材的檔名', plan: '專案邊界、角色與風格的文字設定、完整講稿、分鏡的主題與說明、求證說法、專案素材的檔名', check: '專案邊界、角色與風格的文字設定、完整講稿', sources: '這個分鏡的旁白與要查證的說法（AI 會上網搜尋）', revise: '專案邊界、角色與風格的文字設定、這個分鏡的內容與軌道設定、音效的名稱、你的說明', sfx: '專案邊界、角色與風格的文字設定、完整講稿、分鏡的主題與畫面文字、素材庫音效的名稱與用途' };
 const TASK: Record<JobInput['kind'], AiTask> = { draft: 'script', rewrite: 'script', split: 'storyboard', plan: 'storyboard', check: 'review', sources: 'review', revise: 'storyboard', sfx: 'storyboard' };
 const target = (i: JobInput) => (i.kind === 'rewrite' || i.kind === 'sources' || i.kind === 'revise' ? `（${i.id}）` : '');
 

@@ -23,7 +23,7 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 export const Empty = ({ children }: { children: ReactNode }) => <div className="empty">{children}</div>;
 
 /** 對話框；onSubmit 回傳 false 時保持開啟 */
-export function Dialog({ title, children, submit, onSubmit, onClose, wide, disabled, danger }: { title: string; children: ReactNode; submit?: string; onSubmit?: () => Promise<unknown> | unknown; onClose: () => void; wide?: boolean; disabled?: boolean; danger?: boolean }) {
+export function Dialog({ title, children, submit, onSubmit, onClose, wide, disabled, danger, extra }: { title: string; children: ReactNode; submit?: string; onSubmit?: () => Promise<unknown> | unknown; onClose: () => void; wide?: boolean; disabled?: boolean; danger?: boolean; /** 放在取消與送出之間的按鈕 */ extra?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId(), [busy, setBusy] = useState(false);
   useEffect(() => { const d = ref.current!; if (!d.open) { d.showModal(); d.querySelector<HTMLElement>('[data-focus]')?.focus(); } return () => d.close(); }, []);
   const send = async (e: FormEvent) => {
@@ -39,6 +39,7 @@ export function Dialog({ title, children, submit, onSubmit, onClose, wide, disab
         <div className="stack">{children}</div>
         <div className="foot">
           <button type="button" className="btn" onClick={onClose} disabled={busy}>{submit ? '取消' : '關閉'}</button>
+          {extra}
           {submit && <button className="btn pri" disabled={busy || disabled} data-danger={danger || undefined}>{busy && <span className="spin" />}{submit}</button>}
         </div>
       </form>

@@ -107,7 +107,7 @@ ${p.shots.flatMap((s) => s.sources.map((x) => `- **${s.id}** ${x.claim || '（�
 
 相對於專案資料夾：
 
-- 講稿與求證紀錄：\`script.json\`
+- 原始文稿、講稿與求證紀錄：\`script.json\`
 - 分鏡表：\`storyboard.json\`
 - 角色、風格、字體快照：\`snapshot/\`
 - 素材：\`assets/\`（${p.assets.length} 個檔案）

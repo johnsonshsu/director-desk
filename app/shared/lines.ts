@@ -1,5 +1,15 @@
 // 文稿的句子：切分鏡時旁白由句子照原文組合，預覽時可以把某一句改成不唸。前後端共用
 import { charCount } from './rules.ts';
+import type { Project } from './types.ts';
+
+/** 文稿的字數上限 */
+export const MAX_MANUSCRIPT = 50000;
+/** 章節標題，例：# 起源 */
+export const HEADING = /^#{1,6}\s+/;
+/** 沒有儲存過文稿的專案，用目前的章節與旁白組成文稿 */
+export const scriptText = (p: Pick<Project, 'chapters' | 'shots'>) => p.chapters.map((c) => ({ c, t: p.shots.filter((s) => s.chapterId === c.id && s.narration.trim()).map((s) => s.narration.trim()) })).filter((x) => x.t.length).map(({ c, t }) => [`# ${c.name}`, ...t].join('\n\n')).join('\n\n');
+/** 接在已產生部分後面的新內容；前面改過時無法分辨，回傳空字串 */
+export const addedPart = (text: string, used: string) => (used.trim() && text.startsWith(used.trimEnd()) ? text.slice(used.trimEnd().length).trim() : '');
 
 export interface Line { text: string; /** 在原文的第幾行；同一行的句子接在一起時不加空格 */ row: number }
 /** 唸出來的文字不含標題記號與項目符號 */

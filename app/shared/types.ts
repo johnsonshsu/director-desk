@@ -241,6 +241,8 @@ export interface Snapshot { characters: Character[]; style: Style | null; fonts:
 export interface Finding { rule: string; ids: string[]; problem: string; suggestion: string }
 export interface Handoff { at: string; step: StepKey; next: string; unresolved: string }
 
+/** 使用者的原始文稿，和分鏡的旁白分開保存 */
+export interface Manuscript { text: string; savedAt: string; /** 已經產生成分鏡的部分（從開頭算起）；null 表示還沒產生過 */ used: string | null }
 export interface Project {
   schema: number;
   /** 資料夾名稱，同時是這個專案的識別 */
@@ -262,6 +264,8 @@ export interface Project {
   outdated: string[];
   /** 匯入的字體缺少的字 */
   missingGlyphs: { font: string; chars: string }[];
+  /** null 表示還沒儲存過文稿 */
+  manuscript: Manuscript | null;
   chapters: Chapter[];
   shots: Shot[];
   music: Music;
@@ -396,7 +400,8 @@ export type Op =
   | { op: 'refreshSnapshot'; character?: string }
   | { op: 'chapters'; items: Chapter[] }
   | { op: 'addShot'; chapterId?: string }
-  | { op: 'pasteScript'; text: string }
+  | { op: 'manuscript'; text: string }
+  | { op: 'pasteScript'; text: string; /** true 取代目前的講稿與分鏡，否則加在最後 */ replace?: boolean }
   | { op: 'deleteShot'; id: string }
   | { op: 'moveShot'; id: string; to: number }
   | { op: 'splitShot'; id: string; at: number }

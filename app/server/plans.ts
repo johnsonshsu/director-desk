@@ -2,9 +2,10 @@
 import { CHARTS, isLayout, isWordy, LAYOUTS, layoutName, pageProblem, screenText, tooWordy, wordyLimit } from '../shared/page.ts';
 import { headingsOf, joined, type Line } from '../shared/lines.ts';
 import { charCount, estimateMs, MAX_OVERLAY, needsPlan, numbersIn, PROJECT_TYPES } from '../shared/rules.ts';
-import type { Advice, Character, JobInput, Layout, PageText, PlanProposal, Project, Shot, SplitShot } from '../shared/types.ts';
+import type { Advice, Character, JobInput, Layout, PageText, PlanProposal, Project, Shot, SplitShot, Turn } from '../shared/types.ts';
 import { cells, itemOf } from '../stage/page.js';
 import { GESTURES, gestureOf } from '../stage/figure.js';
+import { facesOf } from '../shared/voices.ts';
 import { AppError } from './files.ts';
 import { context, DATA_NOTE, type Plan, Rejected, scriptOf } from './jobs.ts';
 
@@ -42,7 +43,12 @@ ${KEYS.map((k) => `- ${k}：${LAYOUTS[k].name}。${LAYOUTS[k].use}`).join('\n')}
 - characters：需要角色時才放，名稱要和清單完全相同（例如「3D 小波」不可簡寫成「小波」），表情只能用清單中的。旁白會用第一個角色的聲音唸出來，所以說話的角色要放第一個。gesture 是手勢：角色本來就會眨眼、跟著旁白動嘴並依表情做手勢，一般填「自動」；開場打招呼用「揮手」，要觀眾看旁邊的內容用「指向畫面」，提出注意事項用「舉手提醒」。
 數字一律照旁白、說明或求證資料的寫法，不可加入其中沒有的數字，也不可自行換算。使用繁體中文（台灣用語）。`;
 /** AI 只能從專案選用的角色與表情中挑選；沒有角色時不放 */
-const castShape = (p: Project) => { const L = p.noCharacters ? [] : p.snapshot.characters; return { ...arr(obj({ name: L.length ? one([...new Set(L.map((c) => c.name))]) : str, expression: L.length ? one([...new Set(L.flatMap((c) => c.expressions.map((e) => e.name)))]) : str, gesture: one(['自動', ...Object.values(GESTURES)]) })), maxItems: L.length }; };
+const castShape = (p: Project) => { const L = p.noCharacters ? [] : p.snapshot.characters; return { ...arr(obj({ name: L.length ? one([...new Set(L.map((c) => c.name))]) : str, expression: L.length ? one([...new Set(L.flatMap((c) => facesOf(c).map((e) => e.name)))]) : str, gesture: one(['自動', ...Object.values(GESTURES)]), ...(posesIn(p).length && { pose: one(['不指定', ...posesIn(p)]), turns: { ...arr(obj({ word: str, pose: one(posesIn(p)) })), maxItems: 3 } }) })), maxItems: L.length }; };
+const posesIn = (p: Project): string[] => (p.noCharacters ? [] : [...new Set(p.snapshot.characters.flatMap((c) => (c.poses ?? []).map((e) => e.name)))]);
+/** 角色有姿勢時才加的說明 */
+const poseRules = (p: Project) => (posesIn(p).length ? `
+角色的姿勢（characters 裡的 pose 與 turns）：有列出「可用姿勢」的角色，每次出場都要依「適用時機」挑一個最符合這段旁白的 pose，只能用那個角色自己的姿勢；沒有列出姿勢的角色填「不指定」。相鄰的分鏡內容不同時，盡量換不同的姿勢。
+- turns：旁白中途內容轉換、適合換另一個姿勢時才填，最多 3 次；word 從這個分鏡的旁白逐字複製 2～8 個字，說到那裡就換成 pose。一般 1～2 句的分鏡不需要換，給空陣列。` : '');
 const pageShape = (p: Project) => ({ summary: str, layout: one(KEYS), chart: one(CHART), lines: arr(str), why: str, idea: str, lack: str, other: obj({ layout: one([...KEYS, 'none']), chart: one(CHART), lines: arr(str) }), file: str, characters: castShape(p) });
 const facts = (p: Project) => `專案素材：${p.assets.map((a) => a.name).join('、') || '（沒有）'}\n${p.type === '系統操作教學片' ? '這是系統操作教學片，旁白在講實際操作時優先用 screen。\n' : ''}`;
 
@@ -60,7 +66,7 @@ export function castOf(p: Pick<Project, 'snapshot'>, name: unknown) {
   return L.find((c) => c.name === name) ?? (t ? only((c) => c.name.replace(/\s/g, '') === (name as string).replace(/\s/g, '')) ?? only((c) => bare(c.name) === t) ?? only((c) => { const n = bare(c.name); return n.length > 1 && t.length > 1 && (n.includes(t) || t.includes(n)); }) ?? only((c) => bare(c.role) === t) : undefined);
 }
 /** 檢查一個分鏡的設計；known 是可以使用的數字，who 用在錯誤訊息，hint 是使用者寫的內容，has 表示已經選好圖片或錄影 */
-function readPage(p: Project, x: any, known: string[], who: string, hint: string, has = false): Page {
+function readPage(p: Project, x: any, known: string[], who: string, hint: string, narration: string, has = false): Page {
   const summary = said(x.summary, 200); if (!summary) throw new Rejected(`${who} 的主題不可空白`);
   const page = (y: any): PageText => ({ layout: y.layout, chart: CHART.includes(y.chart) ? y.chart : 'bar', lines: y.layout === 'screen' ? [] : y.lines.map((t: string) => t.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean) });
   if (!isLayout(x.layout)) throw new Rejected(`${who} 的版面不正確`);
@@ -68,7 +74,10 @@ function readPage(p: Project, x: any, known: string[], who: string, hint: string
   const characters: Page['characters'] = [];
   for (const c of p.noCharacters ? [] : x.characters) {
     const y = castOf(p, c.name); if (!y || characters.some((z) => z.characterId === y.id)) continue;
-    const E = y.expressions.map((e) => e.name), gesture = gestureOf(c.gesture); characters.push({ characterId: y.id, expression: E.includes(c.expression) ? c.expression : E.includes('平常') ? '平常' : E[0], ...(gesture && { gesture }) });
+    const E = facesOf(y).map((e) => e.name), gesture = gestureOf(c.gesture), P = (y.poses ?? []).map((e) => e.name), pose = P.includes(c.pose) ? c.pose as string : '';
+    // 找不到的詞、別的角色的姿勢就不換；太接近開頭或互相太近的由播放時處理
+    const turns = (Array.isArray(c.turns) ? c.turns : []).flatMap((t: any) => { const word = typeof t?.word === 'string' ? t.word.trim().slice(0, 40) : '', pos = word ? narration.indexOf(word) : -1; return pos >= 0 && P.includes(t.pose) ? [{ word: { pos, text: word }, pose: t.pose as string }] : []; }).sort((a: Turn, b: Turn) => a.word.pos - b.word.pos).filter((t: Turn, i: number, A: Turn[]) => t.pose !== (i ? A[i - 1].pose : pose)).slice(0, 3);
+    characters.push({ characterId: y.id, expression: E.includes(c.expression) ? c.expression : E.includes('平常') ? '平常' : E[0], ...(gesture && !pose && { gesture }), ...(pose && { pose }), ...(turns.length && { turns }) });
   }
   const problem = (y: PageText): string => {
     const shown = { layout: y.layout, chart: y.chart, summary, overlayText: y.lines }, made = numbersIn([summary, ...screenText(shown)].join('\n')).filter((n) => !known.includes(n));
@@ -96,7 +105,7 @@ export function planShots(p: Project, input: Extract<JobInput, { kind: 'plan' }>
   const empty = L.filter((s) => !s.narration.trim() && !s.summary.trim() && !s.note.trim()); if (empty.length) throw new AppError(`${empty.map((s) => s.id).join('、')} 還沒有旁白、主題或說明，AI 沒有依據可以設計`, 409);
   const now = (s: Shot) => ({ id: s.id, 秒數: estimateMs(s.narration) / 1000, 主題: s.summary, 說明與素材: s.note, 目前版面: layoutName(s.layout), 畫面文字: s.overlayText, 已確認的說法: s.sources.map((x) => x.claim) });
   return {
-    system: `你是教學影片的分鏡設計師，為每個分鏡選擇呈現方式並整理畫面內容。不可改動旁白。\n${RULES}\n${DATA_NOTE}`,
+    system: `你是教學影片的分鏡設計師，為每個分鏡選擇呈現方式並整理畫面內容。不可改動旁白。\n${RULES}${poseRules(p)}\n${DATA_NOTE}`,
     prompt: `${context(p)}\n${facts(p)}\n請設計這些分鏡：${L.map((s) => s.id).join('、')}。只回傳這些編號，每個一筆。使用者已填的主題與說明是他想要的內容，要優先依照；說明裡指定版面或動作時照著做。\n${input.note.trim() ? `額外要求：${input.note.trim()}\n` : ''}${L.filter((s) => s.storyboardStatus === 'needs_changes').map((s) => `${s.id} 需要修改的原因：${s.reason}`).join('\n')}\n\n資料：\n完整講稿：\n${scriptOf(p)}\n\n要設計的分鏡：\n${JSON.stringify(L.map(now))}\n其他分鏡的版面：${p.shots.filter((s) => !L.includes(s) && s.layout !== 'auto').map((s) => `${s.id} ${layoutName(s.layout)}`).join('、') || '（還沒決定）'}`,
     // 小模型會停不下來，把整部片的分鏡都設計一遍，所以限制筆數
     schema: obj({ shots: { ...arr(obj({ id: one(L.map((s) => s.id)), ...pageShape(p) })), maxItems: L.length } }),
@@ -105,7 +114,7 @@ export function planShots(p: Project, input: Extract<JobInput, { kind: 'plan' }>
       const plans = d.shots.map((x: any): PlanProposal => {
         const s = L.find((y) => y.id === x.id); if (!s || seen.has(x.id)) throw new Rejected(`編號 ${x.id} 不在這次的範圍內或重複`);
         seen.add(x.id);
-        return { id: s.id, ...readPage(p, x, numbersIn([s.narration, s.summary, s.note, ...s.overlayText, ...s.sources.flatMap((y) => [y.claim, y.quote, y.calc])].join('\n')), s.id, `${s.narration}\n${s.note}\n${input.note}`, !!s.media.clip) };
+        return { id: s.id, ...readPage(p, x, numbersIn([s.narration, s.summary, s.note, ...s.overlayText, ...s.sources.flatMap((y) => [y.claim, y.quote, y.calc])].join('\n')), s.id, `${s.narration}\n${s.note}\n${input.note}`, s.narration, !!s.media.clip) };
       });
       const lack = L.filter((s) => !seen.has(s.id)); if (lack.length) throw new Rejected(`缺少分鏡 ${lack.map((s) => s.id).join('、')}`);
       // 整部片只用文字的分鏡太多時，這次建議的就改用動畫
@@ -165,7 +174,7 @@ export function splitScript(p: Project, input: Extract<JobInput, { kind: 'split'
 - cues：from～to 之中，或緊接在旁邊、屬於這個分鏡但不該唸出來的句子編號，例如畫面指示、表格、數據清單、圖片檔名。這些會放進「說明與素材」。沒有就給空陣列。
 - skip（整份一個清單）：不唸也不屬於任何分鏡的句子編號，例如標題、小標題、章節名稱、日期、作者。小標題只用來命名章節，不可以自成一個分鏡，也不唸出來。一般內容不可放進 skip。
 每一句都必須剛好出現一次：在某個分鏡的 from～to、cues，或 skip。
-${RULES}
+${RULES}${poseRules(p)}
 notes：切分時最需要使用者確認的地方，最多 3 則；沒有就給空陣列。at 是相關內容的第一句編號，text 用內容說明要確認什麼，文字裡不要寫編號，使用者看不到。使用者無法回覆你，只能在預覽裡把某一句改成不唸，或採用後自己修改，因此寫清楚要檢查什麼、怎麼改，不要寫「請告訴我」。
 ${DATA_NOTE}`,
       prompt: `${context(p)}\n${facts(p)}慣用的章節：${PROJECT_TYPES[p.type].structure.join('、')}（只供參考，依文稿內容決定）\n${frame.length ? `套用的範本結構（盡量沿用章節與版面）：${p.chapters.map((c) => `${c.name}：${frame.filter((s) => s.chapterId === c.id).map((s) => `${s.summary || '未命名'}（${layoutName(s.layout)}）`).join('、')}`).join('；')}\n` : ''}${input.note.trim() ? `額外要求：${input.note.trim()}\n` : ''}${k ? `\n這是文稿的第 ${k + 1} 部分。前面已經切好；上一章是「${last!.name}」，仍在講同一章時沿用相同的章節名稱。上一個分鏡：${last!.shots.at(-1)!.summary}（${layoutName(last!.shots.at(-1)!.layout)}）。\n` : ''}\n請切分第 ${num(from)}～${to} 句，只能使用這些編號。\n\n資料：\n${S.slice(from, to).map((x, i) => `${i && x.row !== S[from + i - 1].row ? '\n' : ''}[${num(from + i)}]${H.has(from + i) ? '（小標題，放進 skip）' : ''} ${x.text}`).join('\n')}${k + 1 < parts.length ? `\n\n（後面還有內容，不在這次範圍：${S.slice(to, to + 3).map((x) => x.text).join('').slice(0, 120)}…）` : ''}`,
@@ -186,7 +195,7 @@ ${DATA_NOTE}`,
             const narration = joined(own); if (!narration) throw new Rejected(`${who}沒有旁白；只有素材的句子請放進相鄰分鏡的 cues`);
             if (own.length > 1 && charCount(narration) > 110) throw new Rejected(`${who}有 ${charCount(narration)} 字，太長，請再拆開`);
             const note = [...new Set<number>(x.cues)].filter((n) => used.get(n) !== ' skip ').sort((a, b) => a - b).map((n) => S[n - 1].text).join('\n');
-            const s: SplitShot = { narration, note, lines: own, ...readPage(p, x, numbersIn(`${S.slice(x.from - 1, x.to).map((y) => y.text).join('\n')}\n${note}`), who, `${narration}\n${note}\n${input.note}`) }; range.set(s, [Math.min(x.from, ...x.cues), Math.max(x.to, ...x.cues)]); return [s];
+            const s: SplitShot = { narration, note, lines: own, ...readPage(p, x, numbersIn(`${S.slice(x.from - 1, x.to).map((y) => y.text).join('\n')}\n${note}`), who, `${narration}\n${note}\n${input.note}`, narration) }; range.set(s, [Math.min(x.from, ...x.cues), Math.max(x.to, ...x.cues)]); return [s];
           }),
         })).filter((c: any) => c.shots.length);
         const lost: number[] = []; for (let n = from + 1; n <= to; n++) if (!used.has(n)) lost.push(n);

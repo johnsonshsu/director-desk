@@ -1,8 +1,8 @@
 // 旁白對時：把「詞在旁白中的位置」換算成「聲音裡的時間」。前後端共用
 import { drawPage, PHOTO, type Box, type PageView } from '../stage/page.js';
-import { TALK_FPS, type Speech } from '../stage/figure.js';
+import { acts, picOf, TALK_FPS, type Act, type Speech } from '../stage/figure.js';
 import { beatTimes, isDrawn, pageOf } from './page.ts';
-import type { Anchor, Expression, Gesture, Palette, Project, Shot, VoiceTake } from './types.ts';
+import type { Anchor, CastPose, Expression, Gesture, Palette, Project, Shot, VoiceTake } from './types.ts';
 import { speakerOf } from './voices.ts';
 
 /** 分鏡開頭與結尾各留一點安靜 */
@@ -26,6 +26,14 @@ export function wordsOf(text: string, cues: string[] = []): Word[] {
   }
   return out;
 }
+
+/** 綁定的詞現在在旁白的第幾個字；旁白改過時找最近的同一個詞。-1 表示那個詞已經不在了 */
+export function placeIn(narration: string, word: { pos: number; text: string }): number {
+  let best = -1; if (word.text) for (let i = narration.indexOf(word.text); i >= 0; i = narration.indexOf(word.text, i + 1)) if (best < 0 || Math.abs(i - word.pos) < Math.abs(best - word.pos)) best = i;
+  return best;
+}
+/** 旁白依標點分成的語句；換姿勢時從中挑選 */
+export const phrasesOf = (narration: string): { pos: number; text: string }[] => [...narration.matchAll(/[^，。！？；：、,!?;:\s][^，。！？；：,!?;:]*/g)].filter((m) => LETTER.test(m[0])).map((m) => ({ pos: m.index, text: m[0].trim() }));
 
 /** 合併人工標記與自動對齊；有衝突時一律以人工標記為準 */
 export function anchorsOf(human: Anchor[], auto: Anchor[]): Anchor[] {
@@ -109,26 +117,60 @@ export function saidOf(s: Shot, dur: number, voice: Pick<VoiceTake, 'marks' | 'a
   const said = voice?.ms ?? Math.max(500, dur - LEAD - TAIL);
   return { said, times: charTimes(s.narration, voice?.marks ?? [], voice?.auto ?? [], said) };
 }
+/** 純動畫與文字加動畫中的全身人物，最多 2 位 */
+const tallOf = (p: Project, s: Shot) => (s.layout === 'animation' || s.layout === 'text_animation' ? s.characters.filter((c) => p.snapshot.characters.some((x) => x.id === c.characterId && x.body === 'full')).slice(0, 2) : []);
+/** 角色在這個分鏡站的地方：「幾位:第幾位」由導演台擺放、drawn 由 AI 的動畫決定；空字串表示不在畫面上。文字加動畫沒有位置放全身人物 */
+function spotOf(p: Project, s: Shot | undefined, id: string): string {
+  if (!s || s.layout === 'image' || s.layout === 'screen' || s.visualType !== 'animation' || !s.characters.some((c) => c.characterId === id)) return '';
+  const drawn = s.layout === 'animation' || s.layout === 'text_animation'; if (drawn && !p.snapshot.characters.some((x) => x.id === id && x.body === 'full')) return 'drawn';
+  const L = s.layout === 'text_animation' ? [] : drawn ? tallOf(p, s) : s.characters.slice(0, 2), k = L.findIndex((c) => c.characterId === id); return k < 0 ? '' : `${L.length}:${k}`;
+}
+/** 有姿勢或全身的角色在這個分鏡的動態：前一個分鏡不在畫面上就走進來，站在同一個位置就接著換姿勢，並在指定的詞換姿勢 */
+function actsOf(p: Project, s: Shot, times: number[], dur: number): Record<string, Act> | undefined {
+  if (!s.characters.some((c) => p.snapshot.characters.some((x) => x.id === c.characterId && acts(x)))) return;
+  const i = p.shots.findIndex((x) => x.id === s.id), prev = i > 0 ? p.shots[i - 1] : undefined, out: Record<string, Act> = {};
+  s.characters.forEach((c) => {
+    const was = spotOf(p, prev, c.characterId), here = spotOf(p, s, c.characterId);
+    const who = p.snapshot.characters.find((x) => x.id === c.characterId); if (!who || !acts(who)) return;
+    const turns: { at: number; pose: string }[] = [], has = (n: string) => !n || !!who.poses?.some((x) => x.name === n); let pose = c.pose && has(c.pose) ? c.pose : '';
+    for (const t of (c.turns ?? []).flatMap((t) => { const n = placeIn(s.narration, t.word); return n >= 0 && has(t.pose) ? [{ at: Math.round(LEAD + times[n]), pose: t.pose }] : []; }).sort((a, b) => a.at - b.at)) {
+      // 太接近開頭就直接用那個姿勢；兩次太接近只留後面那次，才不會閃一下
+      if (t.at < 700) { pose = t.pose; continue; } if (t.at > dur - 400) break;
+      if (turns.length && t.at - turns.at(-1)!.at < 700) turns.pop();
+      if ((turns.at(-1)?.pose ?? pose) !== t.pose) turns.push(t);
+    }
+    const old = was ? prev!.characters.find((x) => x.characterId === c.characterId) : undefined;
+    // 前一個分鏡最後的樣子：依時間排最後、而且還在旁白裡的那次換姿勢
+    const last = old && [...(old.turns ?? [])].map((t) => ({ n: placeIn(prev!.narration, t.word), pose: t.pose })).filter((t) => t.n >= 0 && has(t.pose)).sort((a, b) => a.n - b.n).at(-1), from = old && { pose: last ? last.pose : old.pose && has(old.pose) ? old.pose : '', expression: old.expression };
+    const same = from && was !== 'drawn' && was === here, moved = same && picOf(who, from.expression, from.pose)?.image !== picOf(who, c.expression, pose)?.image;
+    out[who.name] = { ...(pose && { pose }), ...(!from && { enter: true as const }), ...(moved && { from }), ...(turns.length && { turns }) };
+  });
+  return Object.keys(out).length ? out : undefined;
+}
 /** 動畫程式需要的資料；試算與播放使用同一份 */
 export interface StageConfig {
   dur: number; lead: number; narration: string; times: number[]; palette: Palette;
   fonts: { title: string; body: string; number: string };
-  characters: { name: string; look: object; expressions: Expression[] }[];
+  characters: { name: string; look: object; expressions: Expression[]; body?: 'full'; poses?: Omit<CastPose, 'use'>[] }[];
   /** 說話的角色；角色會眨眼、動嘴與做手勢 */
   speech?: Speech;
   /** 分鏡中指定的手勢；沒有指定的角色不在裡面 */
   gestures: Record<string, Gesture>;
+  /** 姿勢、進場與換姿勢；只有設定了姿勢或全身的角色才有 */
+  acts?: Record<string, Act>;
+  /** 全身人物：純動畫由導演台站在右側，AI 的動畫放在左側；文字加動畫不放 */
+  tall?: { name: string; expression: string }[];
   /** 由導演台排版的內容；純動畫沒有 */
   page?: PageView;
 }
 export function stageConfig(p: Project, s: Shot, dur: number, voice: Pick<VoiceTake, 'marks' | 'auto' | 'ms' | 'talk'> | null = s.media.voice?.stale ? null : s.media.voice): StageConfig {
-  const page = pageOf(s), { said, times } = saidOf(s, dur, voice), named = s.characters.flatMap((c) => { const name = p.snapshot.characters.find((x) => x.id === c.characterId)?.name; return name ? [{ name, expression: c.expression, gesture: c.gesture }] : []; }), cast = named.slice(0, 2).map(({ name, expression }) => ({ name, expression })), speech = speechOf(p, s, times, voice, said);
+  const page = pageOf(s), { said, times } = saidOf(s, dur, voice), named = s.characters.flatMap((c) => { const name = p.snapshot.characters.find((x) => x.id === c.characterId)?.name; return name ? [{ name, expression: c.expression, gesture: c.gesture }] : []; }), cast = named.slice(0, 2).map(({ name, expression }) => ({ name, expression, ...(p.snapshot.characters.find((x) => x.name === name)?.body === 'full' && { full: true }) })), act = actsOf(p, s, times, dur), tall = tallOf(p, s).map((c) => ({ name: p.snapshot.characters.find((x) => x.id === c.characterId)!.name, expression: c.expression })), speech = speechOf(p, s, times, voice, said);
   const f = p.snapshot.fonts, fam = (k: 'title' | 'body' | 'number') => f?.[k].family ?? 'Noto Sans TC';
   return {
     dur, lead: LEAD, narration: s.narration, times,
     palette: { ...p.snapshot.style!.palette }, fonts: { title: fam('title'), body: fam('body'), number: fam('number') },
-    characters: p.snapshot.characters.map((c) => ({ name: c.name, look: c.look, expressions: c.expressions.map(({ name, base, image, moves }) => ({ name, base, ...(image && { image, ...(moves && { moves }) }) })) })),
-    ...(speech && { speech }), gestures: Object.fromEntries(named.flatMap((c) => (c.gesture ? [[c.name, c.gesture]] : []))),
+    characters: p.snapshot.characters.map((c) => ({ name: c.name, look: c.look, expressions: c.expressions.map(({ name, base, image, moves, fit }) => ({ name, base, ...(image && { image, ...(moves && { moves }), ...(fit && { fit }) }) })), ...(c.body && { body: c.body }), ...(c.poses?.length && { poses: c.poses.map(({ use: _u, ...x }) => x) }) })),
+    ...(speech && { speech }), gestures: Object.fromEntries(named.flatMap((c) => (c.gesture ? [[c.name, c.gesture]] : []))), ...(act && { acts: act }), ...(tall.length && { tall }),
     ...(page && { page: { ...page, at: beatTimes(page, s.narration, times, LEAD, dur), cast } }),
   };
 }

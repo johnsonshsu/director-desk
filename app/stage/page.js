@@ -60,7 +60,12 @@ const LEFT = 90, RIGHT = 1830, TOP = 80, BOTTOM = 930;
 export const MOVIE = { x: 800, y: 110, w: 1040, h: 820 };
 /** 「圖片加說明」中圖片的位置，16:9 */
 export const PHOTO = { x: 90, y: 250, w: 1120, h: 630 };
-export const castSpots = (n) => (n > 1 ? [{ x: 1680, y: 1080 - 122 * 2.2, s: 2.2 }, { x: 1360, y: 1080 - 122 * 2.2, s: 2.2 }] : n ? [{ x: 1660, y: 1080 - 122 * 2.6, s: 2.6 }] : []);
+/** 全身人物腳底的位置；再往下是字幕 */
+const STAND = 950;
+/** 角色站的位置。full 標明哪幾個是全身人物：放大並站在字幕上方，佔用的寬度和半身相同，版面的文字不必讓位 */
+export const castSpots = (n, full = []) => (n > 1 ? [{ x: 1680, y: 1080 - 122 * 2.2, s: 2.2 }, { x: 1360, y: 1080 - 122 * 2.2, s: 2.2 }] : n ? [{ x: 1660, y: 1080 - 122 * 2.6, s: 2.6 }] : []).map((q, i) => (full[i] ? { x: q.x + (n > 1 ? 10 - i * 5 : 5), y: STAND - 122 * (n > 1 ? 3.4 : 4.2), s: n > 1 ? 3.4 : 4.2, w: n > 1 ? 91 : 107 } : q));
+/** 純動畫有全身人物時，AI 的畫布縮小放在左側，人物由導演台站在右側，兩邊才不會互相蓋住；n 是全身人物的數量 */
+export const beside = (n) => { const w = n > 1 ? 1130 : 1360, k = w / 1920; return { x: 60, y: Math.round(485 - 485 * k), w, h: Math.round(1080 * k) }; };
 const lum = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
 /** 圖表的顏色和底色太接近時逐步加深（深色底則提亮），線條與長條才看得清楚 */
 const plain = (c, paper) => { const bg = lum(paper), to = bg > 0.18 ? '#000000' : '#ffffff'; let x = c; for (let t = 0.05; t < 0.9; t += 0.05) { const a = lum(x); if ((Math.max(a, bg) + 0.05) / (Math.min(a, bg) + 0.05) >= 3) break; x = mix(c, to, t); } return x; };
@@ -73,7 +78,7 @@ const short = (v) => { const a = Math.abs(v), g = (x) => String(Math.round(x * 1
  */
 export function drawPage(page, ms, env) {
   const { layout, lines, at = [], cast = [] } = page, P = env.palette, text = textOf(env.fonts), warn = env.warn ?? (() => {}), title = page.title.trim();
-  const spots = layout === 'image' || layout === 'text_animation' ? [] : castSpots(cast.length), right = spots.length > 1 ? 1170 : spots.length ? 1440 : RIGHT, wide = right - LEFT;
+  const spots = layout === 'image' || layout === 'text_animation' ? [] : castSpots(cast.length, cast.map((c) => c.full)), right = spots.length > 1 ? 1170 : spots.length ? 1440 : RIGHT, wide = right - LEFT;
   const k = (i) => seg(ms, at[i] ?? 0, (at[i] ?? 0) + 450, ease), lay = (L, x, y, size, o) => L.map((l, i) => text(l, x, y + size * (0.92 + i * 1.3), { size, fill: P.ink, ...o })).join('');
   const big = (list, w, h, max, min, what) => { const r = fit(list, w, h, max, min); if (!r.ok) warn(`${what}太長，放不進畫面`); return r; };
   let out = `<rect width="1920" height="1080" fill="${P.paper}"/>`, top = TOP;
@@ -173,6 +178,6 @@ export function drawPage(page, ms, env) {
       }
     }
   }
-  spots.forEach((q, i) => { out += env.person?.(cast[i].name, cast[i].expression, q.x, q.y, q.s) ?? ''; });
+  spots.forEach((q, i) => { out += env.person?.(cast[i].name, cast[i].expression, q.x, q.y, q.s, { w: q.w }) ?? ''; });
   return out;
 }

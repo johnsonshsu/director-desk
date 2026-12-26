@@ -9,8 +9,8 @@ import { dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IMAGE_EXT, VIDEO_EXT } from '../shared/clip.ts';
 import { needsPicture } from '../shared/rules.ts';
-import { isGender, voiceClash, voicesOf } from '../shared/voices.ts';
-import type { AiChoice, AppState, Character, ExportRequest, Job, JobInput, LibraryKind, Op, Project, ProviderId, Settings, TaskKind, TemplatePart } from '../shared/types.ts';
+import { bodyProblem, isGender, voiceClash, voicesOf } from '../shared/voices.ts';
+import type { AiChoice, AppState, Character, ExportRequest, Fit, Job, JobInput, LibraryKind, Op, Project, ProviderId, Settings, TaskKind, TemplatePart } from '../shared/types.ts';
 import { Ai, type Picture } from './ai.ts';
 import { Azure, isVoice } from './azure.ts';
 import { Designs } from './designs.ts';
@@ -84,7 +84,10 @@ export async function start(o: Options) {
   const checkCharacter = (c: Character): Character => {
     if (c.gender !== undefined && !isGender(c.gender)) throw new AppError('請選擇角色的性別');
     const x = { ...c, voice: c.voice && checkVoice(c.voice) }, bad = voiceClash(x, x.voice, voicesOf(models.speakers, azure.state.voices)); if (bad) throw new AppError(`${bad}，請改用相符的聲音`);
-    return x;
+    const P = Array.isArray(c.poses) ? c.poses : [], fit = (f: unknown) => (Array.isArray(f) && f.length === 7 && f.every(Number.isFinite) ? { fit: f as Fit } : {});
+    const full = c.body === 'full', y: Character = { ...x, expressions: c.expressions.map(({ fit: f, ...e }) => ({ ...e, ...(e.image && fit(f)) })), body: full ? 'full' : undefined, poses: P.length ? P.map((e) => ({ name: String(e.name ?? '').trim().slice(0, 40), use: String(e.use ?? '').trim().slice(0, 200), image: String(e.image ?? ''), ...(e.moves && { moves: e.moves }), ...fit(e.fit) })) : undefined };
+    if (P.length > 30) throw new AppError('一個角色最多 30 個姿勢'); const wrong = bodyProblem(y); if (wrong) throw new AppError(wrong);
+    return y;
   };
 
   const inProgram = (dir: string) => `${resolve(dir)}\\`.toLowerCase().startsWith(`${PROGRAM}\\`.toLowerCase());

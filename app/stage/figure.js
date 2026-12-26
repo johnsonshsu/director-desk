@@ -173,6 +173,42 @@ export function reach(moves, arm, url) {
   // 內層的 svg 裁掉身體下緣以外的部分，手從畫面外抬起來時才不會露出來；左右留寬，揮手擺到最外側才不會切到手指；陰影留在身上，隨著手抬起變深
   return `<svg x="-120" y="-72" width="240" height="194" viewBox="-120 -72 240 194">${moves[`${key}-shade`] ? pic(moves[`${key}-shade`], ` opacity="${n(up)}"`) : ''}<g transform="translate(0 ${n((1 - up) * A[2] + beat * 3)}) rotate(${n(((arm.swing ?? 0) * 0.5 - beat * 2) * -side)} ${-side * A[0]} ${A[1]})">${pic(moves[key])}</g></svg>`;
 }
+/** 全身人物的高度與寬度，單位和半身相同：臉在 (0, 0)、下緣在 y 122 */
+const TALL = 190, FEET = 122;
+/** 這一刻要用的圖：選了姿勢就用姿勢的圖。全身人物的表情沒有圖時，用第一張有的圖，才不會變回半身的內建造型 */
+export const picOf = (c, expression, pose) => {
+  const P = pose ? c.poses?.find((x) => x.name === pose && x.image) : undefined, E = c.expressions.find((x) => x.name === expression);
+  return P ?? (E?.image || c.body !== 'full' ? E : c.expressions.find((x) => x.image) ?? c.poses?.find((x) => x.image) ?? E);
+};
+/**
+ * 角色的圖片要畫在哪裡。全身人物依每張圖實際有內容的範圍（fit）擺放：同樣大小的圖用同一個比例，換姿勢時人物才不會忽大忽小，
+ * 而且腳底都站在同一條線上。w 是可以使用的寬度
+ */
+export function placeOf(c, pic, w = 110) {
+  if (c.body !== 'full') return { x: -88, y: -68, width: 176, height: TALL, preserveAspectRatio: 'xMidYMax meet' };
+  const F = pic.fit; if (!F) return { x: -w / 2, y: FEET - TALL, width: w, height: TALL, preserveAspectRatio: 'xMidYMax meet' };
+  const same = [...c.expressions, ...(c.poses ?? [])].flatMap(({ image, fit }) => (image && fit && fit[0] === F[0] && fit[1] === F[1] ? [fit] : [])), most = (f) => Math.max(f(F), ...same.map(f));
+  const left = most((a) => a[6] - a[2]), right = most((a) => a[4] - a[6]), k = Math.min(TALL / most((a) => a[5] - a[3]), w / (left + right)), n = (v) => Math.round(v * 1000) / 1000;
+  return { x: n(((left - right) / 2 - F[6]) * k), y: n(FEET - F[5] * k), width: n(F[0] * k), height: n(F[1] * k), preserveAspectRatio: 'none' };
+}
+/** 有設定姿勢或全身的角色，才加上進場與換姿勢的動態；其他角色維持原樣 */
+export const acts = (c) => c.body === 'full' || !!c.poses?.length;
+/** 進場的長度，以及換姿勢前後各要多久 */
+const ENTER = 560, DIP = 110, SETTLE = 340;
+/**
+ * 這一刻的姿勢與動態，只由時間決定。act 是 { pose, enter, from, turns }：pose 是開頭的姿勢；enter 表示從畫面旁邊走進來；
+ * from 是前一個分鏡最後的樣子，開頭先接著它再換過來；turns 是途中換姿勢的時間。
+ * 回傳 slide（1 在畫面外、0 到位）與以腳底為準的縮放 sx、sy
+ */
+export function actAt(ms, act) {
+  const T = [...(act.from ? [{ at: DIP, pose: act.pose }] : []), ...(act.turns ?? [])], now = T.findLast((t) => t.at <= ms), next = T.find((t) => t.at > ms), r = (v) => Math.round(v * 10000) / 10000;
+  const spring = (t, size) => (t < 0 || t >= 1 ? 0 : size * (1 - t) ** 2 * Math.cos(t * Math.PI * 1.6)), ease = (t) => t * t * (3 - 2 * t);
+  let low = now ? spring((ms - now.at) / SETTLE, 0.07) : 0, slide = 0;
+  if (next && next.at - ms < DIP) low = Math.max(low, 0.07 * ease(1 - (next.at - ms) / DIP));
+  if (act.enter && ms < ENTER) slide = (1 - Math.max(0, ms) / ENTER) ** 3;
+  if (act.enter && ms >= ENTER - 160) low += spring((ms - ENTER + 160) / 420, 0.035);
+  return { ...(!now && act.from ? act.from : { pose: now?.pose ?? act.pose ?? '' }), slide: r(slide), sx: r(1 + low * 0.6), sy: r(1 - low) };
+}
 /** 名稱或代號都可以；沒有指定、「自動」回傳空字串，不認得回傳 null */
 export const gestureOf = (x) => (!x || x === '自動' ? '' : Object.hasOwn(GESTURES, x) ? x : Object.keys(GESTURES).find((k) => GESTURES[k] === x) ?? null);
 /** 沒有指定手勢時，依表情決定 */

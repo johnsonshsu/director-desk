@@ -8,7 +8,7 @@ import { GESTURES } from '../stage/figure.js';
 import { shotMs, stageConfig, wordsOf, type StageConfig } from '../shared/timing.ts';
 import type { AiChoice, Project, Shot } from '../shared/types.ts';
 import { picsOf } from '../shared/voices.ts';
-import { MOVIE } from '../stage/page.js';
+import { beside, MOVIE } from '../stage/page.js';
 import { type Ai, AiError } from './ai.ts';
 import type { Browser, Page } from './browser.ts';
 import { AppError, inside } from './files.ts';
@@ -49,7 +49,7 @@ export function draw(ms, ctx) {
 - 程式保持在 60 行以內。每一段樣板字串與大括號都要成對。`;
 };
 /** part 是「文字加動畫」：文字由導演台排在左側，AI 只畫右側的範圍 */
-const systemOf = (part: boolean, local: boolean) => `你是動畫工程師，為教學影片撰寫單一分鏡的動畫程式。${local ? '只回傳一個 ```js 程式碼區塊，裡面是 JavaScript 模組的完整原始碼，不要其他說明。' : 'code 欄位放一個 JavaScript 模組的完整原始碼，不要 Markdown 圍欄。'}
+const systemOf = (part: boolean, local: boolean, /** 全身人物的名稱 */ tall: string[] = []) => `你是動畫工程師，為教學影片撰寫單一分鏡的動畫程式。${local ? '只回傳一個 ```js 程式碼區塊，裡面是 JavaScript 模組的完整原始碼，不要其他說明。' : 'code 欄位放一個 JavaScript 模組的完整原始碼，不要 Markdown 圍欄。'}
 
 介面：export function draw(ms, ctx)，回傳 SVG 內容字串（不含最外層 <svg>），畫布 ${part ? `${MOVIE.w}x${MOVIE.h}。這塊畫布會放在整個畫面的右側，左側的標題與文字由導演台排好，不可以重複畫` : '1920x1080'}。
 - 畫面只由 ms 決定：同一個 ms 必須得到相同結果。不可使用亂數、日期、計時器、會改變的全域變數、網路、DOM、import。
@@ -59,7 +59,8 @@ const systemOf = (part: boolean, local: boolean) => `你是動畫工程師，為
 - ctx.palette：main light deep paper accent ink good bad。只用這些顏色（可加透明度）。
 - ctx.kit：clamp lerp ease easeInOut seg(ms,start,end) esc textWidth(文字,字級) text(文字,x,y,{size,weight,fill,anchor,font,opacity}) person(名字,表情,x,y,scale,{gesture,show}) check(x,y,size,color,progress)。
 - 文字一律用 kit.text，font 為 title、body 或 number；角色只能用 kit.person 畫，(x, y) 是臉部中心，scale 1 時臉寬約 74，頭頂最高在 y - 68 * scale，身體下緣在 y + 122 * scale，做手勢時左右各到 x ± 88 * scale。
-- kit.person 會自動眨眼、跟著旁白動嘴並做手勢，不可自己畫角色的手、嘴或眼睛，也不可讓角色左右晃動。只有要配合某個動作時才給 gesture（${Object.values(GESTURES).join('、')}）；show 是手抬起的程度 0～1，用 seg 控制，例如 { gesture: '指向畫面', show: seg(ms, cue('重點'), cue('重點') + 500) }。
+- kit.person 會自動眨眼、跟著旁白動嘴並做手勢，不可自己畫角色的手、嘴或眼睛，也不可讓角色左右晃動。只有要配合某個動作時才給 gesture（${Object.values(GESTURES).join('、')}）；show 是手抬起的程度 0～1，用 seg 控制，例如 { gesture: '指向畫面', show: seg(ms, cue('重點'), cue('重點') + 500) }。${tall.length ? `
+- ${tall.map((n) => `「${n}」`).join('、')}是全身人物，${part ? '這個版面放不下，不可以用 kit.person 畫出來' : `由導演台站在畫面右側，不可以用 kit.person 畫出來，也不必替人物留位置。你的畫布會縮小成 ${Math.round((beside(tall.length).w / 1920) * 100)}% 放在人物左邊，所以文字的字級至少 ${tall.length > 1 ? 48 : 40}，內容盡量放大、畫滿整個畫布`}。` : ''}
 
 畫面要求：
 - 依「主題」、「說明與素材」與「呈現方式」設計動畫；使用者在說明中指定的動作要照著做。
@@ -120,7 +121,8 @@ export const stillGood = async (browser: Browser, p: Project, s: Shot, file: str
 export interface Drawn { code: string; cues: string[]; tries: number; issues: string[] }
 export async function drawShot(o: { ai: Ai; choice: AiChoice; browser: Browser; p: Project; shot: Shot; note: string; old: string; /** 範本的參考動畫 */ ref?: string; libDir: string; /** 做不好時還有 Claude 可以接手，不必一直重試 */ backup?: boolean; signal: AbortSignal; onStep(s: string): void }): Promise<Drawn> {
   const { p, shot: s } = o, i = p.shots.indexOf(s), voice = s.media.voice?.stale ? null : s.media.voice, dur = voice ? durationOf(s) : Math.max(durationOf(s), shotMs(1000)), cfg = stageConfig(p, s, dur), local = o.ai.provider(o.choice.provider).method === '本機', most = local && o.backup ? 2 : 5, assets = await stageAssets(p, o.libDir);
-  const who = (x: Shot) => x.characters.map((c) => ({ name: p.snapshot.characters.find((y) => y.id === c.characterId)?.name, expression: c.expression, ...(c.gesture && { 手勢: GESTURES[c.gesture] }) }));
+  const who = (x: Shot) => x.characters.map((c) => ({ name: p.snapshot.characters.find((y) => y.id === c.characterId)?.name, expression: c.expression, ...(c.pose && { 姿勢: c.pose }), ...(c.gesture && { 手勢: GESTURES[c.gesture] }) }));
+  const tall = s.characters.flatMap((c) => p.snapshot.characters.filter((y) => y.id === c.characterId && y.body === 'full').map((y) => y.name)).slice(0, 2);
   const near = (x?: Shot) => (x ? `${x.id}（${layoutName(x.layout)}）：${x.summary}${x.advice?.idea ? `；${x.advice.idea.slice(0, 120)}` : ''}` : '（無）'), part = s.layout === 'text_animation';
   const base = `${context(p)}
 
@@ -136,7 +138,7 @@ ${o.old && o.note ? `目前的程式：\n${o.old}` : o.ref ? `範本的參考動
   let prompt = base, best: Drawn | undefined, last = '';
   for (let n = 1; ; n++) {
     o.onStep(n === 1 ? 'AI 撰寫中' : `AI 修正中（第 ${n} 次）`);
-    const a = await o.ai.ask(n > 3 && !local ? { ...o.choice, effort: 'high' } : o.choice, { system: systemOf(part, local), prompt, schema: SCHEMA, code: true, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
+    const a = await o.ai.ask(n > 3 && !local ? { ...o.choice, effort: 'high' } : o.choice, { system: systemOf(part, local, tall), prompt, schema: SCHEMA, code: true, signal: o.signal }), raw = (a.data as { code?: unknown })?.code;
     const code = typeof raw === 'string' ? `${raw.trim().replace(/^```\w*\n/, '').replace(/\n```$/, '')}\n` : '';
     o.onStep('檢查畫面');
     const wrong = a.cut ? '寫得太長，沒有寫完' : code.length < 40 ? '沒有回傳程式' : code.length > 200000 ? '程式太長，請簡化' : syntaxError(code), r = wrong ? { error: wrong, cues: [], issues: [] } : await trial(o.browser, code, cfg, assets);

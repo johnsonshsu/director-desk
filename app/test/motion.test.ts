@@ -8,7 +8,7 @@ import { lookOf, pictureHash } from '../server/tracks.ts';
 import { talkOf, wavMs } from '../server/wav.ts';
 import { stageConfig } from '../shared/timing.ts';
 import type { Gesture, Project, Shot } from '../shared/types.ts';
-import { figure, GESTURES, gestureOf, poseAt, WEARS } from '../stage/figure.js';
+import { actAt, figure, GESTURES, gestureOf, picOf, placeOf, poseAt, WEARS } from '../stage/figure.js';
 
 const LOOK = { skin: '#eac7a2', hair: '#2b2524', coat: '#477d83', shirt: '#f6f2e6', long: false };
 /** 依 level（每 1/15 秒一個音量）產生聲音檔 */
@@ -50,6 +50,24 @@ test('手勢：自動依表情決定，可以指定或關閉，說完就放下',
 test('改手勢不必重做動畫，但之前的輸出會過期；沒有指定手勢的舊專案不受影響', () => {
   const a = shot(), b = shot({ characters: [{ characterId: 'a', expression: '平常', gesture: 'wave' }] }); assert.equal(pictureHash(a), pictureHash(b)); assert.equal(lookOf(a), 2); assert.notDeepEqual(lookOf(a), lookOf(b));
   assert.deepEqual(stageConfig(project, b, 4000, null).gestures, { 甲: 'wave' });
+});
+const FIT = [1000, 1500, 300, 300, 700, 1400, 500], tall = { ...who('a', '甲'), body: 'full', expressions: [{ name: '平常', base: '平常' }], poses: [{ name: '站立', use: '打招呼', image: 'a.png', fit: FIT }, { name: '指示', use: '解說', image: 'b.png', fit: [1000, 1500, 150, 280, 700, 1390, 500], moves: { blink: 'b1.webp' } }] };
+const tallProject = (shots: Shot[]) => ({ shots, snapshot: { characters: [tall, who('b', '乙')], style: { palette: {} }, fonts: null } }) as unknown as Project, pick = (o: object = {}) => ({ characters: [{ characterId: 'a', expression: '平常', ...o }] }) as Partial<Shot>;
+test('全身人物：換姿勢時一樣大、腳站在同一條線上，拿長的東西也不超出寬度', () => {
+  const [a, b] = tall.poses.map((x) => placeOf(tall as never, x as never, 100)), foot = (p: typeof a, y: number) => p.y + (y / 1500) * p.height; assert.equal(a.width, b.width); assert.ok(Math.abs(foot(a, 1400) - 122) < 0.01 && Math.abs(foot(b, 1390) - 122) < 0.01);
+  const x = (p: typeof a, v: number) => p.x + (v / 1000) * p.width; assert.ok(x(b, 150) >= -50.01 && x(b, 700) <= 50.01); assert.ok(Math.abs(x(a, 500) - x(b, 500)) < 0.01, '腳的位置不變');
+  assert.deepEqual(placeOf(who('a', '甲') as never, { name: 'x', image: 'a.png' }), { x: -88, y: -68, width: 176, height: 190, preserveAspectRatio: 'xMidYMax meet' }, '半身維持原樣');
+  assert.equal(picOf(tall as never, '平常', '指示')?.image, 'b.png'); assert.equal(picOf(tall as never, '平常')?.image, 'a.png', '沒有圖的表情用第一張圖'); assert.equal(picOf(tall as never, '平常', '沒有的姿勢')?.image, 'a.png');
+});
+test('進場與換姿勢：前一個分鏡沒有出場才走進來，同一個位置就接著換，並在指定的詞換姿勢', () => {
+  const list = { layout: 'list', overlayText: ['甲', '乙'] } as Partial<Shot>, word = (text: string, pose: string) => ({ word: { pos: 0, text }, pose }), s1 = shot({ ...list, ...pick({ pose: '站立', turns: [word('第二句', '指示')] }) }), s2 = shot({ id: 'S02', ...list, ...pick({ pose: '站立' }) }), s3 = shot({ id: 'S03', ...pick({ pose: '指示' }) }), s4 = shot({ id: 'S04', layout: 'image', visualType: 'image' }), s5 = shot({ id: 'S05', ...list, ...pick({ pose: '站立', turns: [word('不在旁白', '指示'), word('第一句', '指示')] }) });
+  const p = tallProject([s1, s2, s3, s4, s5]), act = (s: Shot) => stageConfig(p, s, 6000, null).acts?.['甲'], one = act(s1)!;
+  assert.equal(one.enter, true); assert.equal(one.turns!.length, 1); assert.ok(one.turns![0].at > 1500 && one.turns![0].at < 4500, String(one.turns![0].at));
+  assert.deepEqual(act(s2), { pose: '站立', from: { pose: '指示', expression: '平常' } }, '接著前一個分鏡最後的姿勢'); assert.deepEqual(act(s3), { pose: '指示', from: { pose: '站立', expression: '平常' } }, '純動畫的全身人物也由導演台擺放，位置相同'); assert.deepEqual(stageConfig(p, s3, 6000, null).tall, [{ name: '甲', expression: '平常' }]); assert.ok(!('tall' in stageConfig(p, s1, 6000, null))); assert.deepEqual(act(s5), { pose: '指示', enter: true }, '開頭就換的直接用，不在旁白的不換');
+  const at = one.turns![0].at; assert.deepEqual([actAt(0, one).slide, actAt(1200, one).slide, actAt(at - 1, one).pose, actAt(at, one).pose], [1, 0, '站立', '指示']); assert.ok(actAt(at, one).sy < 0.95 && actAt(at + 500, one).sy === 1);
+  assert.equal(actAt(50, act(s2)!).pose, '指示'); assert.equal(actAt(200, act(s2)!).pose, '站立'); assert.equal(actAt(1000, act(s2)!).sy, 1);
+  assert.ok(!('acts' in stageConfig({ ...project, shots: [s1] } as Project, s1, 6000, null)), '沒有姿勢的角色不變'); assert.deepEqual(Object.keys(stageConfig({ ...project, shots: [s1] } as Project, s1, 6000, null).characters[0]), ['name', 'look', 'expressions']);
+  assert.equal(pictureHash(shot(pick())), pictureHash(shot(pick({ pose: '指示' }))), '改姿勢不必重做動畫'); assert.notDeepEqual(lookOf(shot(pick())), lookOf(shot(pick({ pose: '指示' }))));
 });
 test('動畫沙箱：角色自動有動作，分鏡指定的手勢優先，手朝向畫面中央且不超出範圍', async () => {
   const b = await launch();

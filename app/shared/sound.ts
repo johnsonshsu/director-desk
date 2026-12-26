@@ -1,7 +1,7 @@
 // 混音：每個聲音在什麼時間、用多大的音量播放。預覽（瀏覽器）與成片（後端）用同一份計畫
 import { durationOf, timeline } from './rules.ts';
 import { speedOf } from './clip.ts';
-import { LEAD, saidOf, wordsOf } from './timing.ts';
+import { LEAD, placeIn, saidOf, wordsOf } from './timing.ts';
 import type { AudioItem, Music, SfxCue, Shot, Sound } from './types.ts';
 
 export const SOUND: Sound = { voice: 0, clip: 0 }, NO_MUSIC: Music = { pick: null, db: 0 };
@@ -24,11 +24,7 @@ export interface SoundCue {
 }
 
 /** 音效綁定的字現在在旁白的第幾個字；旁白改過時找最近的同一個詞。-1 表示沒有綁定，或那個詞已經不在了 */
-export function wordPos(narration: string, c: SfxCue): number {
-  if (!c.word?.text) return -1;
-  let best = -1; for (let i = narration.indexOf(c.word.text); i >= 0; i = narration.indexOf(c.word.text, i + 1)) if (best < 0 || Math.abs(i - c.word.pos) < Math.abs(best - c.word.pos)) best = i;
-  return best;
-}
+export const wordPos = (narration: string, c: SfxCue): number => (c.word ? placeIn(narration, c.word) : -1);
 /** 這個分鏡的每個音效在什麼時候播放（毫秒，從分鏡開頭算起） */
 export function cueTimes(s: Shot, dur = durationOf(s), cues = s.sfx ?? []): number[] {
   if (!cues.length) return [];

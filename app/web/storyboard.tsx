@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { CHARTS, convert, isDrawn, isPage, LAYOUTS, layoutName, pageProblem } from '../shared/page.ts';
 import { approveBlockers, clock, durationOf, estimateMs, needsPlan, numberIssues, seconds, STATUS_NAMES, switchLayout, timeline } from '../shared/rules.ts';
-import { canGesture, poseText, speakerOf } from '../shared/voices.ts';
+import { canGesture, facesOf, poseText, speakerOf } from '../shared/voices.ts';
 import { GESTURES } from '../stage/figure.js';
-import type { ChartKind, Gesture, Layout, LinkCheck, ReviewStatus, Shot, SourceRef } from '../shared/types.ts';
+import { phrasesOf, placeIn } from '../shared/timing.ts';
+import type { CastPick, Character, ChartKind, Gesture, Layout, LinkCheck, ReviewStatus, Shot, SourceRef } from '../shared/types.ts';
 import { api, assetFile, link, snapFile, useApp, useProject, when } from './api.ts';
 import { ClipDialog } from './clip.tsx';
 import { ShotFrame } from './figure.tsx';
@@ -114,10 +115,26 @@ function EditDialog({ s, onClose }: { s: Shot; onClose(): void }) {
       {d.layout === 'screen' && <p className="small muted">要在錄影上加文字、框線或放大，請儲存後按「選擇錄影」。</p>}
       {isDrawn(d) && <Field label="動畫呈現方式（可不填）" hint="AI 建議的作法，可以直接修改。留空時依主題與說明製作。"><textarea rows={3} maxLength={600} value={d.idea} onChange={(e) => set({ idea: e.target.value })} /></Field>}
       <details className="more"><summary>更多設定（選填）<span className="small muted">　角色、長度</span></summary><div className="stack">
-        {p.snapshot.characters.length > 0 && <fieldset><legend>角色、表情與手勢</legend><p className="small muted">旁白用「{speakerOf(p.snapshot.characters, d)?.name}」的聲音。{d.characters.length ? '有多個角色時，由第一個勾選的角色說話。' : '沒有勾選角色時，由專案第一個選取的角色旁白。'}成片中角色會眨眼，說話的角色會跟著旁白動嘴；手勢選「自動」時，由說話的角色依表情做手勢。內建的 3D 角色也會這些動作；自己上傳圖片的角色沒有手勢，補上閉眼與嘴型的圖才會眨眼、動嘴。</p><div className="row" style={{ gap: 20 }}>{p.snapshot.characters.map((c) => { const on = d.characters.find((x) => x.characterId === c.id); return <span className="row" key={c.id}><label className="check"><input type="checkbox" checked={!!on} onChange={() => set({ characters: on ? d.characters.filter((x) => x !== on) : [...d.characters, { characterId: c.id, expression: c.expressions[0].name }] })} />{c.name}</label>{on && <select style={{ width: 'auto' }} aria-label={`${c.name}的表情`} value={on.expression} onChange={(e) => set({ characters: d.characters.map((x) => (x === on ? { ...x, expression: e.target.value } : x)) })}>{c.expressions.map((x) => <option key={x.name}>{x.name}</option>)}</select>}{on && canGesture(c.expressions.find((x) => x.name === on.expression)) && <select style={{ width: 'auto' }} aria-label={`${c.name}的手勢`} value={on.gesture ?? ''} onChange={(e) => set({ characters: d.characters.map((x) => (x === on ? { characterId: x.characterId, expression: x.expression, ...(e.target.value && { gesture: e.target.value as Gesture }) } : x)) })}><option value="">手勢：自動</option>{Object.entries(GESTURES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</span>; })}</div></fieldset>}
+        {p.snapshot.characters.length > 0 && <fieldset><legend>角色、表情與姿勢</legend><p className="small muted">旁白用「{speakerOf(p.snapshot.characters, d)?.name}」的聲音。{d.characters.length ? '有多個角色時，由第一個勾選的角色說話。' : '沒有勾選角色時，由專案第一個選取的角色旁白。'}成片中角色會眨眼，說話的角色會跟著旁白動嘴；手勢選「自動」時，由說話的角色依表情做手勢。內建的 3D 角色也會這些動作；自己上傳圖片的角色沒有手勢，可以在「設定 → 角色」加上姿勢，這裡就能選；全身人物在「文字加動畫」「圖片」「螢幕錄影」不會出現；補上閉眼與嘴型的圖才會眨眼、動嘴。</p><div className="row" style={{ gap: 20 }}>{p.snapshot.characters.map((c) => { const on = d.characters.find((x) => x.characterId === c.id); return <span className="row" key={c.id} style={on && c.poses?.length ? { flexBasis: '100%' } : undefined}><label className="check"><input type="checkbox" checked={!!on} onChange={() => set({ characters: on ? d.characters.filter((x) => x !== on) : [...d.characters, { characterId: c.id, expression: facesOf(c)[0].name, ...(!c.expressions.some((e) => e.image) && c.body === 'full' && c.poses?.[0] && { pose: c.poses[0].name }) }] })} />{c.name}</label>{on && !!c.poses?.length && <PosePick c={c} on={on} narration={s.narration} change={(v) => set({ characters: d.characters.map((x) => (x === on ? v : x)) })} />}{on && (!on.pose || on.turns?.some((t) => !t.pose)) && <select style={{ width: 'auto' }} aria-label={`${c.name}的表情`} value={on.expression} onChange={(e) => set({ characters: d.characters.map((x) => (x === on ? { ...x, expression: e.target.value } : x)) })}>{facesOf(c).map((x) => <option key={x.name}>{x.name}</option>)}</select>}{on && !on.pose && canGesture(c.expressions.find((x) => x.name === on.expression)) && <select style={{ width: 'auto' }} aria-label={`${c.name}的手勢`} value={on.gesture ?? ''} onChange={(e) => set({ characters: d.characters.map((x) => (x === on ? { ...x, gesture: (e.target.value || undefined) as Gesture | undefined } : x)) })}><option value="">手勢：自動</option>{Object.entries(GESTURES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</span>; })}</div></fieldset>}
         <div className="cols c3"><Field label="長度（秒）" hint={tight ? <span className="err">旁白約需 {est} 秒</span> : `留空就依旁白，目前約 ${est} 秒`}><input type="number" min={1} max={120} step={0.5} value={d.seconds} onChange={(e) => set({ seconds: e.target.value })} /></Field></div></div></details>
     </Dialog>
   );
+}
+
+/** 角色的姿勢，以及說到哪一句時換姿勢 */
+function PosePick({ c, on, narration, change }: { c: Character; on: CastPick; narration: string; change(v: CastPick): void }) {
+  const T = on.turns ?? [], L = phrasesOf(narration), P = c.poses ?? [], turns = (v: typeof T) => change({ ...on, turns: v.length ? v : undefined }), last = T.at(-1)?.pose ?? on.pose ?? '';
+  const names = (first: string) => <><option value="">{first}</option>{P.map((x) => <option key={x.name}>{x.name}</option>)}</>, use = P.find((x) => x.name === on.pose)?.use;
+  /** 綁定的詞落在哪一句 */
+  const at = (t: (typeof T)[number]) => { const n = placeIn(narration, t.word); return n < 0 ? -1 : L.findLastIndex((x) => x.pos <= n); }, rest = L.slice(1).filter((_, i) => !T.some((t) => at(t) === i + 1));
+  return <span className="stack sm" style={{ flexBasis: '100%' }}>
+    <span className="row"><select style={{ width: 'auto' }} aria-label={`${c.name}的姿勢`} value={on.pose ?? ''} onChange={(e) => change({ ...on, pose: e.target.value || undefined, gesture: undefined })}>{names('姿勢：用表情的圖')}</select>{use && <span className="small muted">{use}</span>}</span>
+    {T.map((t, i) => { const k = at(t); return <span className="row small" key={i}>說到
+      <select style={{ width: 'auto', maxWidth: '16em' }} aria-label={`${c.name}第 ${i + 1} 次換姿勢的時間`} value={k} onChange={(e) => turns(T.map((x, j) => (j === i ? { ...x, word: { pos: L[Number(e.target.value)].pos, text: L[Number(e.target.value)].text.slice(0, 12) } } : x)))}>{k < 0 && <option value={-1}>「{t.word.text}」已不在旁白中</option>}{L.map((x, j) => <option key={x.pos} value={j}>{x.text}</option>)}</select>時換成
+      <select style={{ width: 'auto' }} aria-label={`${c.name}第 ${i + 1} 次換成的姿勢`} value={t.pose} onChange={(e) => turns(T.map((x, j) => (j === i ? { ...x, pose: e.target.value } : x)))}>{names('表情的圖')}</select>
+      <button type="button" className="btn sm ghost" aria-label={`移除${c.name}第 ${i + 1} 次換姿勢`} onClick={() => turns(T.filter((_, j) => j !== i))}>移除</button></span>; })}
+    {rest.length > 0 && T.length < 6 && <span><button type="button" className="btn sm" onClick={() => turns([...T, { word: { pos: rest[0].pos, text: rest[0].text.slice(0, 12) }, pose: P.find((x) => x.name !== last)?.name ?? '' }])}>途中換姿勢</button></span>}
+  </span>;
 }
 
 function SourcesDialog({ s, onClose }: { s: Shot; onClose(): void }) {

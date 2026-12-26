@@ -89,7 +89,8 @@ export interface TakeFrom { by?: 'human' | 'ai'; orderId?: string; /** 製作花
 /** 內建角色的手勢；none 是不做手勢 */
 export type Gesture = 'point' | 'open' | 'remind' | 'think' | 'wave' | 'none';
 /** 分鏡中的角色。沒有 gesture 就依表情與旁白自動加上手勢 */
-export interface CastPick { characterId: string; expression: string; gesture?: Gesture }
+export interface CastPick { characterId: string; expression: string; gesture?: Gesture; /** 姿勢的名稱；沒有就用表情的圖 */ pose?: string; /** 說到某個詞時換姿勢；pose 空白表示換回表情的圖 */ turns?: Turn[] }
+export interface Turn { word: { pos: number; text: string }; pose: string }
 export interface VoiceTake extends TakeFrom {
   /** 讀取專案時依聲音檔算出的嘴巴開合，不存檔 */
   talk?: string;
@@ -209,7 +210,11 @@ export type Move = 'blink' | 'shut' | 'small' | 'wide' | 'round';
 /** 手勢的圖：手臂與它投在身上的陰影，l 是畫面左側、r 是右側 */
 export type ArmPic = `${Exclude<Gesture, 'none'>}-${'l' | 'r'}${'' | '-shade'}`;
 export type Moves = Partial<Record<Move | ArmPic, string>>;
-export type Expression = { name: string; base: string; image?: string; /** 只有用圖片時才有；沒有的部分維持原圖 */ moves?: Moves };
+export type Expression = { name: string; base: string; image?: string; /** 只有用圖片時才有；沒有的部分維持原圖 */ moves?: Moves; fit?: Fit };
+/** 圖片的寬、高，以及人物實際佔的範圍（左、上、右、下）與腳底中央的 x，單位是像素；全身人物用它決定大小與站的位置 */
+export type Fit = [number, number, number, number, number, number, number];
+/** 姿勢：一張完整的人物圖。use 是適用時機，AI 依它挑選 */
+export interface CastPose { name: string; use: string; image: string; moves?: Moves; fit?: Fit }
 /** any：吉祥物、機器人等不分性別的角色 */
 export type Gender = 'male' | 'female' | 'any';
 export type HairStyle = 'crop' | 'short' | 'side' | 'curly' | 'bob' | 'long' | 'pony' | 'bun';
@@ -221,6 +226,10 @@ export interface Character {
   id: string; name: string; role: string; desc: string; forbid: string;
   look: Look;
   expressions: Expression[];
+  /** 全身人物：放大並站在字幕上方。沒有就是半身，貼齊畫面底部 */
+  body?: 'full';
+  /** 自己上傳的姿勢圖；和表情分開選 */
+  poses?: CastPose[];
   /** 以前建立的角色可能還沒指定；沒有指定聲音時不能由程式產生人聲 */
   gender?: Gender;
   voice?: VoiceChoice;

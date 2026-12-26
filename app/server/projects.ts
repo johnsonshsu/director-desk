@@ -11,13 +11,13 @@ import { upgradeSound } from './upgrade.ts';
 import { checkMarks, cuesOf } from '../shared/timing.ts';
 import { isLayout, oldOf, pageOf, screenText, upgradeShot, visualOf } from '../shared/page.ts';
 import { PROJECT_SCHEMA, SCHEMA } from '../shared/types.ts';
-import type { Anchor, Bounds, ChangeOrder, Chapter, ChapterReview, Character, Clip, Component, Finding, FontSet, Handoff, Job, Manuscript, Mix, Music, Note, Op, PictureTake, PlanProposal, Project, ProjectSummary, ProjectType, ProofFinding, Reading, Render, RenderPart, RenderTarget, ReviewStatus, SfxCue, Shot, ShotCheck, ShotPatch, SkeletonShot, Sound, Snapshot, SourceRef, Style, VersionDiff, VersionInfo, VoiceTake } from '../shared/types.ts';
+import type { Anchor, Bounds, CastPick, ChangeOrder, Chapter, ChapterReview, Character, Clip, Component, Finding, FontSet, Handoff, Job, Manuscript, Mix, Music, Note, Op, PictureTake, PlanProposal, Project, ProjectSummary, ProjectType, ProofFinding, Reading, Render, RenderPart, RenderTarget, ReviewStatus, SfxCue, Shot, ShotCheck, ShotPatch, SkeletonShot, Sound, Snapshot, SourceRef, Style, VersionDiff, VersionInfo, VoiceTake } from '../shared/types.ts';
 import type { Recycled } from './recycle.ts';
 import { AppError, inside, now, readJson, safeName, stamp, toTrash, writeAtomic, writeJson } from './files.ts';
 import { probe } from './ffmpeg.ts';
 import { missingChars } from './glyphs.ts';
 import { gestureOf } from '../stage/figure.js';
-import { picsOf } from '../shared/voices.ts';
+import { bodyKey, picsOf } from '../shared/voices.ts';
 import { talkOf } from './wav.ts';
 import { handoffMarkdown } from './handoff.ts';
 import type { LibraryStore } from './library.ts';
@@ -57,11 +57,13 @@ export const orderLeft = (o: ChangeOrder): ChangeOrder['done'] => (['set', ...(o
 /** 分鏡的聲音設定。排列方式和第 2 版相同，沒有用音效的舊專案，樣片、輸出與校對才不會變成過期 */
 const soundKey = (s: Shot) => { const d: object = s.media.sound, L = s.sfx ?? []; return [null, null, 'sfx' in d ? d : { voice: s.media.sound.voice, sfx: 0, sfxAt: 0, music: 0, clip: s.media.sound.clip }, ...(L.length ? [L.map((c, i) => [c.id, c.db, cueTimes(s)[i]])] : [])]; };
 /** 樣片通過時的內容；之後有變動就要重新確認。背景音樂是整部片的設定，不影響樣片 */
-const sampleHash = ({ shots, snapshot: n }: { shots: Shot[]; snapshot: Snapshot }) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), sampleShots(shots).map(({ shot: s }) => [s.id, s.narration, s.visualType, s.durationMs, s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)])]);
+/** 分鏡用到、但角色沒有的姿勢 */
+const missingPose = (c: Character, y: Pick<CastPick, 'pose' | 'turns'>): string | undefined => [y.pose, ...(y.turns ?? []).map((t) => t.pose)].find((n) => n && !c.poses?.some((x) => x.name === n));
+const sampleHash = ({ shots, snapshot: n }: { shots: Shot[]; snapshot: Snapshot }) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions, ...bodyKey(c)]), sampleShots(shots).map(({ shot: s }) => [s.id, s.narration, s.visualType, s.durationMs, s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)])]);
 /** 配樂與音效通過時的內容；換音樂、改音效或分鏡的長度改變，就要重新確認。畫面不影響 */
 const soundHash = (x: Loaded) => hash([x.file.music?.pick ? [x.file.music.pick.id, x.file.music.db] : null, x.shots.map((s) => [s.id, durationOf(s), (s.sfx ?? []).map((c, i) => [c.id, c.db, cueTimes(s)[i]])])]);
 /** 一章（或樣片）輸出時的內容；之後有變動，影片就是舊的。只看分鏡本身是否改過時，不傳 music */
-export const renderHash = (shots: Shot[], n: Snapshot, music = NO_MUSIC) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions]), shots.map((s) => [s.id, s.narration, s.visualType, durationOf(s), s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)]), ...(music.pick ? [[music.pick.id, music.db]] : [])]);
+export const renderHash = (shots: Shot[], n: Snapshot, music = NO_MUSIC) => hash([n.style?.palette, n.fonts && Object.values(n.fonts).map((f) => f.family), n.characters.map((c) => [c.look, c.expressions, ...bodyKey(c)]), shots.map((s) => [s.id, s.narration, s.visualType, durationOf(s), s.media.voice?.stale ? null : s.media.voice?.version, s.media.voice?.marks, s.media.voice?.auto, lookOf(s), ...soundKey(s)]), ...(music.pick ? [[music.pick.id, music.db]] : [])]);
 /** 輸出範圍內的每一章；樣片只有一段，chapterId 是空字串 */
 export function partsOf(p: { chapters: Chapter[]; shots: Shot[]; snapshot: Snapshot; music?: Music }, target: RenderTarget, chapterId = ''): (Omit<RenderPart, 'stale'> & { shots: Shot[] })[] {
   const T = timeline(p.shots), part = (id: string, L: typeof T) => ({ chapterId: id, start: L[0].start, end: L.at(-1)!.end, hash: renderHash(L.map((x) => x.shot), p.snapshot, p.music), shots: L.map((x) => x.shot) });
@@ -334,7 +336,7 @@ export class ProjectStore {
     if (a.style) snapshot.style = a.style;
     if (a.fonts) snapshot.fonts = a.fonts;
     if (a.characters?.length) {
-      for (const c of a.characters) for (const s of shots) for (const y of s.characters) if (y.characterId === c.id && !c.expressions.some((e) => e.name === y.expression)) throw new AppError(`${s.id} 使用的表情「${y.expression}」不在範本的角色中，請先更換`, 409);
+      for (const c of a.characters) for (const s of shots) for (const y of s.characters) if (y.characterId === c.id && !c.expressions.some((e) => e.name === y.expression)) throw new AppError(`${s.id} 使用的表情「${y.expression}」不在範本的角色中，請先更換`, 409); else if (y.characterId === c.id) { const gone = missingPose(c, y); if (gone) throw new AppError(`${s.id} 使用的姿勢「${gone}」不在範本的角色中，請先更換`, 409); }
       snapshot.characters = [...snapshot.characters.map((c) => a.characters!.find((y) => y.id === c.id) ?? c), ...a.characters.filter((c) => !snapshot.characters.some((y) => y.id === c.id))]; file.noCharacters = false;
     } else if (a.noCharacters && !snapshot.characters.length) file.noCharacters = true;
     if (a.bounds) for (const k of ['never', 'free', 'rules'] as const) file.bounds[k] = replace ? a.bounds[k] : [...new Set([...file.bounds[k], ...a.bounds[k]])];
@@ -433,6 +435,7 @@ export class ProjectStore {
         for (const s of shots) for (const c of s.characters) {
           const y = latest.characters.find((z) => z.id === c.characterId);
           if (y && !y.expressions.some((e) => e.name === c.expression)) throw new AppError(`${s.id} 使用的表情「${c.expression}」在最新設定中已移除，請先更換`, 409);
+          const gone = y && missingPose(y, c); if (gone) throw new AppError(`${s.id} 使用的姿勢「${gone}」在最新設定中已移除，請先更換`, 409);
         }
         Object.assign(snapshot, latest); return this.#saveSnapshot(folder, x);
       }
@@ -848,7 +851,12 @@ function patchShot(s: Shot, p: ShotPatch, x: Loaded) {
   if (p.advice !== undefined) { const a = p.advice, o = a?.other; if (o && !isLayout(o.layout)) throw new AppError('版面不正確'); s.advice = a && { why: text(a.why, 300), idea: text(a.idea, 600), lack: text(a.lack, 300), other: o ? { layout: o.layout, chart: ['bar', 'line', 'pie'].includes(o.chart) ? o.chart : 'bar', lines: o.lines.slice(0, 12).map((t) => text(t, 300)) } : null }; }
   if (p.characters) {
     for (const c of p.characters) if (!x.snapshot.characters.find((y) => y.id === c.characterId)?.expressions.some((e) => e.name === c.expression)) throw new AppError('角色或表情不在這個專案中');
-    s.characters = p.characters.map(({ characterId, expression, gesture }) => { const g = gestureOf(gesture); if (g === null) throw new AppError('手勢不正確'); return { characterId, expression, ...(g && { gesture: g }) }; });
+    s.characters = p.characters.map(({ characterId, expression, gesture, pose, turns = [] }) => {
+      const g = gestureOf(gesture); if (g === null) throw new AppError('手勢不正確');
+      if (!Array.isArray(turns) || turns.length > 6 || turns.some((t) => typeof t?.pose !== 'string' || !Number.isInteger(t.word?.pos) || typeof t.word?.text !== 'string' || !t.word.text)) throw new AppError('換姿勢的設定不正確，一個分鏡最多 6 次');
+      const gone = missingPose(x.snapshot.characters.find((y) => y.id === characterId)!, { pose, turns }); if (gone) throw new AppError(`這個專案的角色沒有「${gone}」這個姿勢`);
+      return { characterId, expression, ...(g && { gesture: g }), ...(pose && { pose }), ...(turns.length && { turns: turns.map((t) => ({ word: { pos: t.word.pos, text: text(t.word.text, 40) }, pose: t.pose })) }) };
+    });
   }
   if (p.durationMs !== undefined) {
     if (p.durationMs !== null && !(p.durationMs >= 1000 && p.durationMs <= 120000)) throw new AppError('長度要在 1～120 秒之間');

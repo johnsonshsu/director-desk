@@ -68,7 +68,7 @@ export function usePlayer(L: Entry[], { only, layer }: { only?: string; layer?: 
   const show = useLatest((ms: number) => { const x = L.find((y) => ms < y.end) ?? L.at(-1); if (x && stage && drawable(x.shot)) stage.seek(x.shot.id, Math.min(ms - x.start, x.end - x.start)); });
 
   // 內容變動時只重新載入有變的分鏡；分鏡很多時只載入目前位置附近的
-  const assets = JSON.stringify([p.snapshot.fonts, p.snapshot.characters.map((c) => c.expressions)]), given = useRef(''), few = L.length <= 12, first = few ? 0 : one ? L.indexOf(one) : now;
+  const assets = JSON.stringify([p.snapshot.fonts, p.snapshot.characters.map((c) => [c.expressions, c.poses])]), given = useRef(''), few = L.length <= 12, first = few ? 0 : one ? L.indexOf(one) : now;
   useEffect(() => {
     if (!stage || !p.snapshot.style) return; let off = false;
     stage.onError = (id, m) => err.set(id, m); err.clear();

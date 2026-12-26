@@ -11,8 +11,8 @@ import { AppError, now } from './files.ts';
 
 export const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
 /** 動畫依據的分鏡內容；改了這些就要重做動畫。只換人聲時不必重做，因為動畫會依旁白時間播放 */
-/** 手勢由導演台加上，改手勢不必重做動畫 */
-const castOf = (s: Shot) => s.characters.map(({ characterId, expression }) => ({ characterId, expression })), handsOf = (s: Shot) => s.characters.flatMap((c) => (c.gesture ? [[c.characterId, c.gesture]] : []));
+/** 手勢與姿勢由導演台加上，改了不必重做動畫 */
+const castOf = (s: Shot) => s.characters.map(({ characterId, expression }) => ({ characterId, expression })), handsOf = (s: Shot) => s.characters.flatMap((c) => (c.pose || c.turns?.length ? [[c.characterId, c.gesture ?? '', c.pose ?? '', c.turns ?? []]] : c.gesture ? [[c.characterId, c.gesture]] : []));
 export const pictureHash = (s: Shot) => {
   const old = oldOf(s); if (old && isDrawn(s)) return hash([s.narration, s.visualType, s.summary, old.motion, s.overlayText, castOf(s)]);
   // 文字加動畫的文字由導演台排版，改文字不必重做動畫

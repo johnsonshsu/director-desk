@@ -30,23 +30,33 @@ export const castProblem = (c: Character, L: VoiceInfo[]): string => (!c.gender 
 
 /** 比對造型用；沒有指定的項目先補上，新舊寫法才能比較 */
 export const lookKey = (k: Character['look']) => { const x = fullLook(k); return [x.skin, x.hair, x.coat, x.shirt, x.style, x.wear, x.glasses ?? '', x.lash]; };
-const movesKey = (e: Expression) => (e.image && e.moves ? MOVE_KEYS.map((k) => e.moves![k] ?? '') : []);
+const movesKey = (e: Pick<Expression, 'image' | 'moves'>) => (e.image && e.moves ? MOVE_KEYS.map((k) => e.moves![k] ?? '') : []);
 /** 這些角色用到的所有圖片，包含眨眼、嘴型與手勢 */
-export const picsOf = (L: Pick<Character, 'expressions'>[]): string[] => [...new Set(L.flatMap((c) => c.expressions.flatMap((e) => (e.image ? [e.image, ...movesKey(e)] : []))).filter(Boolean))];
+export const picsOf = (L: Pick<Character, 'expressions' | 'poses'>[]): string[] => [...new Set(L.flatMap((c) => [...c.expressions, ...(c.poses ?? [])].flatMap((e) => (e.image ? [e.image, ...movesKey(e)] : []))).filter(Boolean))];
+/** 可以挑選的表情。全身人物只列有圖片的，內建造型沒有全身 */
+export const facesOf = (c: Pick<Character, 'expressions' | 'body'>): Expression[] => { const L = c.body === 'full' ? c.expressions.filter((e) => e.image) : c.expressions; return L.length ? L : c.expressions.slice(0, 1); };
+/** 姿勢與全身的設定不能使用的原因；空字串表示可以 */
+export const bodyProblem = (c: Pick<Character, 'expressions' | 'body' | 'poses'>): string => {
+  const P = c.poses ?? [], n = P.map((x) => x.name.trim());
+  return n.some((x) => !x) || new Set(n).size !== n.length ? '姿勢名稱不能空白或重複' : P.some((x) => !x.image) ? '每個姿勢都要有圖片' : c.body === 'full' && !P.length && !c.expressions.some((e) => e.image) ? '全身人物至少要有一張圖片，請在「姿勢」或「表情」加入全身圖' : '';
+};
+/** 畫面上的樣子有沒有不同；沒有使用姿勢與全身的角色回傳空陣列，之前的輸出才不會因此過期 */
+export const bodyKey = (c: Pick<Character, 'body' | 'poses'>): unknown[] => (c.body || c.poses?.length ? [c.body ?? '', (c.poses ?? []).map(({ use: _u, ...x }) => x)] : []);
 /** 這個表情能不能做手勢：內建的畫法都可以，用圖片時要有手勢的圖 */
 export const canGesture = (e?: Expression): boolean => !e?.image || hasArms(e.moves);
 /** 選角頁顯示的角色類型與會做的動作，依實際有的圖片判斷。圖片看不出是不是立體造型，因此只有名稱標明 3D 的才寫 3D */
-export const castKind = (c: Pick<Character, 'name' | 'expressions'>): { name: string; can: string } => {
-  const pics = c.expressions.filter((e) => e.image), all = pics.length === c.expressions.length, has = (...k: Move[]) => pics.some((e) => k.some((x) => e.moves?.[x]));
+export const castKind = (c: Pick<Character, 'name' | 'expressions' | 'body' | 'poses'>): { name: string; can: string } => {
+  const P = c.poses ?? [], pics = [...c.expressions, ...P].filter((e) => e.image), all = c.body === 'full' || c.expressions.every((e) => e.image), has = (...k: Move[]) => pics.some((e) => k.some((x) => e.moves?.[x]));
   if (!pics.length) return { name: '2D 動畫角色', can: '會眨眼、動嘴、做手勢' };
-  const arms = pics.some((e) => hasArms(e.moves)), act = [has('blink') && '眨眼', has('small', 'wide', 'round') && '動嘴', arms && '做手勢'].filter(Boolean).join('、'), some = pics.some((e) => !e.moves) ? '部分表情會' : '會';
-  if (!all) return { name: '2D 與圖片混用', can: act ? `用圖片的表情${some}${act}${arms ? '' : '，但沒有手勢'}` : '用圖片的表情不會動' };
-  return { name: /3D/i.test(c.name) ? '3D 圖片角色' : '圖片角色', can: act ? `${some}${act}${arms ? '' : '，沒有手勢'}` : '可換表情，人物不會動' };
+  const arms = pics.some((e) => hasArms(e.moves)), act = [has('blink') && '眨眼', has('small', 'wide', 'round') && '動嘴', arms && '做手勢', P.length && `換 ${P.length} 種姿勢`].filter(Boolean).join('、'), some = !P.length && pics.some((e) => !e.moves) ? '部分表情會' : '會', still = arms || P.length > 0;
+  if (c.body === 'full') return { name: '全身圖片角色', can: act ? `${some}${act}` : '可換表情，人物不會動' };
+  if (!all) return { name: '2D 與圖片混用', can: act ? P.length ? `會${act}` : `用圖片的表情${some}${act}${arms ? '' : '，但沒有手勢'}` : '用圖片的表情不會動' };
+  return { name: /3D/i.test(c.name) ? '3D 圖片角色' : '圖片角色', can: act ? `${some}${act}${still ? '' : '，沒有手勢'}` : '可換表情，人物不會動' };
 };
 /** 專案裡的角色和全域設定不同的地方，寫成全域設定目前的內容；空陣列表示相同 */
 export function castDiff(c: Character, now: Character, L: VoiceInfo[]): string[] {
   const other = (k: (x: Character) => unknown) => JSON.stringify(k(c)) !== JSON.stringify(k(now)), v = (x: Character) => [x.voice?.source, x.voice?.speaker], look = (x: Character) => lookKey(x.look);
-  return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改', other((x) => x.expressions.map((e) => movesKey(e))) && '眨眼、嘴型或手勢有修改'].filter((x) => x !== false);
+  return [other((x) => x.gender) && (now.gender ? GENDERS[now.gender] : '性別未指定'), other(v) && (now.voice ? voiceName(now.voice, L) : '聲音未指定'), other((x) => [x.name, x.role, x.desc, x.forbid]) && '文字說明有修改', other(look) && '造型有修改', other((x) => x.expressions.map((e) => [e.name, e.base, e.image])) && '表情有修改', other((x) => x.expressions.map((e) => movesKey(e))) && '眨眼、嘴型或手勢有修改', other((x) => x.body ?? '') && (now.body === 'full' ? '改為全身人物' : '改為半身人物'), other((x) => (x.poses ?? []).map((e) => [e.name, e.use, e.image, movesKey(e)])) && '姿勢有修改'].filter((x) => x !== false);
 }
 
 /** 這個本機聲音的模型是否已經安裝 */
@@ -54,8 +64,8 @@ export const hasSpeaker = (m: AppState['models'], speaker: string): boolean => {
 /** 會照「破音字」的注音唸的聲音：Azure 與 BreezyVoice */
 export const canRead = (v: { source: string; speaker: string }): boolean => v.source === 'cloud' || (v.source === 'local' && v.speaker.startsWith('Breezy_'));
 
-/** 分鏡角色的說明：表情，有指定手勢時加上手勢 */
-export const poseText = (c: Pick<CastPick, 'expression' | 'gesture'>) => `${c.expression}${c.gesture ? `・${GESTURES[c.gesture]}` : ''}`;
+/** 分鏡角色的說明：表情或姿勢，有指定手勢或途中換姿勢時一起列出 */
+export const poseText = (c: Pick<CastPick, 'expression' | 'gesture' | 'pose' | 'turns'>) => `${c.pose || c.expression}${c.gesture ? `・${GESTURES[c.gesture]}` : ''}${(c.turns ?? []).map((t) => ` → ${t.pose || c.expression}`).join('')}`;
 /** 說這段旁白的角色：分鏡裡的第一個角色；沒有角色出場時是專案第一個選取的角色，整支影片的聲音才會一致 */
 export const speakerOf = (cast: Character[], s: Pick<Shot, 'characters'>): Character | undefined => cast.find((c) => c.id === s.characters[0]?.characterId) ?? cast[0];
 /** 角色換成這個聲音後，要重做的人聲數量；自己錄的不受影響 */

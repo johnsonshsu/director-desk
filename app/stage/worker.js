@@ -59,17 +59,25 @@
   };
   /** 目前要畫的時間；角色依它眨眼、說話與做手勢 */
   let now = 0;
+  /** 全身人物由導演台擺放；動畫程式裡畫同一個人物時不重複出現 */
+  let placing = false;
   const createKit = (cfg, wide) => { const write = textOf(cfg.fonts); return Object.freeze({
     clamp, lerp, ease, easeInOut, seg, esc, textWidth,
     text: (s, x, y, o) => { if (!Number.isFinite(Number(x)) || !Number.isFinite(Number(y))) throw new Error(`kit.text 的 x、y 必須是數字，寫法是 kit.text('文字', x, y, { size, fill, anchor })；出問題的文字是「${String(typeof s === 'object' ? '' : s).slice(0, 20)}」`); return write(s, x, y, o); },
     ...parts(cfg.palette, write),
-    person: (name, expression, x, y, scale = 1, { gesture, show } = {}) => {
+    person: (name, expression, x, y, scale = 1, { gesture, show, w } = {}) => {
       const c = cfg.characters.find((y) => y.name === name); if (!c) throw new Error(`沒有名為「${name}」的角色。可用的角色：${cfg.characters.map((y) => y.name).join('、') || '無'}；其他人物請用簡單圖形代替`);
-      const e = c.expressions.find((y) => y.name === expression); if (!e) throw new Error(`${name} 沒有「${expression}」這個表情。可用的表情：${c.expressions.map((y) => y.name).join('、')}`);
+      if (!c.expressions.some((y) => y.name === expression)) throw new Error(`${name} 沒有「${expression}」這個表情。可用的表情：${c.expressions.map((y) => y.name).join('、')}`);
       const want = gestureOf(gesture); if (want === null) throw new Error(`沒有「${gesture}」這個手勢。可用的手勢：${Object.values(GESTURES).join('、')}`); if (show !== undefined) num('kit.person 的 show', show);
+      if (!placing && cfg.tall?.some((y) => y.name === name)) return '';
       // 分鏡中指定的手勢優先；手伸向畫面中央那一側
-      const set = cfg.gestures?.[name], pose = poseAt(now, { name, base: e.base, dur: cfg.dur, speech: cfg.speech?.name === name ? cfg.speech : null, gesture: set ?? want, show: !set || set === want ? show : undefined, side: x > wide / 2 ? -1 : 1 });
-      return `<g transform="translate(${f(x)} ${f(y)}) scale(${scale})">${e.image ? [e.image, ...overlays(e.moves, pose)].map((i) => `<image href="img:${esc(i)}" x="-88" y="-68" width="176" height="190" preserveAspectRatio="xMidYMax meet"/>`).join('') + reach(e.moves, pose.arm, (i) => `img:${i}`) : figure(c.look, e.base, pose)}</g>`;
+      const act = cfg.acts?.[name] && actAt(now, cfg.acts[name]), e = picOf(c, act?.expression ?? expression, act?.pose);
+      const set = cfg.gestures?.[name], pose = poseAt(now, { name, base: e.base ?? '平常', dur: cfg.dur, speech: cfg.speech?.name === name ? cfg.speech : null, gesture: set ?? want, show: !set || set === want ? show : undefined, side: x > wide / 2 ? -1 : 1 });
+      const q = e.image && placeOf(c, e, w), body = q ? [e.image, ...overlays(e.moves, pose)].map((i) => `<image href="img:${esc(i)}" x="${q.x}" y="${q.y}" width="${q.width}" height="${q.height}" preserveAspectRatio="${q.preserveAspectRatio}"/>`).join('') + reach(e.moves, pose.arm, (i) => `img:${i}`) : figure(c.look, e.base, pose);
+      if (!act) return `<g transform="translate(${f(x)} ${f(y)}) scale(${scale})">${body}</g>`;
+      // 從比較近的那一側走進來；縮放以腳底為準
+      const from = x > wide / 2 ? wide - x + 100 * scale : -x - 100 * scale;
+      return `<g transform="translate(${f(x + from * act.slide)} ${f(y)}) scale(${scale})">${act.sy === 1 ? body : `<g transform="translate(0 122) scale(${act.sx} ${act.sy}) translate(0 -122)">${body}</g>`}</g>`;
     },
     check: (x, y, size, color, progress = 1) => `<g transform="translate(${f(x)} ${f(y)}) scale(${f(size / 40)})"><circle r="20" fill="${color}" opacity="${clamp(progress * 2)}"/><path d="M-9 1L-3 8L10 -7" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${(1 - clamp(progress)).toFixed(3)}"/></g>`,
   }); };
@@ -93,6 +101,13 @@
         if (typeof draw !== 'function') throw new Error('動畫程式必須 export function draw(ms, ctx)');
         // 文字加動畫：文字由版面排出，AI 的動畫只畫在右側的範圍內
         if (page) { const movie = draw; draw = (ms, c) => { const svg = movie(ms, c); if (typeof svg !== 'string') throw new Error('draw 必須回傳 SVG 字串'); return `${drawPage(page, ms, env)}<svg x="${MOVIE.x}" y="${MOVIE.y}" width="${MOVIE.w}" height="${MOVIE.h}" viewBox="0 0 ${MOVIE.w} ${MOVIE.h}" overflow="hidden">${svg}</svg>`; }; }
+        else if (cfg.tall) {
+          const movie = draw, n = cfg.tall.length, b = beside(n), spots = castSpots(n, cfg.tall.map(() => true));
+          draw = (ms, c) => {
+            const svg = movie(ms, c); if (typeof svg !== 'string') throw new Error('draw 必須回傳 SVG 字串');
+            placing = true; try { return `<rect width="1920" height="1080" fill="${cfg.palette.paper}"/><svg x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" viewBox="0 0 1920 1080" overflow="hidden">${svg}</svg>${spots.map((q, i) => kit.person(cfg.tall[i].name, cfg.tall[i].expression, q.x, q.y, q.s, { w: q.w })).join('')}`; } finally { placing = false; }
+          };
+        }
         post({ n: m.n });
       } else {
         now = m.ms; const t = clock(), svg = draw(m.ms, ctx);

@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LibraryStore } from '../server/library.ts';
-import { patchOf, patchProblem } from '../shared/patch.ts';
+import { fitOf, patchOf, patchProblem } from '../shared/patch.ts';
 import { ROOT } from '../server/place.ts';
-import { castOf } from '../server/plans.ts';
-import { castDiff, castKind, picsOf } from '../shared/voices.ts';
+import { castOf, planShots } from '../server/plans.ts';
+import type { Project } from '../shared/types.ts';
+import { bodyKey, bodyProblem, castDiff, castKind, facesOf, picsOf, poseText } from '../shared/voices.ts';
 import { hasArms, MOVE_KEYS, MOVES, overlays, reach } from '../stage/figure.js';
 
 test('內建 3D 角色', async () => {
@@ -65,6 +66,27 @@ test('圖片角色的手勢：依左右選圖，抬起、放下與擺動', () =>
   const a = move(on({ kind: 'wave', swing: 14 })), b = move(on({ kind: 'wave', swing: 14, side: 1 })); assert.equal(a[1], -b[1], '左右兩側的擺動相反'); assert.equal(a[2], -b[2]);
 });
 
+test('量出人物的範圍與腳底中央，並分辨有沒有去背', () => {
+  const w = 100, h = 200, a = new Uint8ClampedArray(w * h * 4), box = (x0: number, y0: number, x1: number, y1: number) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) a[(y * w + x) * 4 + 3] = 255; };
+  assert.equal(fitOf(a, w, h, [w, h]), null); box(40, 20, 80, 180); box(10, 30, 40, 34);
+  assert.deepEqual(fitOf(a, w, h, [500, 1000]), { fit: [500, 1000, 50, 100, 400, 900, 300], solid: false }, '伸出去的東西不影響站的位置'); a.fill(255); assert.equal(fitOf(a, w, h, [w, h])!.solid, true);
+});
+test('全身與姿勢：檢查設定、列出圖片，說明寫出會做的事', () => {
+  const pose = (name: string, image = 'p.png') => ({ name, use: '', image }), base = { name: '平常', base: '平常' }, c = { name: '小橘', body: 'full' as const, expressions: [base, { ...base, name: '微笑', image: 'e.png' }], poses: [pose('站立'), { ...pose('指示', 'q.png'), moves: { blink: 'b.webp', wide: 'w.webp' } }] };
+  assert.deepEqual([bodyProblem(c), bodyProblem({ ...c, poses: [pose('a'), pose('a')] }) !== '', bodyProblem({ ...c, poses: [pose('')] }) !== '', bodyProblem({ body: 'full', expressions: [base] }) !== '', bodyProblem({ expressions: [base] })], ['', true, true, true, '']);
+  assert.deepEqual(facesOf(c).map((e) => e.name), ['微笑']); assert.deepEqual(facesOf({ expressions: c.expressions }).length, 2); assert.deepEqual(picsOf([c]).sort(), ['b.webp', 'e.png', 'p.png', 'q.png', 'w.webp']);
+  assert.deepEqual(castKind(c), { name: '全身圖片角色', can: '會眨眼、動嘴、換 2 種姿勢' }); assert.deepEqual(bodyKey({}), []); assert.equal(poseText({ expression: '微笑', pose: '站立', turns: [{ word: { pos: 0, text: '一' }, pose: '指示' }] }), '站立 → 指示');
+});
+test('AI 依適用時機挑姿勢：只收角色自己的姿勢與旁白裡有的詞', () => {
+  const look = { skin: '#ffffff', hair: '#000000', coat: '#000000', shirt: '#ffffff', long: false }, who = { id: 'a', name: '小橘', role: '講師', desc: '', forbid: '', look, body: 'full', expressions: [{ name: '平常', base: '平常' }], poses: [{ name: '站立', use: '開場打招呼', image: 'a.png' }, { name: '指示', use: '解說畫面內容', image: 'b.png' }] };
+  const s = { id: 'S01', narration: '大家好，今天要看這張圖。', layout: 'auto', chart: 'bar', visualType: 'animation', summary: '開場', note: '', overlayText: [], advice: null, characters: [], sources: [], sfx: [], storyboardStatus: 'pending', reason: '', durationMs: null, media: { voice: null, picture: null, clip: null } };
+  const p = (c: object) => ({ type: '專業知識教學', goal: '', audience: '', shots: [s], chapters: [], assets: [], bounds: { never: [], free: [], rules: [] }, snapshot: { characters: [c], style: null, fonts: null } }) as unknown as Project, plan = planShots(p(who), { kind: 'plan', ids: ['S01'], note: '' });
+  assert.match(plan.prompt, /站立（適用時機：開場打招呼）/); assert.match(plan.system, /依「適用時機」挑/); const item = JSON.stringify(plan.schema); assert.match(item, /"pose":\{"type":"string","enum":\["不指定","站立","指示"\]\}/);
+  const page = (c: object) => ({ shots: [{ id: 'S01', summary: '開場', layout: 'animation', chart: 'bar', lines: [], why: '', idea: '人物走進來', lack: '', other: { layout: 'none', chart: 'bar', lines: [] }, file: '', characters: [{ name: '小橘', expression: '平常', gesture: '揮手', ...c }] }] }), cast = (c: object) => (plan.read(page(c) as never) as any).plans[0].characters[0];
+  assert.deepEqual(cast({ pose: '站立', turns: [{ word: '今天要看', pose: '指示' }, { word: '沒有的詞', pose: '站立' }, { word: '這張圖', pose: '跳舞' }] }), { characterId: 'a', expression: '平常', pose: '站立', turns: [{ word: { pos: 4, text: '今天要看' }, pose: '指示' }] });
+  assert.deepEqual(cast({ pose: '跳舞', turns: [] }), { characterId: 'a', expression: '平常', gesture: 'wave' });
+  const { poses: _p, body: _b, ...plain } = who, old = planShots(p(plain), { kind: 'plan', ids: ['S01'], note: '' }); assert.doesNotMatch(old.system + old.prompt + JSON.stringify(old.schema), /姿勢|turns/, '沒有姿勢時不增加說明');
+});
 test('AI 簡寫角色名稱時，對應到專案選用的角色', () => {
   const cast = (...L: [string, string][]) => ({ snapshot: { characters: L.map(([name, role], i) => ({ id: `c${i}`, name, role })) } }) as any, who = (p: any, name: unknown) => castOf(p, name)?.name;
   const three = cast(['3D 阿盾', '講解員'], ['3D 小波', '解說員']);

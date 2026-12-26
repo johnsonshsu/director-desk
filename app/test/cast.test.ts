@@ -8,6 +8,7 @@ import { LibraryStore } from '../server/library.ts';
 import { fitOf, patchOf, patchProblem } from '../shared/patch.ts';
 import { ROOT } from '../server/place.ts';
 import { castOf, planShots } from '../server/plans.ts';
+import { ACTIONS, ART, artProblem, basePrompt, facePrompt, movePrompt, posePrompt } from '../shared/artprompt.ts';
 import type { Project } from '../shared/types.ts';
 import { bodyKey, bodyProblem, castDiff, castKind, facesOf, picsOf, poseText } from '../shared/voices.ts';
 import { hasArms, MOVE_KEYS, MOVES, overlays, reach } from '../stage/figure.js';
@@ -94,4 +95,16 @@ test('AI 簡寫角色名稱時，對應到專案選用的角色', () => {
   assert.deepEqual(['阿光', '', ' ', '3D', undefined].map((n) => who(three, n)), Array(5).fill(undefined), '認不出來就不猜');
   const both = cast(['小波', '提問者'], ['3D 小波', '解說員'], ['3D 阿光', '解說員']);
   assert.deepEqual(['小波', '3D小波', '解說員'].map((n) => who(both, n)), ['小波', '3D 小波', undefined], '完全相同的優先；有兩個符合時不猜');
+});
+
+test('製作角色圖片的提示詞：帶入設定，其他姿勢以基本圖為準', () => {
+  const c = { name: '小橘', role: '講解員', desc: '橘色圓帽、橘色外套', forbid: '不可更換外套顏色', gender: 'female' as const, body: 'full' as const }, half = { ...c, body: undefined, gender: 'any' as const };
+  assert.deepEqual([artProblem({ name: ' ', desc: 'x' }), artProblem({ name: '小橘', desc: ' ' }).slice(0, 3), artProblem(c)], ['請先填寫名稱', '請先在', '']);
+  const all = [basePrompt(c, ART), ...ACTIONS.map((a) => posePrompt(c, ART, a)), facePrompt(c, ART, '驚訝')];
+  for (const t of all) { for (const k of ['小橘', c.desc, c.forbid, '1024 × 1536', '鞋底', '背景完全透明', '不可像任何真實人物', '不要文字', '嘴巴閉著', '3D 卡通角色', '2～3 頭身']) assert.ok(t.includes(k), `${k}\n${t}`); assert.doesNotMatch(t, /undefined|。。|【[^】]+】\n(?:\n|$)/); }
+  assert.match(all[0], /^請產生一張圖片：教學影片使用的原創角色「小橘」，女性，講解員。/); assert.match(all[1], /以角色「小橘」的基本圖為準[^\n]*只改變姿勢/); assert.match(all.at(-1)!, /只改變表情/);
+  const h = basePrompt(half, { kind: '2d', build: 'normal' }); assert.match(h, /1024 × 1024[^\n]*上半身/); assert.match(h, /2D 卡通插畫/); assert.match(h, /6 頭身/); assert.doesNotMatch(h, /3D 卡通|不分性別|鞋底/);
+  assert.match(posePrompt(c, ART, { name: '拿放大鏡', how: '' }), /【姿勢】\n拿放大鏡。/, '自己新增的動作直接用名稱');
+  for (const k of ['blink', 'shut', 'small', 'wide', 'round'] as const) assert.match(movePrompt('拿指示棒', k), k === 'blink' ? /拿指示棒[^\n]*雙眼[\s\S]*除了眼睛以外/ : /拿指示棒[^\n]*嘴巴[\s\S]*除了嘴巴以外/);
+  assert.equal(new Set(ACTIONS.map((a) => a.name)).size, ACTIONS.length); assert.ok(ACTIONS.every((a) => a.name.length <= 40 && a.use && a.how));
 });

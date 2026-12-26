@@ -85,7 +85,7 @@ export async function start(o: Options) {
     if (c.gender !== undefined && !isGender(c.gender)) throw new AppError('請選擇角色的性別');
     const x = { ...c, voice: c.voice && checkVoice(c.voice) }, bad = voiceClash(x, x.voice, voicesOf(models.speakers, azure.state.voices)); if (bad) throw new AppError(`${bad}，請改用相符的聲音`);
     const P = Array.isArray(c.poses) ? c.poses : [], fit = (f: unknown) => (Array.isArray(f) && f.length === 7 && f.every(Number.isFinite) ? { fit: f as Fit } : {});
-    const full = c.body === 'full', y: Character = { ...x, expressions: c.expressions.map(({ fit: f, ...e }) => ({ ...e, ...(e.image && fit(f)) })), body: full ? 'full' : undefined, poses: P.length ? P.map((e) => ({ name: String(e.name ?? '').trim().slice(0, 40), use: String(e.use ?? '').trim().slice(0, 200), image: String(e.image ?? ''), ...(e.moves && { moves: e.moves }), ...fit(e.fit) })) : undefined };
+    const full = c.body === 'full', y: Character = { ...x, expressions: c.expressions.map(({ fit: f, ...e }) => ({ ...e, ...(e.image && fit(f)) })), body: full ? 'full' : undefined, art: c.art && { kind: c.art.kind === '2d' ? '2d' : '3d', build: c.art.build === 'normal' ? 'normal' : 'q' }, poses: P.length ? P.map((e) => ({ name: String(e.name ?? '').trim().slice(0, 40), use: String(e.use ?? '').trim().slice(0, 200), image: String(e.image ?? ''), ...(e.moves && { moves: e.moves }), ...fit(e.fit) })) : undefined };
     if (P.length > 30) throw new AppError('一個角色最多 30 個姿勢'); const wrong = bodyProblem(y); if (wrong) throw new AppError(wrong);
     return y;
   };

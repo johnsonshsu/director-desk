@@ -222,6 +222,8 @@ export type Wear = 'suit' | 'cardigan' | 'shirt' | 'hoodie' | 'tee';
 export type Glasses = 'round' | 'square';
 /** 內建角色的造型。以前建立的角色只有顏色與 long，其餘由 fullLook 補上 */
 export interface Look { skin: string; hair: string; coat: string; shirt: string; long: boolean; style?: HairStyle; wear?: Wear; glasses?: Glasses; lash?: boolean }
+/** 用提示詞製作圖片時選的畫風與比例；之後補做其他姿勢時才會一致，不影響畫面 */
+export interface Art { kind: '2d' | '3d'; build: 'q' | 'normal' }
 export interface Character {
   id: string; name: string; role: string; desc: string; forbid: string;
   look: Look;
@@ -230,6 +232,7 @@ export interface Character {
   body?: 'full';
   /** 自己上傳的姿勢圖；和表情分開選 */
   poses?: CastPose[];
+  art?: Art;
   /** 以前建立的角色可能還沒指定；沒有指定聲音時不能由程式產生人聲 */
   gender?: Gender;
   voice?: VoiceChoice;

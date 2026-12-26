@@ -183,3 +183,10 @@ select.mini { width: auto; min-height: 30px; padding: 2px 8px; font-size: 13px; 
 .photo { position: absolute; inset: 0; } .photo > svg { position: absolute; inset: 0; width: 100%; height: 100%; } .photo > div { position: absolute; overflow: hidden; }
 @media (max-width: 780px) { .prop { grid-template-columns: minmax(0, 1fr); } }
 .cut:focus { outline: 2px solid var(--pending); outline-offset: 2px; } .cut.off .fr { opacity: .35; } .say { display: grid; gap: 2px; } .say p { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; color: var(--muted); } .say p.warn { color: var(--pending); } .say p > span { min-width: 0; overflow-wrap: anywhere; } .say .btn { flex: none; }
+
+/* 用提示詞製作角色圖片 */
+.art { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 12px; }
+.art > li { display: flex; gap: 14px; align-items: flex-start; border: 1px solid var(--line); border-radius: var(--r); padding: 12px; min-width: 0; } .art > li > .grow { min-width: 0; }
+.art-pic { width: 92px; min-height: 92px; flex: none; display: grid; place-items: center; text-align: center; } .art-pic > * { width: 100%; }
+.art-how { margin: 0; padding-left: 22px; list-style: decimal; display: grid; gap: 4px; }
+.art-own { margin-top: 8px; } .art-own input { flex: 1 1 200px; width: auto; }

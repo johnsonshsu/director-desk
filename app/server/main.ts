@@ -234,7 +234,8 @@ export async function start(o: Options) {
       case 'POST projects': {
         if (!a) { const { name, type, code } = await json<{ name: string; type: never; code?: string }>(req); return store.create(name, type, code); }
         if (b === 'op') {
-          const op = await json<Op>(req), job: Job | undefined = op.op === 'applyJob' ? jobs.get(op.jobId) : undefined, p = await store.update(a, op, job);
+          const op = await json<Op>(req); if (op.op === 'clearScript') idle(a);
+          const job: Job | undefined = op.op === 'applyJob' ? jobs.get(op.jobId) : undefined, p = await store.update(a, op, job);
           if (job) jobs.markApplied(job.id);
           return p;
         }

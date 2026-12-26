@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { cp, lstat, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanClip } from '../shared/clip.ts';
-import { HEADING, joined, MAX_MANUSCRIPT } from '../shared/lines.ts';
+import { HEADING, joined, MAX_MANUSCRIPT, scriptText } from '../shared/lines.ts';
 import { approveBlockers, durationOf, isCode, needsPicture, needsVoice, nextStep, PROJECT_TYPES, renderOf, sampleBlockers, sampleShots, STATUS_NAMES, stepDone, STEPS, timeline, totalMs, usedChapters } from '../shared/rules.ts';
 import { cleanReading } from '../shared/readings.ts';
 import { cueTimes, NO_MUSIC, SOUND } from '../shared/sound.ts';
@@ -415,7 +415,7 @@ export class ProjectStore {
       case 'pickCharacters': {
         const picked = op.none ? [] : op.ids.map((id) => snapshot.characters.find((c) => c.id === id) ?? structuredClone(lib.characters.find((c) => c.id === id)) ?? fail('找不到角色'));
         const used = shots.filter((s) => s.characters.some((c) => !picked.some((y) => y.id === c.characterId)));
-        if (used.length) throw new AppError(`${used.map((s) => s.id).join('、')} 正在使用要移除的角色，請先在分鏡中更換`, 409);
+        if (used.length) throw new AppError(`${used.map((s) => s.id).join('、')} 正在使用要移除的角色，請先在分鏡中更換，或到「講稿」清空講稿及分鏡`, 409);
         snapshot.characters = picked; file.noCharacters = op.none;
         return this.#saveSnapshot(folder, x);
       }
@@ -448,6 +448,16 @@ export class ProjectStore {
       case 'manuscript': {
         const t = text(op.text, MAX_MANUSCRIPT); if (t === script.manuscript?.text) return;
         script.manuscript = { text: t, savedAt: now(), used: script.manuscript?.used ?? null }; return;
+      }
+      case 'clearScript': {
+        open(); if (!shots.length) throw new AppError('目前沒有分鏡，不需要清空');
+        await this.#keep(folder, x, '清空前的內容', '清空講稿及分鏡之前自動儲存', true);
+        // 沒有儲存過文稿時，先把目前的旁白存成文稿，之後才能重新產生
+        const t = script.manuscript?.text.trim() ? script.manuscript.text : scriptText({ chapters: script.chapters, shots });
+        if (t) script.manuscript = { text: t, savedAt: script.manuscript?.text === t ? script.manuscript.savedAt : now(), used: null };
+        await this.#clear(folder, x);
+        script.chapters = PROJECT_TYPES[file.type].structure.map((name) => ({ id: `c-${randomUUID().slice(0, 8)}`, name })); script.aiCheck = null;
+        file.sample = { passed: null, notes: [] }; file.reviews = {}; return;
       }
       case 'pasteScript': {
         open();

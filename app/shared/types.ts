@@ -401,6 +401,8 @@ export type Op =
   | { op: 'chapters'; items: Chapter[] }
   | { op: 'addShot'; chapterId?: string }
   | { op: 'manuscript'; text: string }
+  /** 清空講稿及分鏡，清空前自動存一個專案版本 */
+  | { op: 'clearScript' }
   | { op: 'pasteScript'; text: string; /** true 取代目前的講稿與分鏡，否則加在最後 */ replace?: boolean }
   | { op: 'deleteShot'; id: string }
   | { op: 'moveShot'; id: string; to: number }

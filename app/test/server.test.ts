@@ -213,6 +213,24 @@ test('編輯文稿：儲存在專案裡，可以重新產生分鏡，也可以�
   p = await ok('POST', `${P(f)}/restore`, { id: v.id }); assert.equal(p.manuscript!.text, `${three}\n補充。`);
 });
 
+test('清空講稿及分鏡：角色可以重選，文稿保留，清空前的內容可以還原', async () => {
+  let p = await ok('POST', 'projects', { name: '重做', type: '專業知識教學' }); const f = p.folder, first = p.chapters.map((c) => c.name);
+  await deny(f, { op: 'clearScript' }, /不需要清空/);
+  await op(f, { op: 'pickCharacters', ids: ['guang', 'bo'], none: false }); await op(f, { op: 'pasteScript', text: '# 開頭\n第一段。\n第二段。' }); p = await op(f, { op: 'shot', id: 'S01', patch: { characters: [{ characterId: 'guang', expression: '平常' }] } });
+  // 改過的旁白和文稿不同時，文稿仍以使用者儲存的為準
+  p = await op(f, { op: 'narration', id: 'S02', text: '改過的第二段。' }); await deny(f, { op: 'pickCharacters', ids: ['bo'], none: false }, /S01 正在使用要移除的角色.*清空講稿及分鏡/);
+  await op(f, { op: 'finalize', on: true }); await deny(f, { op: 'clearScript' }, /已定稿/); await op(f, { op: 'finalize', on: false });
+  p = await op(f, { op: 'clearScript' }); assert.deepEqual([p.shots.length, p.chapters.map((c) => c.name), p.manuscript!.text, p.manuscript!.used, p.snapshot.characters.length], [0, first, '# 開頭\n第一段。\n第二段。', null, 2]);
+  p = await op(f, { op: 'pickCharacters', ids: ['bo'], none: false }); assert.deepEqual(p.snapshot.characters.map((c) => c.id), ['bo'], '清空後可以移除角色');
+  p = await op(f, { op: 'pasteScript', text: p.manuscript!.text }); assert.deepEqual(p.shots.map((s) => [s.id, s.narration]), [['S03', '第一段。'], ['S04', '第二段。']], '編號接著往下編，不會接到舊的人聲與動畫');
+  const L = await ok<any[]>('GET', `${P(f)}/versions`); assert.deepEqual(L.map((v) => [v.name, v.auto, v.shots]), [['清空前的內容', true, 2]]);
+  p = await ok('POST', `${P(f)}/restore`, { id: L[0].id }); assert.deepEqual(p.shots.map((s) => [s.id, s.narration, s.characters.length]), [['S01', '第一段。', 1], ['S02', '改過的第二段。', 0]]); assert.deepEqual(p.snapshot.characters.map((c) => c.id), ['guang', 'bo']);
+  // 沒有儲存過文稿的專案，先把旁白存成文稿
+  p = await ok('POST', 'projects', { name: '沒有文稿', type: '專業知識教學' }); await op(p.folder, { op: 'addShot' }); await op(p.folder, { op: 'narration', id: 'S01', text: '自己打的一段。' }); p = await op(p.folder, { op: 'clearScript' }); assert.equal(p.manuscript!.text, `# ${p.chapters[0].name}\n\n自己打的一段。`);
+  // AI 正在工作時不能清空
+  await op(p.folder, { op: 'addShot' }); let go = () => {}; replies = [{ wait: new Promise<void>((r) => { go = r; }), data: {} }]; const j = await ok<Job>('POST', `${P(p.folder)}/job`, { kind: 'split', text: '一段。', note: '', replace: false }); await deny(p.folder, { op: 'clearScript' }, /正在進行/); await call('DELETE', `jobs/${j.id}`); go();
+});
+
 test('AI 切分鏡：小標題不唸、可以改成不唸、沒有圖片就不用圖片版面', async () => {
   const f = (await ok('POST', 'projects', { name: '小標題', type: '專業知識教學' })).folder, shot = (from: number, to: number, o = {}) => { const { id: _, ...x } = plan('', o); return { from, to, cues: [], ...x }; };
   const text = '一句話總結\n供應鏈會放大波動。這叫長鞭效應。\n遊戲起源\n這個遊戲來自學校。\nweb.mit.edu\n最後放一張照片。';

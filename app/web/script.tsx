@@ -8,10 +8,10 @@ import { NextButton } from './project.tsx';
 import { AutoText, Dialog, Empty, Field, Head, Icon, newId } from './ui.tsx';
 
 export function ScriptPage() {
-  const { p, op, jobs } = useProject(), [ask, setAsk] = useState<AskKind | null>(null), [edit, setEdit] = useState(false), [lock, setLock] = useState(false), done = p.finalized, rules = scriptRules(p), open = rules.filter((r) => r.ok === false);
+  const { p, op, jobs } = useProject(), [ask, setAsk] = useState<AskKind | null>(null), [edit, setEdit] = useState(false), [lock, setLock] = useState(false), [wipe, setWipe] = useState(false), done = p.finalized, rules = scriptRules(p), open = rules.filter((r) => r.ok === false);
   const chapters = (items: typeof p.chapters) => op({ op: 'chapters', items });
   return <>
-    <Head title="講稿" desc="把文稿存在這裡，AI 會切成分鏡並建議每個分鏡的呈現方式。AI 的建議要你接受才會寫入。"><button className={`btn ${done || p.shots.some((s) => s.narration) ? '' : 'pri'}`} onClick={() => setEdit(true)}>編輯文稿</button>{done ? <button className="btn" onClick={() => op({ op: 'finalize', on: false }, '已解除定稿')}>解除定稿</button> : <><button className="btn" onClick={() => setAsk({ kind: 'draft' })}>AI 產生草稿</button><button className="btn pri" disabled={!p.shots.some((s) => s.narration)} onClick={() => setLock(true)}>定稿</button></>}</Head>
+    <Head title="講稿" desc="把文稿存在這裡，AI 會切成分鏡並建議每個分鏡的呈現方式。AI 的建議要你接受才會寫入。">{!done && <button className="btn" disabled={!p.shots.length} onClick={() => setWipe(true)}>清空講稿及分鏡</button>}<button className={`btn ${done || p.shots.some((s) => s.narration) ? '' : 'pri'}`} onClick={() => setEdit(true)}>編輯文稿</button>{done ? <button className="btn" onClick={() => op({ op: 'finalize', on: false }, '已解除定稿')}>解除定稿</button> : <><button className="btn" onClick={() => setAsk({ kind: 'draft' })}>AI 產生草稿</button><button className="btn pri" disabled={!p.shots.some((s) => s.narration)} onClick={() => setLock(true)}>定稿</button></>}</Head>
     {done && <div className="note good" style={{ marginBottom: 16 }}>講稿已於 {when(p.finalizedAt!)} 定稿，AI 不能更動。解除定稿後修改的段落，對應的分鏡會退回待審核。</div>}
     <div className="cols main-side">
       <section>{!p.shots.length && !done && <Empty><p>還沒有講稿。可以請 AI 寫草稿、按「編輯文稿」放進現成的文稿讓 AI 切成分鏡，或在下方逐段新增。</p></Empty>}
@@ -28,6 +28,10 @@ export function ScriptPage() {
     <NextButton to="storyboard" />
     {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} />}
     {edit && <ManuscriptDialog onClose={() => setEdit(false)} />}
+    {wipe && <Dialog title="清空講稿及分鏡？" submit={`清空 ${p.shots.length} 個分鏡`} danger onClose={() => setWipe(false)} onSubmit={async () => (await op({ op: 'clearScript' }, '已清空講稿及分鏡')) ?? false}>
+      <p>目前的 {p.shots.length} 個分鏡會全部移除，包含旁白、版面、人聲、動畫與音效。清空後就可以到「角色」重新選擇角色。</p>
+      <div className="note small"><strong>清空前會自動儲存一個專案版本</strong><p>想找回來時，到「專案版本」還原「清空前的內容」。</p></div>
+      <p className="small muted">{p.manuscript?.text.trim() ? '文稿' : '目前的旁白會先存成文稿，之後可以用「編輯文稿」重新產生。文稿'}、角色、風格、字體、素材、背景音樂和已輸出的影片都會保留。新分鏡的編號會接著往下編。</p></Dialog>}
     {lock && <Dialog title="講稿定稿" submit="定稿" onClose={() => setLock(false)} onSubmit={async () => (await op({ op: 'finalize', on: true }, '已定稿')) ?? false}><p>定稿後 AI 不能更動講稿，分鏡就可以開始審核。</p>{open.length > 0 && <div className="note stack sm"><strong>還有 {open.length} 條規則需要注意</strong><ul>{open.map((r) => <li key={r.rule} className="small">{r.rule}</li>)}</ul><p className="small">仍然可以定稿；但有未求證數字的分鏡不能審核通過。</p></div>}</Dialog>}
   </>;
 }
